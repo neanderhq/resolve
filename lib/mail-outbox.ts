@@ -1,6 +1,9 @@
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { transaction } from './db.ts';
 import { AppError, uuid } from './security.ts';
+import { type ProviderMail, configuredSender, sendProviderMail } from './mail-provider.ts';
+import { reconcileDelivery } from './mail-events.ts';
 
 export async function enqueueReply(client: PoolClient, tenant: string, ticket: string, message: string) {
   await client.query(`INSERT INTO mail_outbox(id,tenant_id,ticket_id,message_id,recipient_id)
@@ -11,9 +14,9 @@ export async function enqueueReply(client: PoolClient, tenant: string, ticket: s
     ON CONFLICT(tenant_id,message_id,recipient_id) DO NOTHING`, [tenant, ticket, message]);
 }
 
-export type MailTransport = (mail: { to: string; subject: string; text: string; idempotencyKey: string; signal: AbortSignal }) => Promise<{ id: string }>;
-export async function dispatchMail(id: string, transport: MailTransport) {
-  return transaction(async client => {
+export type MailTransport = (mail: ProviderMail) => Promise<{ id: string }>;
+const terminal = ['accepted', 'suppressed', 'delivered', 'bounced', 'complained'];
+async function lockedItem(client: PoolClient, id: string) {
     const tenant = await client.query('SELECT tenant_id FROM mail_outbox WHERE id=$1', [uuid(id)]);
     if (!tenant.rowCount) throw new AppError('Mail item not found.', 404);
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,74283201))', [tenant.rows[0].tenant_id]);
@@ -23,23 +26,58 @@ export async function dispatchMail(id: string, transport: MailTransport) {
       FROM mail_outbox o JOIN tickets t ON t.tenant_id=o.tenant_id AND t.id=o.ticket_id
       JOIN messages m ON m.tenant_id=o.tenant_id AND m.id=o.message_id AND m.ticket_id=o.ticket_id
       JOIN users u ON u.tenant_id=o.tenant_id AND u.id=o.recipient_id WHERE o.id=$1 FOR UPDATE OF o`, [id]);
-    const item = result.rows[0];
-    if (!item || ['accepted', 'suppressed'].includes(item.state)) return item?.state;
-    if (item.private || !item.active || item.role !== 'customer' || (item.requester_id !== item.recipient_id && !item.cc_allowed)) {
-      await client.query("UPDATE mail_outbox SET state='suppressed',error='Recipient access revoked.' WHERE id=$1", [id]);
+    return result.rows[0];
+}
+function allowed(item: Record<string, unknown>) {
+  return !item.private && item.active && item.role === 'customer' && (item.requester_id === item.recipient_id || item.cc_allowed);
+}
+export async function dispatchMail(id: string, transport: MailTransport = sendProviderMail) {
+  const lease = randomUUID();
+  const claim = await transaction(async client => {
+    const item = await lockedItem(client, id);
+    if (terminal.includes(item.state)) return item.state as string;
+    if (item.lease_until && item.lease_until.getTime() > Date.now()) return 'busy';
+    if (!allowed(item) || (item.payload && item.payload.to !== item.email)) {
+      await client.query("UPDATE mail_outbox SET state='suppressed',error='Recipient access or address changed.' WHERE id=$1", [id]);
       return 'suppressed';
     }
-    if (item.attempts >= 5) return 'failed';
+    if (item.attempts >= 5 || (item.first_attempt_at && Date.now() - item.first_attempt_at.getTime() >= 23 * 3600000)) {
+      await client.query("UPDATE mail_outbox SET state='failed',error='Retry budget or safe provider idempotency window exhausted. Operator review required.' WHERE id=$1", [id]);
+      return 'failed';
+    }
+    let payload = item.payload;
+    if (!payload) {
+      const domain = process.env.RESEND_RECEIVING_DOMAIN;
+      if (domain && !/^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) throw new AppError('Receiving domain is invalid.', 503);
+      const route = await client.query(`INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id) VALUES($1,$2,$3,$4)
+        ON CONFLICT(tenant_id,ticket_id,recipient_id) DO UPDATE SET ticket_id=EXCLUDED.ticket_id RETURNING token`, [randomBytes(24).toString('hex'), item.tenant_id, item.ticket_id, item.recipient_id]);
+      payload = { to: item.email, subject: `Resolve: ${item.subject}`, text: item.body, ...(process.env.EMAIL_FROM ? { from: configuredSender() } : {}),
+        ...(domain ? { replyTo: `reply+${route.rows[0].token}@${domain}` } : {}) };
+    }
+    await client.query(`UPDATE mail_outbox SET lease_token=$2,lease_until=now()+interval '30 seconds',attempts=attempts+1,
+      first_attempt_at=COALESCE(first_attempt_at,now()),payload=$3 WHERE id=$1`, [id, lease, payload]);
+    return null;
+  });
+  if (claim) return claim;
+  return transaction(async client => {
+    const item = await lockedItem(client, id);
+    if (item.lease_token !== lease || terminal.includes(item.state)) return item.state;
+    if (!allowed(item) || item.payload.to !== item.email) {
+      await client.query("UPDATE mail_outbox SET state='suppressed',lease_until=NULL,error='Recipient access or address changed.' WHERE id=$1", [id]);
+      return 'suppressed';
+    }
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const timeout = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error('Provider timeout')); }, 10000); });
-      const accepted = await Promise.race([transport({ to: item.email, subject: `Resolve: ${item.subject}`, text: item.body, idempotencyKey: item.id, signal: controller.signal }), timeout]);
-      if (!accepted.id || accepted.id.length > 500) throw new Error('Invalid acceptance');
-      await client.query("UPDATE mail_outbox SET state='accepted',attempts=attempts+1,provider_id=$2,error=NULL WHERE id=$1", [id, accepted.id]);
+      const accepted = await Promise.race([transport({ ...item.payload, idempotencyKey: id, signal: controller.signal }), timeout]);
+      if (typeof accepted.id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(accepted.id)) throw new Error('Invalid acceptance');
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,74283203))', [accepted.id]);
+      await client.query("UPDATE mail_outbox SET state='accepted',provider_id=$2,error=NULL,lease_until=NULL WHERE id=$1", [id, accepted.id]);
+      await reconcileDelivery(client, accepted.id);
       return 'accepted';
     } catch {
-      await client.query("UPDATE mail_outbox SET state='failed',attempts=attempts+1,error='Provider did not confirm acceptance; retry uses the same delivery key.' WHERE id=$1", [id]);
+      await client.query("UPDATE mail_outbox SET state='failed',lease_until=NULL,error='Provider did not confirm acceptance; retry uses the same delivery key.' WHERE id=$1", [id]);
       return 'failed';
     } finally { clearTimeout(timer); }
   });

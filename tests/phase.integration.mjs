@@ -12,6 +12,7 @@ import { workspaceData, ticketData, directory } from '../lib/resolve.ts';
 import { mutate } from './ticket-actions.mjs';
 import { lifecycleCases } from './lifecycle-cases.mjs';
 import { permissionCases } from './permission-cases.mjs';
+import { mailCases } from './mail-cases.mjs';
 
 let fixture, sessions = {}, ticket;
 const rejected = (promise, status) => assert.rejects(promise, error => error.status === status);
@@ -184,7 +185,7 @@ test('unconfigured recovery fails honestly for known and unknown accounts withou
 test('recovery provider simulation uses real Postgres single-use tokens, supersedes old links, revokes sessions and handles rejection', async () => {
   process.env.RESEND_API_KEY = 'synthetic-non-live-key'; process.env.EMAIL_FROM = 'Resolve <support@example.invalid>';
   const originalFetch = globalThis.fetch, delivered = [];
-  globalThis.fetch = async (url, options) => { assert.equal(url, 'https://api.resend.com/emails'); delivered.push(JSON.parse(options.body)); return new Response('{}', { status: 200 }); };
+  globalThis.fetch = async (url, options) => { assert.equal(url, 'https://api.resend.com/emails'); delivered.push(JSON.parse(options.body)); return Response.json({ id: randomUUID() }); };
   try {
     const input = { ...fixture.users.colleague };
     await requestRecovery(input); await requestRecovery(input);
@@ -281,4 +282,7 @@ test('complete group, record, organization-grant and revocation matrix for reads
 
 test('lifecycle, durable scoped drafts, duplicate/conflicting sends, participants and offline outbox', async () => {
   await lifecycleCases(fixture, sessions);
+});
+test('secure email dispatch, authenticated intake and replay, isolated triage and protected file matrix', async () => {
+  await mailCases(fixture, sessions);
 });

@@ -7,7 +7,7 @@ import { canReopen, expectedVersion, lifecycleRules, ticketStatuses } from './li
 import { enqueueReply } from './mail-outbox.ts';
 
 export type Ticket = { id: string; number: string; subject: string; status: string; priority: string; requester_id: string; organization_id: string | null; group_id: string | null; assignee_id: string | null; requester: string; organization: string | null; group_name: string | null; assignee: string | null; updated_at: Date; created_at: Date; version: number; resolution_details: string; resolved_at: Date | null; closed_at: Date | null; followup_of: string | null };
-export type Message = { id: string; body: string; private: boolean; author: string; role: string; created_at: Date };
+export type Message = { id: string; author_id: string; body: string; private: boolean; author: string; role: string; created_at: Date };
 export type Contact = { id: string; name: string; email: string; role: string; organization_id: string | null; organization: string | null; active: boolean };
 export type Named = { id: string; name: string };
 const visibility = `($2::text='admin'
@@ -21,7 +21,7 @@ const ticketSelect = `SELECT t.*,u.name requester,o.name organization,g.name gro
   LEFT JOIN users a ON a.tenant_id=t.tenant_id AND a.id=t.assignee_id`;
 const scope = (user: Actor) => [user.tenant_id, user.role, user.id, user.organization_id];
 
-async function authorized(client: PoolClient, session: string | undefined, write = false) {
+export async function authorized(client: PoolClient, session: string | undefined, write = false) {
   if (session) await client.query(`SELECT ${write ? 'pg_advisory_xact_lock' : 'pg_advisory_xact_lock_shared'}(hashtextextended(tenant_id::text,74283201)) FROM sessions WHERE token_hash=$1`, [digest(session)]);
   return actor(client, session);
 }
@@ -42,7 +42,7 @@ async function visibleContacts(client: PoolClient, user: Actor) {
       WHERE mine.tenant_id=$1 AND mine.user_id=$3 AND theirs.user_id=u.id)) ORDER BY u.name`, scope(user))).rows;
 }
 
-async function accessibleTicket(client: PoolClient, user: Actor, id: string, lock = false): Promise<Ticket> {
+export async function accessibleTicket(client: PoolClient, user: Actor, id: string, lock = false): Promise<Ticket> {
   const found = await client.query(`${ticketSelect} WHERE t.tenant_id=$1 AND ${visibility} AND t.id=$5 ${lock ? 'FOR UPDATE OF t' : ''}`, [...scope(user), uuid(id)]);
   if (!found.rowCount) throw new AppError('Ticket not found or unavailable to your account.', 404);
   return found.rows[0];
@@ -79,7 +79,7 @@ export async function directory(session: string | undefined) {
 export async function ticketData(session: string | undefined, id: string) {
   return transaction(async client => {
     const user = await authorized(client, session), ticket = await accessibleTicket(client, user, id);
-    const messages = await client.query<Message>(`SELECT m.id,m.body,m.private,m.created_at,u.name author,u.role FROM messages m
+    const messages = await client.query<Message>(`SELECT m.id,m.author_id,m.body,m.private,m.created_at,u.name author,u.role FROM messages m
       JOIN users u ON u.id=m.author_id AND u.tenant_id=m.tenant_id WHERE m.tenant_id=$1 AND m.ticket_id=$2
       AND ($3::text <> 'customer' OR NOT m.private) ORDER BY m.created_at,m.id`, [user.tenant_id, ticket.id, user.role]);
     const groups = user.role === 'customer' ? [] : await permittedGroups(client, user);
@@ -91,6 +91,9 @@ export async function ticketData(session: string | undefined, id: string) {
       organizations: (await client.query<Named>(`SELECT o.id,o.name FROM ticket_organization_grants p JOIN organizations o ON o.tenant_id=p.tenant_id AND o.id=p.organization_id WHERE p.tenant_id=$1 AND p.ticket_id=$2`, [user.tenant_id, ticket.id])).rows,
     } : null;
     const drafts = (await client.query<{ kind: string; body: string; version: number }>(`SELECT kind,body,version FROM ticket_drafts WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3 AND ($4::text<>'customer' OR kind='reply')`, [user.tenant_id, ticket.id, user.id, user.role])).rows;
+    const files = (await client.query<{ id: string; message_id: string; filename: string }>(`SELECT a.id,a.message_id,a.filename FROM attachments a
+      JOIN messages m ON m.tenant_id=a.tenant_id AND m.ticket_id=a.ticket_id AND m.id=a.message_id
+      WHERE a.tenant_id=$1 AND a.ticket_id=$2 AND ($3::text<>'customer' OR NOT m.private) ORDER BY a.created_at`, [user.tenant_id, ticket.id, user.role])).rows;
     const recipients = user.role === 'customer' ? [] : (await client.query<{ id: string; name: string; email: string; kind: string }>(`SELECT u.id,u.name,u.email,CASE WHEN u.id=t.requester_id THEN 'To' ELSE 'CC' END kind
       FROM tickets t JOIN users u ON u.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.id=$2 AND u.active AND u.role='customer'
       AND (u.id=t.requester_id OR (EXISTS(SELECT 1 FROM ticket_cc cc WHERE cc.tenant_id=t.tenant_id AND cc.ticket_id=t.id AND cc.user_id=u.id)
@@ -99,7 +102,7 @@ export async function ticketData(session: string | undefined, id: string) {
     const ccChoices = user.role !== 'admin' ? [] : (await client.query<Named>(`SELECT u.id,u.name FROM users u WHERE u.tenant_id=$1 AND u.role='customer' AND u.id<>$3
       AND (EXISTS(SELECT 1 FROM ticket_user_grants p WHERE p.tenant_id=u.tenant_id AND p.ticket_id=$2 AND p.user_id=u.id)
         OR EXISTS(SELECT 1 FROM ticket_cc cc WHERE cc.tenant_id=u.tenant_id AND cc.ticket_id=$2 AND cc.user_id=u.id)) ORDER BY u.name`, [user.tenant_id, ticket.id, ticket.requester_id])).rows;
-    return { user, ticket, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices };
+    return { user, ticket, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files };
   });
 }
 async function customer(client: PoolClient, tenant: string, id: unknown, active = true) {
@@ -118,6 +121,12 @@ export async function mutate(session: string | undefined, operation: string, inp
   await rateLimit(`write:${authenticated.tenant_id}:${authenticated.id}`, 120);
   return transaction(async client => {
     const user = await authorized(client, session, true);
+    if (operation === 'review-mail') {
+      admin(user);
+      const result = await client.query('UPDATE mail_intake SET state=$3,reviewed_by=$4 WHERE tenant_id=$1 AND id=$2', [user.tenant_id, uuid(input.id), choice(input.state, ['reviewed', 'dismissed']), user.id]);
+      if (!result.rowCount) throw new AppError('Intake item not found.', 404);
+      return '/intake';
+    }
     if (operation === 'create-ticket') {
       const requester = user.role === 'customer' ? user : await customer(client, user.tenant_id, input.requester_id);
       if (user.role !== 'customer' && user.role !== 'admin' && !(await visibleContacts(client, user)).some(person => person.id === requester.id)) throw new AppError('Customer not found or unavailable to your account.', 404);
