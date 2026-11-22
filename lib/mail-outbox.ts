@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { transaction } from './db.ts';
-import { AppError, uuid } from './security.ts';
+import { AppError, uuid, validateOrigin } from './security.ts';
 import { type ProviderMail, configuredSender, sendProviderMail } from './mail-provider.ts';
 import { reconcileDelivery } from './mail-events.ts';
 
@@ -47,11 +47,17 @@ export async function dispatchMail(id: string, transport: MailTransport = sendPr
     }
     let payload = item.payload;
     if (!payload) {
+      validateOrigin(process.env.APP_ORIGIN || null);
+      const files = await client.query(`SELECT a.id,a.filename FROM attachments a JOIN messages m
+        ON m.tenant_id=a.tenant_id AND m.ticket_id=a.ticket_id AND m.id=a.message_id
+        WHERE a.tenant_id=$1 AND a.ticket_id=$2 AND a.message_id=$3 AND NOT m.private ORDER BY a.id`, [item.tenant_id, item.ticket_id, item.message_id]);
+      const links = files.rows.map(file => `${file.filename}: ${process.env.APP_ORIGIN}/api/files/${file.id}`);
+      const body = `${item.body}\n\nFiles and conversation (sign in required): ${process.env.APP_ORIGIN}/tickets/${item.ticket_id}${links.length ? '\n' + links.join('\n') : ''}`;
       const domain = process.env.RESEND_RECEIVING_DOMAIN;
       if (domain && !/^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) throw new AppError('Receiving domain is invalid.', 503);
       const route = await client.query(`INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id) VALUES($1,$2,$3,$4)
         ON CONFLICT(tenant_id,ticket_id,recipient_id) DO UPDATE SET ticket_id=EXCLUDED.ticket_id RETURNING token`, [randomBytes(24).toString('hex'), item.tenant_id, item.ticket_id, item.recipient_id]);
-      payload = { to: item.email, subject: `Resolve: ${item.subject}`, text: item.body, ...(process.env.EMAIL_FROM ? { from: configuredSender() } : {}),
+      payload = { to: item.email, subject: `Resolve: ${item.subject}`, text: body, ...(process.env.EMAIL_FROM ? { from: configuredSender() } : {}),
         ...(domain ? { replyTo: `reply+${route.rows[0].token}@${domain}` } : {}) };
     }
     await client.query(`UPDATE mail_outbox SET lease_token=$2,lease_until=now()+interval '30 seconds',attempts=attempts+1,

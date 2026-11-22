@@ -15,12 +15,12 @@ Use Neander's secret environment UI, not chat or a committed environment file:
 
 | Use | Exact configuration slot / URL shape | Required permissions |
 | --- | --- | --- |
-| Running staging application | `DATABASE_URL=postgresql://<runtime-role>:<secret>@<approved-runtime-host>:5432/<staging-database>?sslmode=verify-full` | CONNECT to this database and USAGE on the application schema; USAGE on the ticket-number identity sequence; SELECT on businesses; SELECT/INSERT/UPDATE on users/organizations/groups/tickets/sessions/recovery_tokens/rate_limits; SELECT/INSERT on messages and ticket_submissions; SELECT/INSERT/DELETE on group_members/ticket_cc/ticket_user_grants/ticket_organization_grants; SELECT/INSERT/UPDATE/DELETE on ticket_drafts; SELECT/INSERT/UPDATE on mail_outbox. No schema ownership, CREATE, DROP, TRUNCATE, role administration or access to other databases. Bootstrap uses a separately approved one-off owner role, never broader web-service credentials. |
+| Running staging application | `DATABASE_URL=postgresql://<runtime-role>:<secret>@<approved-runtime-host>:5432/<staging-database>?sslmode=verify-full` | CONNECT to this database and USAGE on the application schema; USAGE on the ticket-number identity sequence; SELECT on businesses; SELECT/INSERT/UPDATE on users/organizations/groups/tickets/sessions/recovery_tokens/rate_limits; SELECT/INSERT on messages and ticket_submissions; SELECT/INSERT/DELETE on group_members/ticket_cc/ticket_user_grants/ticket_organization_grants; SELECT/INSERT/UPDATE/DELETE on ticket_drafts; SELECT/INSERT/UPDATE on mail_outbox and mail_intake; SELECT/INSERT on mail_events/mail_received/attachments; SELECT on mail_reply_routes. No schema ownership, CREATE, DROP, TRUNCATE, role administration or access to other databases. Bootstrap uses a separately approved one-off owner role, never broader web-service credentials. |
 | Explicit migration one-off | Set that one-off process's `DATABASE_URL=postgresql://<migration-owner>:<secret>@<approved-direct-host>:5432/<same-staging-database>?sslmode=verify-full` | Direct non-pooling connection; CONNECT/USAGE/CREATE on the approved schema; ownership/ALTER/REFERENCES of migrated tables; CREATE FUNCTION/TRIGGER and required indexes/constraints; SELECT/INSERT on resolve_migrations and ability to create it. Keep these credentials out of the running web service. |
 
 The migration tool reads `DATABASE_URL`; a separate `MIGRATION_DATABASE_URL`
 variable is **not implemented**. Supply the direct URL only to the approved
-one-off migration environment. Back up and review migrations 001–003 before
+one-off migration environment. Back up and review migrations 001–004 before
 `pnpm db:migrate`; do not bootstrap or fixture an existing staging database.
 Migration 003 adds fields/tables and initializes legacy resolved timestamps from
 existing update times. It preserves accounts, message bodies, grants and statuses.
@@ -44,18 +44,18 @@ follow-ups; no grants, private notes or files are copied.
   `EMAIL_FROM="Resolve <approved-sender@approved-provider-or-owner-domain>"`.
   A provider-owned supported address/domain is acceptable; do not require buying
   a custom domain. Confirm the provider's rules permit the actual test recipients.
-- Existing recovery mail uses server-only `RESEND_API_KEY` with permission to
+- Recovery and ticket mail use server-only `RESEND_API_KEY` with permission to
   send from the approved sender, not account administration, contacts management
-  or billing. If using another provider, implement and review that adapter first;
-  do not assume this key connects the new ticket outbox.
-- New ticket outbox delivery currently has only an **internal injected
-  `MailTransport` interface**, exercised offline. It is not wired to Resend or
-  any external API, scheduler or public dispatch endpoint. No live ticket mail
-  is sent. Select and verify the provider-specific API/authentication and stable
-  idempotency-key semantics before adding its adapter. A timeout may follow
-  provider acceptance; retries must reuse the outbox ID and must not duplicate
-  delivery. The internal adapter must respect its abort signal; timeout is ten
-  seconds and the application permits at most five attempts per item.
+  or billing. The inbound web process also needs receiving-message/attachment
+  read access; the worker does not. If separate provider keys are available,
+  supply them to each process's own `RESEND_API_KEY` setting, not a broader shared
+  account-admin key. Another provider requires a reviewed adapter.
+- The packaged worker calls only `https://api.resend.com/emails`, with server
+  authorization and a stable outbox-ID idempotency header; redirects are refused.
+  There is no configurable provider endpoint or production synthetic-transport
+  switch. Synthetic tests mount a test-only Node fetch preload outside the image.
+  Confirm the provider account's actual idempotency and receiving contracts before
+  live acceptance. No live ticket mail has been tested here.
 - Give the tester secure access to at least two distinct customer inboxes and
   staff inboxes, with approved sender/recipient addresses, ability to inspect raw
   headers and attachments, and permission to send/reply. Cover both synthetic
@@ -68,28 +68,31 @@ follow-ups; no grants, private notes or files are copied.
 
 ## Inbound routing and callbacks — implementation and owner gates
 
-**No inbound email callback endpoint or provider payload contract is implemented
-in this slice.** Opaque reply-route generation, authorized sender matching,
-unknown-sender triage, attachment intake and authenticated replay-protected
-callback processing remain Not run / implementation pending. Existing portal
-authentication never treats email possession or a domain match as verification.
-Do not send inbound events to the existing form action endpoint.
+`POST /api/mail/resend` verifies raw-body Svix-style signatures using
+`RESEND_WEBHOOK_SECRET` with a five-minute timestamp tolerance and event-ID/body
+replay protection. It fetches received content from the fixed authenticated
+Resend receiving API; supplied webhook body content is not trusted as mail.
+Opaque reply routes must belong to the configured business and to the active
+authenticated customer sender (DMARC pass), with current requester or explicit
+person-granted CC access. Email/domain possession alone never grants access.
+Unknown, inactive, spoofed or unsafe-content senders enter admin-only triage:
+no user is created and attachments are not imported there. Manual provider review
+is required for triaged files; retention in the provider account must be agreed.
 
-Before implementation, obtain and review official documentation for the chosen
-provider's exact contract rather than inventing signature headers or payloads.
-The owner must supply:
+The implemented adapter contract is synthetic-tested, not verified against a
+live account. The owner/mail administrator must confirm it against the current
+provider contract and supply:
 
 1. Exact receiving address and routing domain; whether an already-owned domain's
    MX records or approved forwarding to a provider address are needed, exact
    required DNS values from the provider, and who can approve those changes.
-2. Exact HTTPS staging origin and the separately agreed callback path. The final
-   callback URL is **not yet assigned**; it must be registered only once the
-   authenticated endpoint and payload schema exist. A public URL alone is not
-   authorization to ingest mail.
-3. Signing-secret material through Neander's secret UI, key identifier/rotation
-   policy, signature algorithm, header names, raw-body canonicalization, timestamp
-   tolerance and event-ID uniqueness/retry rules. No current inbound secret env
-   var is advertised as supported.
+2. Exact HTTPS `APP_ORIGIN`, `RESEND_RECEIVING_DOMAIN`, `RESEND_INBOUND_ADDRESS`
+   and `RESEND_INBOUND_TENANT_ID` for the approved business. Register
+   `<APP_ORIGIN>/api/mail/resend` only with owner approval and verified settings.
+   One inbound business is configured per deployment; arbitrary multi-business
+   routing is not implemented. A public URL alone is not ingestion authorization.
+3. `RESEND_WEBHOOK_SECRET` through Neander's secret settings, plus an approved
+   key rotation and replay/retry policy. No secrets in chat, source or logs.
 4. Event subscriptions and verified example schemas for inbound received,
    outbound delivered, bounced/complained/deferred and provider errors as actually
    supported. Confirm message/event IDs, sender/envelope sender, To/CC,
@@ -102,22 +105,95 @@ The owner must supply:
    bounces, delayed mail and cross-business threading. Unknown senders must enter
    isolated triage, not become verified users or gain old-ticket access.
 
-## Scheduler and files — separate unprovisioned dependencies
+## Worker and scheduler — owner/platform setup contract
 
-Provide the approved Neander scheduling mechanism, service identity, invocation
-authentication/secret delivery, frequency, bounded retry/lease rules and cost
-approval. The outbox dispatcher is a server-only library with no automatic runner;
-it must not be exposed as an unauthenticated web endpoint. Its provider-independent
-dedupe/revocation tests do not certify scheduler restart or provider timeout
-ambiguity across a crashed process. Closure reminders and SLA automation are
-separate future work.
+The reviewed production image includes `scripts/dispatch-mail.mjs`, `lib/` and
+its runtime dependencies. Approved-image one-off command, working directory `/app`:
 
-For attachments, supply an approved private object store/bucket, region,
-server-only read/write/delete scope limited to its staging prefix, short-lived
-authorized download mechanism, malware/quarantine process, size/type limits,
-retention and backup/restore policy. No public buckets or attachment URLs. File
-permissions, archive and byte-identical restoration must be verified separately;
-this slice does not accept files.
+```sh
+node scripts/dispatch-mail.mjs --confirm-dispatch
+```
+
+No HTTP dispatch endpoint, infrastructure provisioning or scheduler is added.
+The owner must name Neander's supported scheduled-container/one-off job mechanism
+and approve its identity, costs and configuration. Existing compose environment
+declarations already cover all required settings; no unsupported scheduling
+extension or new runtime variable is added. Configure the separate job as follows:
+
+- Pin the same approved image digest as the web deployment; run as image user
+  `node`, not root; no ingress/public URL, no Docker socket or host mounts.
+- Grant the scheduler identity only invocation of this specific approved job,
+  not image/configuration changes or secret/database access. Grant the runtime
+  job identity only its five settings: dedicated `DATABASE_URL`, `APP_ORIGIN`,
+  send-only `RESEND_API_KEY`, `EMAIL_FROM`, `RESEND_RECEIVING_DOMAIN`. Keep settings
+  in Neander's secret settings; do not copy migration, bootstrap, webhook or inbox
+  credentials into the worker. Restrict database and provider network access.
+- Use an initially approved once-per-minute schedule, one active invocation,
+  five-minute execution deadline and no immediate platform retry (next scheduled
+  invocation retries eligible rows). One invocation selects up to 20 jobs.
+  Overlapping/duplicate jobs are safe but add load; monitor backlog and approve
+  any capacity increase. No actual platform schedule is claimed until configured.
+- A committed 30-second lease survives process death; provider timeout is ten
+  seconds; retry the same payload and outbox ID after lease expiry. Five attempts
+  maximum and a conservative 23-hour window from first attempt bound ambiguity.
+  No automatic resend for accepted/delivered/delayed/bounced/complained/suppressed
+  deliveries. Recipient access and unchanged email are checked before each send.
+- Exit 0 means the batch ran (including empty, busy or suppressed work), **not**
+  inbox receipt. Exit 1 means configuration/runtime/provider failure. Logs contain
+  counts/states only. Monitor failed, bounced, complained and stale/expired queue
+  rows using authorized operator access; an expired budget may be skipped by the
+  runner, so a successful empty invocation is not evidence of a healthy backlog.
+  Escalate to the owner; never clear payload, change delivery IDs or reset budgets
+  to force a resend. Check provider evidence before approving any new submission.
+
+Dedicated database role: CONNECT on this database, USAGE on the app schema,
+no ownership, superuser, CREATE, DDL, role administration or inherited broad role.
+Apply these explicit grants as the separately approved database owner (replace
+the role/schema names with the approved ones; do not run against unapproved data):
+
+```sql
+GRANT SELECT ON mail_outbox,tickets,messages,ticket_cc,ticket_user_grants,mail_reply_routes,mail_events TO resolve_mail_worker;
+GRANT SELECT(id,tenant_id,email,active,role) ON users TO resolve_mail_worker;
+GRANT SELECT(id,tenant_id,ticket_id,message_id,filename) ON attachments TO resolve_mail_worker;
+GRANT UPDATE ON mail_outbox TO resolve_mail_worker;
+GRANT INSERT,UPDATE ON mail_reply_routes TO resolve_mail_worker;
+```
+
+No sessions, password hashes, recovery tokens, attachment bytes, fixture/migration
+rights or message-edit privileges are needed. This is a trusted server worker
+with read access across businesses in that database, not a tenant-scoped role.
+Use a dedicated restricted database where stricter isolation is required.
+The synthetic packaged-worker test exercises exactly these grants and verifies
+denial of recovery/password/file-byte/DDL/message-update privileges.
+
+## Protected incoming and outgoing files
+
+Files are private Postgres bytea rows with immutable upload keys and checksums,
+not public objects. Both intake and uploads accept only validated plain UTF-8
+`.txt` files (1–262144 bytes; five per message; 100 per ticket). Archives, images,
+PDFs, active markup, binary and unsafe files are rejected or triaged, not silently
+accepted. General attachment formats, malware scanning/quarantine and external
+storage remain separate approved work, not a claim of full file acceptance.
+
+Outbound mail includes **authenticated protected links, not MIME attachments**.
+At the first attempt only public files attached to that exact message are linked
+via `<APP_ORIGIN>/api/files/<id>`. Every new payload also links to its conversation
+so later uploads can be found after sign-in. A failed/crashed send retains exactly
+the original links/text/sender/recipient/key; files uploaded after that snapshot
+are not appended to its immutable payload. Legacy snapshotted payloads without
+links are not rewritten; send a newly approved public reply if links are needed.
+Private note/file names, IDs and contents are excluded from customer payloads
+and email. Each file download rechecks current session, business, ticket access
+and message privacy; a forwarded URL grants no access. The user may need to sign
+in via the conversation link before following a per-file link. Revocation blocks
+future downloads/sends; already delivered text or downloaded bytes cannot be
+recalled. Link presence is not proof of inbox receipt or provider retention.
+
+Authorized inbound files are stored on the correct public message/ticket; unknown
+senders' files are not imported or shared. Invalid/foreign routes are rejected.
+Back up file bytes with the database. Owner-approved retention, archive/restore,
+byte-identical backup restoration and live attachment round trip remain untested.
+Closure reminders, SLA automation and group-2 UI features are separate work.
 
 ## Managed preview and remaining acceptance
 

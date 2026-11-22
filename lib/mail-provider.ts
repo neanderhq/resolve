@@ -8,7 +8,7 @@ export function configuredSender() {
 export async function sendProviderMail(mail: ProviderMail, request: typeof fetch = fetch): Promise<{ id: string }> {
   if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) throw new AppError('Email provider is not configured.', 503);
   const response = await request('https://api.resend.com/emails', {
-    method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': mail.idempotencyKey },
+    method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': mail.idempotencyKey },
     body: JSON.stringify({ from: mail.from || configuredSender(), to: [mail.to], subject: mail.subject, text: mail.text, ...(mail.replyTo ? { reply_to: mail.replyTo, headers: { 'X-Resolve-Loop': 'outbound', 'Auto-Submitted': 'auto-generated' } } : {}) }), signal: mail.signal,
   });
   if (!response.ok) throw new AppError('Provider acceptance was not confirmed.', 503);

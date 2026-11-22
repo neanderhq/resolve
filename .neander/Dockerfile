@@ -15,7 +15,7 @@ COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
 COPY --from=build --chown=node:node /app/lib ./lib
 COPY --from=build --chown=node:node /app/migrations ./migrations
-COPY --from=build --chown=node:node /app/scripts/migrate.mjs /app/scripts/bootstrap.mjs ./scripts/
+COPY --from=build --chown=node:node /app/scripts/migrate.mjs /app/scripts/bootstrap.mjs /app/scripts/dispatch-mail.mjs ./scripts/
 COPY .neander/entrypoint.sh /entrypoint.sh
 USER node
 EXPOSE 8080

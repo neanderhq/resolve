@@ -33,6 +33,7 @@ test('Resend adapter uses server credentials, stable key, Resolve sender and opa
     const mail = { to: 'customer@example.invalid', subject: 'Resolve: help', text: 'Public only', idempotencyKey: randomUUID(), replyTo: 'reply+' + 'a'.repeat(48) + '@mail.example.invalid', signal: AbortSignal.timeout(1000) };
     await sendProviderMail(mail, async (url, options) => {
       assert.equal(url, 'https://api.resend.com/emails');
+      assert.equal(options.redirect, 'error');
       assert.equal(options.headers['Idempotency-Key'], mail.idempotencyKey);
       assert.equal(options.headers.Authorization, 'Bearer synthetic-only');
       const body = JSON.parse(options.body);

@@ -2,7 +2,12 @@
 
 Source: the complete user-supplied “Pasted text.txt” attached as text in the
 2026-11-22 handoff, preserved below. It is available, not a missing dependency.
-Latest scoped instruction: continue PR #3 on `neander/lifecycle-collaboration-email`
+Latest scoped instruction: group 1 backend/runtime only on the clean selected
+PR #3 branch after `5a1ebddab567c23d12619ccceb7365d1259a26ef`: package and test
+the worker, protected incoming/outgoing files and synthetic mail robustness.
+No UI/group-2 expansion, commit, push, merge, provisioning or spend. Preserve the
+full verbatim scope below; remaining live dependencies do not become passes.
+Prior scoped instruction: continue PR #3 on `neander/lifecycle-collaboration-email`
 and fix lost-response retry before further email work. Preserve the original
 submission key and payload, replay before saving a deleted draft, recover the
 redirect once, reject changed-payload key reuse, and retain authorization and
@@ -84,6 +89,81 @@ app and actual-phone checks remain separate acceptance gates.
 
 ## Current inventory
 
+### Group 1 packaged worker and protected mail files — 2026-11-22
+
+R-025/R-026: the production image omitted `scripts/dispatch-mail.mjs`, and public
+files were stored/downloadable but not linked in outgoing mail. The image now
+packages the one-off worker with its existing runtime dependencies. Exact command
+in `/app`: `node scripts/dispatch-mail.mjs --confirm-dispatch`. The worker uses
+the fixed HTTPS provider API with redirects refused, logs only batch counts/states
+and exits nonzero on a failed provider attempt. No public dispatch endpoint or
+scheduler provisioning is added. README and live-verification-access.md document
+the owner-approved image/job setup, separate invocation/runtime identities,
+dedicated database grants, five secret settings, once-per-minute initial schedule,
+five-minute job deadline, backlog monitoring and safe operator recovery.
+
+Outgoing mail uses **authenticated links, not MIME attachments or bearer URLs**.
+Public files present on that message at first claim get individual links; every
+new payload also links to the signed-in conversation for later uploads. Snapshot
+text, sender, recipient, links and delivery key remain immutable after a failure
+or process crash. Existing payloads without links are not retroactively changed.
+Private note/file names, IDs and contents remain absent from customer HTML/data
+and email. Downloads recheck current session/business/ticket/message access.
+Authorized inbound files create or thread to the correct public ticket message;
+unknown/unsafe senders' attachments are not imported and require provider review.
+Only bounded validated plain UTF-8 `.txt` files are supported (256 KiB each;
+five/message; 100/ticket). No migration or customer UI change was needed.
+
+**Observed local automated passes for this uncommitted group-1 checkpoint:**
+
+- `pnpm verify`: types, lint, 14 Node tests, 7 policy tests and production build.
+- `pnpm test:phase`: 19/19 isolated real-Postgres tests. Retained Cedar/Harbor
+  route denial, signature/replay/loop/spoof/revocation and lost-draft replay cases;
+  extended authorized inbound thread/new-ticket attachment bytes, no unknown-sender
+  ticket/user/file creation, public-only outbound links, delayed/bounced/reordered
+  events (including events before acceptance), and no terminal-state resend.
+- `docker build -f .neander/Dockerfile -t resolve:mail-worker-check .`: fresh
+  image `sha256:cc9083bf14612ae3b03ccd1446a5c14817ab8dee3146c5c7830e89da6f84e1b4`.
+  Image query confirmed Node 24.22.3, non-root user, packaged worker and resolvable
+  `pg`; test preload/harness are absent from the runtime image.
+- `NEANDER_TEMPLATE_IMAGE=resolve:mail-worker-check python3 scripts/test_entrypoint.py`:
+  passed. `NEANDER_TEMPLATE_IMAGE=resolve:mail-worker-check pnpm test:production`:
+  full Chromium passed, including the unchanged lost-response regression, original
+  payload/key replay, exactly one recovered document GET/200, one message/submission
+  and one outbox item per authorized To/CC recipient, plus changed-body rejection.
+- `NEANDER_TEMPLATE_IMAGE=resolve:mail-worker-check pnpm test:worker`: passed.
+  The real packaged process ran as a dedicated restricted mail database role;
+  SIGKILL after a committed lease and synthetic provider acceptance left a durable
+  claim. An active lease prevented retry; controlled SQL lease expiry in the test
+  then allowed fresh duplicate processes to replay byte-identical payload/key
+  without a second synthetic provider delivery. Later public uploads/subject changes
+  did not alter the payload. Missing confirmation and provider failure exited 1.
+  Revoked CC before retry and deactivated requester before send were suppressed.
+  Real built-image HTTP checks verified exact public bytes, anonymous 401,
+  cross-business/private-file 404, staff private download, private/no-store headers,
+  no private file data in customer HTML, and revoked-download 404.
+
+Host harness/check runtime is Node 24.4.1 / pnpm 11.18.0 (not the local Node pin);
+the fresh application and worker execute pinned Node 24.22.3 and build with pnpm
+11.18.0. Production CI now includes the packaged-worker regression, but **no new
+CI result for these uncommitted changes** is claimed. No application source changed
+after the fresh image build; later edits are test harnesses and documentation.
+
+Residual group-1 acceptance: owner must approve/configure Neander's supported job
+mechanism/identity/settings and staging database roles, verified sender, receiving
+address/domain, webhook registration/secret and secure real inbox/role access.
+Live incoming file → ticket → agent reply received by customer → customer threaded reply and
+different-password recovery/session revocation remain **Blocked / not run**.
+Provider acceptance or a synthetic stub is not inbox delivery. Actual scheduler
+operation, backup/byte-identical restoration, retention, broader file formats and
+malware/quarantine remain unverified or separate work. One inbound business is
+configured per deployment; unknown-sender files stay with provider for review.
+Revocation cannot recall delivered text/downloaded bytes. The server worker is
+trusted across businesses in its database, not a tenant-isolated SQL role.
+No live credentials/services, managed preview, published app or physical phone were
+used. This checkpoint stops before group 2; existing reload-after-ambiguous-send
+and draft-save-response-loss limitations remain. PRs still require maintainer review.
+
 ### PR #3 Harbor mail fixture correction — 2026-11-22
 
 R-024: observed failed GitHub Actions run `45057358252` at `b40b61a`
@@ -100,10 +180,15 @@ Independent local `pnpm test:phase` retest passed all 19 tests with zero failure
 in disposable Docker Postgres. `pnpm verify` also passed types, lint, 14 Node
 tests, 7 policy tests and the production build. These checks used host Node
 24.4.1 / pnpm 11.18.0, not pinned Node 24.22.3 (not installed locally).
-Independent pinned-runtime/CI retest remains pending. Branch remains
-`neander/lifecycle-collaboration-email` at `b40b61a` plus this uncommitted
-test/docs correction. No commit, push, preview, production Chromium rerun or new
-CI result is claimed; application and Chromium source files are unchanged.
+At that checkpoint independent pinned-runtime/CI retest remained pending and the
+branch was `b40b61a` plus the uncommitted fixture correction. The coordinating
+workflow subsequently supplied observed green PR #3 fixture CI at full SHA
+`5a1ebddab567c23d12619ccceb7365d1259a26ef`, run `45058586716`:
+`policy` job `137319219282`, `app` job `137319219138`, and `production` job
+`137319219334` all completed successfully. R-024 is **Fixed / CI retested for that
+fixture revision**. These are supplied CI observations, not an independent GitHub
+query in this worker, and do not certify the later uncommitted group-1 changes.
+The failed run and attributed temporary-copy pass above remain historical evidence.
 
 ### PR #3 lost-response retry correction — 2026-11-22
 
@@ -251,7 +336,7 @@ gates. Do not mark the overall Plan or email acceptance complete.
 | ID | Acceptance requirement | Status | Evidence / remaining gate |
 | --- | --- | --- | --- |
 | P1 | Neander build/test/hosting/database; one brand/business; teams fewer than 500; no 500-ticket/customer cap | Partial | Next/Postgres/Neander recipes preserved; production platform and load not verified; latest-200 queue is not a storage cap |
-| P2 | Resolve UI, titles, mail sender/templates, reports/exports/handover | Partial | Existing UI/title and recovery subject; reports/exports/ticket mail not implemented; approved sender required |
+| P2 | Resolve UI, titles, mail sender/templates, reports/exports/handover | Partial | Existing UI/title and Resolve recovery/ticket mail sender/subject; reports/exports remain deferred and approved live sender required |
 | P3 | Authentication, password recovery, sessions | Partial | Existing server implementation; recovery transport simulation is historical, real inbox blocked |
 | P4 | Surface email/scheduler/storage/licensing/access/cost before action; no paid plan/custom domain required | Partial | Exact owners/dependencies in handover; no provisioning/spend this action; final license/platform review pending |
 | A1 | Real admin/manager/agent/customer, groups, contacts, organizations, validated CSV import | Partial | Manager schema/type/creation/profile plus existing directory; imports not implemented |
@@ -262,15 +347,15 @@ gates. Do not mark the overall Plan or email acceptance complete.
 | C2 | Unknown-sender mail triage without access to old tickets; phone/walk-up intake | Not run | Mail and contact-channel features deferred; current portal intake is ungrouped admin triage |
 | W1 | Queues/priority/assignment/category/product/tags/filters/sort/saved views/pagination/authorized bulk | Partial | Queues, group filter, priority and assignment exist; remaining controls deferred |
 | W2 | New/Open/Pending customer/Resolved/Closed; resolution details/windows; late-reply follow-ups | Partial | Migration 003 and server/UI implement five states and public resolution details; configurable manual close/reopen rules and requester-only unshared follow-ups tested locally; scheduled closure/full audit and preview/live acceptance pending |
-| K1 | Public replies/private notes/files/mentions/canned replies/drafts/presence | Partial | Public replies/private notes and per-account durable drafts implemented; files/mentions/canned replies/presence remain deferred |
-| K2 | Review To/CC; authorized participant changes; no private payload/email/search/notification/export leakage | Partial | Staff review fixed requester To and admin-approved explicitly person-granted CC; offline transport excludes private content and rechecks revoked recipients; customer payloads hide recipients/delivery summaries/other drafts; inbound participants/files/search/notifications/exports remain unimplemented or unverified |
-| K3 | Concurrent edits/sends; failure/session-expiry draft retention; duplicate-send prevention | Partial | Local isolated tests cover optimistic ticket/draft conflicts and duplicate/altered submission keys; saved drafts survive rejected sends/session expiry without browser storage; R-022 full built-container Chromium verifies current-tab lost-response replay without duplicate messages/outbox; reload-after-ambiguity and draft-save response loss remain limitations; unsaved offline edits and provider crash ambiguity require separate handling/verification |
+| K1 | Public replies/private notes/files/mentions/canned replies/drafts/presence | Partial | Public replies/private notes/drafts and protected bounded text files implemented and synthetic-tested; mentions/canned replies/presence/general file formats remain deferred |
+| K2 | Review To/CC; authorized participant changes; no private payload/email/search/notification/export leakage | Partial | Staff review requester To and explicitly person-granted admin-approved CC; packaged worker rechecks revocation; authenticated public file links and private-file/customer HTML exclusion verified; search/notifications/exports and live mail remain pending |
+| K3 | Concurrent edits/sends; failure/session-expiry draft retention; duplicate-send prevention | Partial | Optimistic versions and duplicate/altered keys tested; full Chromium retains current-tab lost-response recovery; packaged worker crash/restart and duplicate processes retain payload/key with one synthetic provider delivery; reload-after-ambiguity/draft-save-response-loss/unsaved-offline and live-provider ambiguity remain limitations |
 | D1 | Compatible same-requester merge preserving messages/files/visibility/IDs/history/old-thread routing; secondary read-only | Not run | Merges not implemented |
 | D2 | Reject cross-business/different-requester/incompatible-access merge; related links grant nothing | Not run | Merge/link features deferred |
-| E1 | Real incoming mail+attachment creates ticket; agent reply in inbox; customer reply threads back; real recovery mail | Blocked | Exact owner/provider/staging/inbox dependencies in live-verification-access.md; outbound adapter and inbound/attachment implementation still required; no live round trip run |
-| E2 | Metadata/opaque routing plus authorized sender; authenticated callbacks | Not run | Inbound mail deferred |
-| E3 | Unknown senders/spoof/replay/duplicates/delay/loops/auto-replies/bounces/retry failures | Partial | Offline outbound timeout/failure and bounded stable-key retries tested; inbound sender/spoof/event replay/loops/bounces and live provider robustness remain unimplemented or unverified |
-| E4 | Visible delivery errors; acceptance distinct from actual receipt; exact owner setup; secrets server-side | Partial | Transactional outbox and staff-only safe queued/failed/accepted/suppressed summaries; stable recipient delivery keys and bounded offline retries/timeouts; no live adapter/receipt callbacks; exact access gates documented |
+| E1 | Real incoming mail+attachment creates ticket; agent reply in inbox; customer reply threads back; real recovery mail | Blocked | Packaged worker/inbound/text-file links synthetic-tested; exact owner/provider/staging/inbox dependencies in live-verification-access.md remain; no live email/recovery round trip |
+| E2 | Metadata/opaque routing plus authorized sender; authenticated callbacks | Partial | Fixed provider retrieval and signature/replay verification; tenant/recipient-bound opaque routes with authenticated active requester/CC and protected inbound files tested in real Postgres; live provider setup unverified |
+| E3 | Unknown senders/spoof/replay/duplicates/delay/loops/auto-replies/bounces/retry failures | Partial | Synthetic isolated triage/no identity or attachment import; spoof/replay/loop/cross-business denial; delayed/bounced/reordered events and packaged crash/restart/duplicate/revocation cases pass; live robustness and actual scheduler pending |
+| E4 | Visible delivery errors; acceptance distinct from actual receipt; exact owner setup; secrets server-side | Partial | Staff-only safe queue/error summaries distinguish acceptance/receipt; delayed events surface without resend; exact packaged command and least-privilege scheduler/settings contract documented; live provider/operational setup not provisioned |
 | S1 | First human response/resolution by priority/tier/group; hours/holidays/time zones/pauses/escalations | Not run | SLA features deferred |
 | S2 | Preserve elapsed clocks/breaches across reassignment/priority/reopen; exclude auto-receipts/private notes | Not run | SLA calculation cases deferred |
 | S3 | Routing/active-agent round robin/follow-ups/closure reminders; stale/duplicate jobs and loop prevention | Blocked | Implementation deferred; approved Neander scheduler mechanism/authentication/ownership needed before provisioning |
@@ -280,7 +365,7 @@ gates. Do not mark the overall Plan or email acceptance complete.
 | O2 | Authorized spreadsheet-safe CSV exports and audit history | Not run | Export/audit features deferred |
 | O3 | Departing-agent reassignment/admin recovery; archive/restore tickets/articles/files | Partial | Admin assignment and password recovery exist; operational recovery/archive deferred |
 | O4 | Backup/recovery of conversations/files/configuration | Blocked | Approved database backup/restore and storage policy needed from owners; no restore attempted |
-| O5 | Server validation/safe uploads/content/atomic writes/conflict-retry handling | Partial | Current validation/transactions/plain-text rendering retained; uploads/conflict workflow deferred |
+| O5 | Server validation/safe uploads/content/atomic writes/conflict-retry handling | Partial | Text-only file validation/immutable upload keys/protected downloads and atomic version/retry handling synthetic-tested; general file formats/malware and live/restore acceptance pending |
 | T1 | Synthetic real staff/customer accounts, separate organizations, second support business | Pass | Automated GitHub environment only: same revision/run; isolated Cedar/Harbor and Atlas/Beacon accounts with inside/outside manager and agent fixtures; no live role-account or device certification |
 | T2 | Portal/live email/participant/merge journeys | Partial | Portal implementation/tests exist; other journeys deferred or blocked |
 | T3 | Unauthorized notes/files/history/search/exports via UI/URLs/APIs | Partial | Same successful CI revision/run covers current notes/thread/queues/counts/directory/lookups/mutations and rendered DOM/HTML/RSC privacy; files/search/exports and full history scope remain unimplemented or unverified |

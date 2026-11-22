@@ -66,7 +66,7 @@ export async function receiveWebhook(raw: string, headers: Headers, retrieve: (i
   }
   let event;
   try { event = JSON.parse(raw); } catch { throw new AppError('Invalid webhook body.'); }
-  if (!['email.received', 'email.delivered', 'email.bounced', 'email.complained'].includes(event.type)) return 'ignored';
+  if (!['email.received', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.complained'].includes(event.type)) return 'ignored';
   const provider = uuid(event.data?.email_id);
   const occurred = new Date(event.created_at);
   if (!Number.isFinite(occurred.getTime()) || occurred.getTime() > Date.now() + 300000) throw new AppError('Invalid event timestamp.');

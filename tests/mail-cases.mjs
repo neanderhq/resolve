@@ -53,13 +53,26 @@ export async function mailCases(fixture, sessions) {
     const transport = async mail => { mails.push(mail); assert.ok(!JSON.stringify(mail).includes('PRIVATE')); return { id: randomUUID() }; };
     await Promise.all(Array.from({ length: 6 }, () => dispatchMail(item.id, transport)));
     assert.equal(mails.length, 1); assert.equal(mails[0].idempotencyKey, item.id); assert.ok(mails[0].replyTo.split('@')[0].length <= 64);
+    assert.ok(mails[0].text.includes(`${process.env.APP_ORIGIN}/api/files/${publicFile}`));
+    assert.ok(mails[0].text.includes(`${process.env.APP_ORIGIN}/tickets/${id}`));
+    assert.ok(!mails[0].text.includes(privateFile)); assert.ok(!mails[0].text.includes('private-log.txt'));
     const stored = (await database().query('SELECT * FROM mail_outbox WHERE id=$1', [item.id])).rows[0];
     assert.equal(stored.attempts, 1); assert.equal(stored.state, 'accepted');
     const rawEvent = (type, provider) => JSON.stringify({ type, created_at: new Date().toISOString(), data: { email_id: provider } });
+    const delay = rawEvent('email.delivery_delayed', stored.provider_id);
+    assert.equal(await receiveWebhook(delay, signEvent(delay, process.env.RESEND_WEBHOOK_SECRET)), 'recorded');
+    const delayed = (await database().query('SELECT state,error FROM mail_outbox WHERE id=$1', [item.id])).rows[0];
+    assert.equal(delayed.state, 'accepted'); assert.match(delayed.error, /delayed delivery/);
+    assert.equal(await dispatchMail(item.id, () => assert.fail('Do not resend delayed mail')), 'accepted');
     for (const type of ['email.delivered', 'email.bounced', 'email.delivered', 'email.complained']) {
       const raw = rawEvent(type, stored.provider_id);
       assert.equal(await receiveWebhook(raw, signEvent(raw, process.env.RESEND_WEBHOOK_SECRET)), 'recorded');
+      const delivery = (await database().query('SELECT state,error FROM mail_outbox WHERE id=$1', [item.id])).rows[0];
+      if (type === 'email.bounced') assert.equal(delivery.state, 'bounced');
+      if (type === 'email.delivered' && delivery.state === 'delivered') assert.equal(delivery.error, null);
     }
+    const reordered = JSON.stringify({ type: 'email.delivery_delayed', created_at: new Date(Date.now() - 86400000).toISOString(), data: { email_id: stored.provider_id } });
+    assert.equal(await receiveWebhook(reordered, signEvent(reordered, process.env.RESEND_WEBHOOK_SECRET)), 'recorded');
     assert.equal((await database().query('SELECT state FROM mail_outbox WHERE id=$1', [item.id])).rows[0].state, 'complained');
     assert.equal(await dispatchMail(item.id, () => assert.fail('Never resend a complaint')), 'complained');
     let incoming = { id: randomUUID(), from: fixture.users.customer.email, to: [mails[0].replyTo], subject: 'Re: mail', text: 'Inbound authorized reply', headers: {}, authentication: { dmarc: 'pass' }, files: [{ ...file, filename: 'incoming.txt' }] };
@@ -77,8 +90,15 @@ export async function mailCases(fixture, sessions) {
     assert.deepEqual(await Promise.all([receiveWebhook(otherRaw, signEvent(otherRaw, process.env.RESEND_WEBHOOK_SECRET), async () => sameMail), receiveWebhook(otherRaw, signEvent(otherRaw, process.env.RESEND_WEBHOOK_SECRET), async () => sameMail)]), ['duplicate', 'duplicate']);
     assert.equal((await ticketData(sessions.customer, id)).messages.filter(message => message.body === 'Inbound authorized reply').length, 1);
     assert.equal((await ticketData(sessions.customer, id)).files.filter(file => file.filename === 'incoming.txt').length, 1);
+    const incomingFile = (await ticketData(sessions.customer, id)).files.find(file => file.filename === 'incoming.txt');
+    assert.deepEqual((await downloadFile(sessions.customer, incomingFile.id)).content, file.content);
+    await rejected(downloadFile(sessions.otherCustomer, incomingFile.id), 404);
     const before = (await database().query('SELECT count(*)::int count FROM users')).rows[0].count;
-    assert.equal((await deliver({ from: 'unknown@example.invalid', to: [process.env.RESEND_INBOUND_ADDRESS] })).result, 'triage');
+    const ticketsBeforeTriage = (await database().query('SELECT count(*)::int count FROM tickets')).rows[0].count;
+    const filesBeforeTriage = (await database().query('SELECT count(*)::int count FROM attachments')).rows[0].count;
+    assert.equal((await deliver({ from: 'unknown@example.invalid', to: [process.env.RESEND_INBOUND_ADDRESS], files: [file] })).result, 'triage');
+    assert.equal((await database().query('SELECT count(*)::int count FROM attachments')).rows[0].count, filesBeforeTriage);
+    assert.equal((await database().query('SELECT count(*)::int count FROM tickets')).rows[0].count, ticketsBeforeTriage);
     assert.equal((await deliver({ from: fixture.users.otherCustomer.email, to: [mails[0].replyTo] })).result, 'triage');
     assert.equal((await deliver({ from: fixture.users.customer.email, authentication: { dmarc: 'fail' } })).result, 'triage');
     assert.equal((await deliver({ authentication: { dmarc: 'pass' }, to: ['reply+' + 'a'.repeat(48) + '@mail.example.invalid'] })).result, 'rejected-route');
@@ -95,9 +115,12 @@ export async function mailCases(fixture, sessions) {
     for (const key of ['customer', 'agent', 'manager']) await rejected(submit(sessions[key], 'review-mail', { id: triage.id, state: 'reviewed' }), 403);
     await rejected(submit(sessions.otherAdmin, 'review-mail', { id: triage.id, state: 'reviewed' }), 404);
     assert.equal(await submit(sessions.admin, 'review-mail', { id: triage.id, state: 'reviewed' }), '/intake');
-    assert.equal((await deliver({ to: [process.env.RESEND_INBOUND_ADDRESS], issue: undefined, text: 'Fresh verified customer email' })).result, 'imported');
+    assert.equal((await deliver({ to: [process.env.RESEND_INBOUND_ADDRESS], issue: undefined, text: 'Fresh verified customer email', files: [file] })).result, 'imported');
     const fresh = (await database().query("SELECT * FROM tickets WHERE tenant_id=$1 AND subject='Re: mail' ORDER BY created_at DESC LIMIT 1", [tenant])).rows[0];
     assert.equal(fresh.group_id, null); await rejected(ticketData(sessions.agent, fresh.id), 404); await rejected(ticketData(sessions.colleague, fresh.id), 404);
+    const freshFile = (await ticketData(sessions.customer, fresh.id)).files[0];
+    assert.deepEqual((await downloadFile(sessions.customer, freshFile.id)).content, file.content);
+    await rejected(downloadFile(sessions.otherCustomer, freshFile.id), 404);
     await database().query('UPDATE users SET active=false WHERE id=$1', [fixture.users.customer.id]);
     await rejected(downloadFile(sessions.customer, publicFile), 401);
     assert.equal((await deliver({ to: [mails[0].replyTo] })).result, 'triage');
@@ -115,6 +138,8 @@ export async function mailCases(fixture, sessions) {
     await mutate(sessions.agent, 'reply', { ticket_id: id, body: 'Early delivery event' });
     const early = (await database().query("SELECT id FROM mail_outbox WHERE ticket_id=$1 AND state='queued'", [id])).rows[0];
     const earlyProvider = randomUUID(), earlyEvent = rawEvent('email.delivered', earlyProvider);
+    const earlyDelay = rawEvent('email.delivery_delayed', earlyProvider);
+    await receiveWebhook(earlyDelay, signEvent(earlyDelay, process.env.RESEND_WEBHOOK_SECRET));
     await receiveWebhook(earlyEvent, signEvent(earlyEvent, process.env.RESEND_WEBHOOK_SECRET));
     assert.equal(await dispatchMail(early.id, async () => ({ id: earlyProvider })), 'accepted');
     assert.equal((await database().query('SELECT state FROM mail_outbox WHERE id=$1', [early.id])).rows[0].state, 'delivered');
