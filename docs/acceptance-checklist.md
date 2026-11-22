@@ -8,38 +8,42 @@ to that PR and verify GitHub's policy, app and production jobs; leave maintainer
 review intact. Then continue the full scope in a focused lifecycle, collaboration
 and application-side two-way email PR, documenting exact staging database, sender
 and inbound routing access needed for live checks while independent work proceeds.
-This delegated edit covers only the locator and evidence records; publication,
-CI verification and follow-on implementation belong to the coordinating workflow.
+This delegated edit covers only the evidence records for the supplied successful
+GitHub run; publication and follow-on implementation belong to the coordinating
+workflow. No source edits, test runs or Git operations occur in this action.
 Preserve saved setup, private visibility, existing records and approval gates for
 services, spend, expanded access and public release. The plan remains in progress.
 
 Statuses: **Pass** = observed evidence for the named environment and revision;
 **Partial** = some source exists, not full acceptance; **Blocked** = named external
 dependency; **Not run** = not executed or not yet implemented. Source inspection
-is not test evidence. No current security-patch test result is claimed. Historical
-handoff test reports are not certification of changed code.
+is not test evidence. The current automated permission results below apply only
+to the named GitHub revision; historical local reports do not certify changed code
+or live environments.
 
 ## Corrective review checkpoint — 2026-11-22
 
 R-015 (uppercase own UUID), R-016 (user/session lock ordering), and R-017
-(overlapping-email browser assertion) are corrected in source with regressions,
-but remain **Not run / pending retest**, not accepted. The browser assertions
+(overlapping-email browser assertion) are corrected in source with regressions
+and now **Pass for the automated GitHub environment** at the revision recorded
+below. This supersedes their earlier pending-retest status. The browser assertions
 retain overlapping fixture emails and reject both forbidden UUID and exact email
 in rendered records, full DOM, HTTP HTML/inline RSC and standalone RSC payloads.
 Failure evidence is role/URL/status metadata and masked screenshots, never raw
 payloads, session tokens or credentials. The concurrency regression uses an
 observed database-lock barrier around a real reset and authenticated read and
-requires completion plus session revocation; it has not been executed here.
+requires completion plus session revocation; it is covered by the successful CI
+phase suite, not a new local run by this worker.
 
 Pre-correction evidence in
 `artifacts/permissions-verification-20261122T170502Z/verification-notes.json`
 reports verify and 16 integration cases exiting 0 under wrong local Node 24.4.1;
 the pinned 24.22.3 image build/entrypoint exited 0, but Chromium exited 1 at the
 email substring assertion before later grant/revocation coverage. This is not
-current passing evidence. **Blocked:** parent setup must restore local Node
-24.22.3, then separately run stable checks `verify`, `phase`, `container` and
-`permissions-matrix` on corrected source and a fresh image. No suites, runtime
-repair, preview lifecycle or real database change in this corrective action.
+current passing evidence. The successful pinned-runtime GitHub run below
+supersedes the pending automated retest gate, not the local runtime problem.
+No suites, runtime repair, preview lifecycle or real database change in this
+documentation action.
 Parent must separately use Neander's managed preview tool for the current chat
 app's desktop HTTP/rendered smoke (`managed-preview`). Approved publication and
 actual-phone acceptance remain separate and unverified; plan stays in progress.
@@ -52,9 +56,26 @@ separate from the earlier email-substring failure. The locator now uses
 `getByLabel`; all grant and revocation assertions remain intact. The user reports
 that the full production browser suite passed locally with this one-line change
 in a temporary copy. That is user-reported evidence, not a pass observed in this
-checkout or by this worker; no command log, test count or CI result was supplied.
-Retest on the corrected PR #2 head remains pending GitHub `policy`, `app` and
-`production` jobs. Do not mark the permission work accepted before that evidence.
+checkout or by this worker; no temporary-copy command log or test count was
+supplied. The coordinating workflow subsequently supplied observed GitHub success
+on corrected PR #2 SHA `5aebdfa57f58099659b93293cfe173efbcad58c5`:
+
+- Run: https://github.com/neanderhq/resolve/actions/runs/45050695773
+- `policy` job `137294938538`: completed, success.
+- `app` job `137294938537`: completed, success; `pnpm verify`, `pnpm test:phase`
+  and production-dependency audit.
+- `production` job `137294938341`: completed, success; fresh container build,
+  entrypoint checks and full production Chromium suite, including the corrected
+  dropdown and retained grant/revocation assertions.
+
+R-018 is **Fixed / retested** for this automated environment. R-015/R-016 are
+retested through verify/phase and R-017 through privacy regressions and full
+Chromium coverage. These are supplied CI observations, not new local executions
+or independent GitHub inspection by this worker. No test counts are inferred.
+Automated permission acceptance does not certify files, participant changes,
+email, live services or the remaining full product scope. PR #2 remains for
+maintainer review; this documentation action does not publish or merge it.
+
 The local pinned-runtime repair was attempted twice and is blocked by a GPG
 keybox lock; do not repeat installation/repair. Host Node 24.4.1 with pnpm 11.18.0
 is supplementary evidence only, not pinned Node 24.22.3 acceptance. Managed
@@ -71,8 +92,8 @@ app and actual-phone checks remain separate acceptance gates.
 | P4 | Surface email/scheduler/storage/licensing/access/cost before action; no paid plan/custom domain required | Partial | Exact owners/dependencies in handover; no provisioning/spend this action; final license/platform review pending |
 | A1 | Real admin/manager/agent/customer, groups, contacts, organizations, validated CSV import | Partial | Manager schema/type/creation/profile plus existing directory; imports not implemented |
 | A2 | Backend identity/business/group/record/participant/file permissions; no domain grants | Partial | Central ticket predicate and scoped directory/lookups changed; participant/file systems not implemented |
-| A3 | Own tickets, explicit person sharing and explicit organization-ticket grants only | Not run | SQL and admin grant panel; integration/browser matrices added, not executed |
-| A4 | Immediate grants/membership revocation; preserve users/history; revoke sessions | Not run | Fresh authorization and transaction locks; empty grant migration; account revocation retained; matrix pending |
+| A3 | Own tickets, explicit person sharing and explicit organization-ticket grants only | Pass | Automated GitHub environment only: run 45050695773 at 5aebdfa57f58099659b93293cfe173efbcad58c5; app phase and full production Chromium cover explicit grants versus membership alone; no preview/live acceptance |
+| A4 | Immediate grants/membership revocation; preserve users/history; revoke sessions | Pass | Automated GitHub environment only: same revision/run; phase and full Chromium grant/revocation coverage plus reset/read overlap regression; no live-account or operational recovery certification |
 | C1 | Permission-aware help search, forms, attachments, list/detail/replies/status/reopen | Partial | Core form/thread exists with scoped reads; help search/attachments not implemented |
 | C2 | Unknown-sender mail triage without access to old tickets; phone/walk-up intake | Not run | Mail and contact-channel features deferred; current portal intake is ungrouped admin triage |
 | W1 | Queues/priority/assignment/category/product/tags/filters/sort/saved views/pagination/authorized bulk | Partial | Queues, group filter, priority and assignment exist; remaining controls deferred |
@@ -96,10 +117,10 @@ app and actual-phone checks remain separate acceptance gates.
 | O3 | Departing-agent reassignment/admin recovery; archive/restore tickets/articles/files | Partial | Admin assignment and password recovery exist; operational recovery/archive deferred |
 | O4 | Backup/recovery of conversations/files/configuration | Blocked | Approved database backup/restore and storage policy needed from owners; no restore attempted |
 | O5 | Server validation/safe uploads/content/atomic writes/conflict-retry handling | Partial | Current validation/transactions/plain-text rendering retained; uploads/conflict workflow deferred |
-| T1 | Synthetic real staff/customer accounts, separate organizations, second support business | Partial | Cedar/Harbor, Atlas/Beacon retained; inside/outside manager and agent fixtures added; current run pending |
+| T1 | Synthetic real staff/customer accounts, separate organizations, second support business | Pass | Automated GitHub environment only: same revision/run; isolated Cedar/Harbor and Atlas/Beacon accounts with inside/outside manager and agent fixtures; no live role-account or device certification |
 | T2 | Portal/live email/participant/merge journeys | Partial | Portal implementation/tests exist; other journeys deferred or blocked |
-| T3 | Unauthorized notes/files/history/search/exports via UI/URLs/APIs | Not run | Current thread/queues/counts/directory/lookup/HTTP mutation coverage expanded; absent channels remain future gates |
-| T4 | Revoked sessions; different-password recovery; expired/used tokens; simultaneous edits/sends | Partial | Historical recovery tests retained; current patch not run; edit/send concurrency not implemented |
+| T3 | Unauthorized notes/files/history/search/exports via UI/URLs/APIs | Partial | Same successful CI revision/run covers current notes/thread/queues/counts/directory/lookups/mutations and rendered DOM/HTML/RSC privacy; files/search/exports and full history scope remain unimplemented or unverified |
+| T4 | Revoked sessions; different-password recovery; expired/used tokens; simultaneous edits/sends | Partial | Same successful CI revision/run covers session/recovery simulations and controlled reset/read overlap; live recovery email unverified and edit/send concurrency not implemented |
 | T5 | Provider timeouts/retries/duplicates/replay/unknown-sender/loops/unsafe files | Not run | Later mail/upload robustness deferred |
 | T6 | SLA weekends/holidays/pauses/priority/reopen; report and satisfaction reconciliation | Not run | Required fixtures/calculations deferred |
 | T7 | CSV bad headers/duplicates; formula-safe exports; archive/backup identical-file restoration | Not run | Import/export/storage/archive deferred |
@@ -107,9 +128,9 @@ app and actual-phone checks remain separate acceptance gates.
 | T9 | Neander managed preview desktop HTTP/rendered check | Not run | Parent/coordinator must use managed preview tool; no worker server started |
 | T10 | Approved published app desktop and actual phone | Not run | PR #2 correction/publication workflow is requested; approved app desktop/phone evidence is still absent; provide owner steps and secure role access with the managed URL |
 | T11 | Actual phone URL/roles/steps/screenshots if owner-run; distinguish local/simulation/preview/published/device | Partial | Handover checklist supplied; reachable managed/published URLs not supplied or verified |
-| H1 | One bug spreadsheet: steps/expected/actual/environment/version/evidence/status/fix/retest | Partial | Single docs/bugs.csv extended, old reports identified as historical; security retest pending |
+| H1 | One bug spreadsheet: steps/expected/actual/environment/version/evidence/status/fix/retest | Partial | Single docs/bugs.csv records R-015–R-018 CI retests with revision/run/job evidence; historical failures retained; later scope evidence still pending |
 | H2 | Published URL/Neander email/walkthrough/secure role access/permission-state-SLA rules/import samples/provider-scheduler/recovery/evidence | Partial | Permission/core-state/setup walkthrough supplied; platform account/email/URLs not supplied; later artifacts deferred |
-| F1 | Preserve feature work/private repo/CI/maintainer review/protected main/existing records; owner approval before service/spend/access expansion | Partial | Saved branch/setup preserved; PR #2 exists; corrected-head CI and maintainer review remain pending; no Git publication in this delegated edit |
+| F1 | Preserve feature work/private repo/CI/maintainer review/protected main/existing records; owner approval before service/spend/access expansion | Partial | Saved branch/setup preserved; PR #2 corrected-head CI passed at the recorded revision; maintainer review remains pending; no Git publication in this delegated edit |
 | F2 | Focused PR then independent work around blockers | Partial | PR #2 exists; latest user instruction requests its correction and CI verification followed by a focused lifecycle/collaboration/application-side email PR; continuation is authorized, not completed here |
 | X1 | Excluded scope is not implemented by this patch | Pass | Source-change scope only; full excluded list retained verbatim below; not a runtime claim |
 
