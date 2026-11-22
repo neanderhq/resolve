@@ -2,17 +2,15 @@
 
 Source: the complete user-supplied “Pasted text.txt” attached as text in the
 2026-11-22 handoff, preserved below. It is available, not a missing dependency.
-Latest user instruction: continue from existing PR #2, correct the organization-
-grant dropdown locator without changing grant/revocation assertions, push the fix
-to that PR and verify GitHub's policy, app and production jobs; leave maintainer
-review intact. Then continue the full scope in a focused lifecycle, collaboration
-and application-side two-way email PR, documenting exact staging database, sender
-and inbound routing access needed for live checks while independent work proceeds.
-The current delegated action implements the first follow-on lifecycle,
-collaboration and application-side outbound queue slice on
-`neander/lifecycle-collaboration-email`, stacked above PR #2 at `15f5b3a`.
-No commits, publication, provisioning or real database mutations are authorized
-in this action; review and focused stacked PR creation belong to the parent.
+Latest scoped instruction: continue PR #3 on `neander/lifecycle-collaboration-email`
+and fix lost-response retry before further email work. Preserve the original
+submission key and payload, replay before saving a deleted draft, recover the
+redirect once, reject changed-payload key reuse, and retain authorization and
+concurrency checks. Add a real Chromium lost-response regression and rerun verify,
+isolated phase tests, a fresh production image, entrypoint and full Chromium suite.
+The lifecycle/collaboration/outbound queue slice remains stacked above PR #2 at
+`15f5b3a`. No commits, pushes, publication, provisioning or real database mutations
+are authorized in this action; later publication and CI belong to the parent.
 Preserve saved setup, private visibility, existing records and approval gates for
 services, spend, expanded access and public release. The plan remains in progress.
 
@@ -86,6 +84,59 @@ app and actual-phone checks remain separate acceptance gates.
 
 ## Current inventory
 
+### PR #3 lost-response retry correction — 2026-11-22
+
+R-022: the composer previously saved its draft before every send attempt. A reply
+committed with a lost browser response deletes that draft; retrying its old draft
+version then failed before the server could replay the successful submission.
+The composer now retains the original send payload/key in the current tab and
+replays it before any draft save. It blocks changed text and draft saves while
+that send is unresolved, retains edited text in the tab, and guards navigation
+against double submission. Known authorization/conflict errors remain visible;
+server authorization, version checks and changed-payload key rejection are intact.
+
+The full production suite now includes `scripts/reply-retry-browser.mjs`: begin
+with a version-2 saved draft, let the reply response finish on the server, verify
+commit/deleted draft, abort only the browser response, then retry through the UI.
+It checks byte-identical original payload/key, no intervening draft save, one
+recovered redirect, one message/submission and one queued row for each authorized
+To/CC recipient. Changed UI text stays unsent; changed-payload API key reuse must
+return 409. Isolated phase coverage also exercises replay after draft deletion.
+
+**Pass for this local automated correction:** `pnpm verify` passed types, lint,
+10 Node tests, 7 policy tests and the production build; `pnpm test:phase` passed
+18 tests in disposable Postgres, including deleted-draft replay and the unchanged
+authorization/concurrency matrix. A fresh application image passed the entrypoint
+test and full production Chromium suite, including the real response-abort
+regression and all existing grant/revocation/privacy assertions.
+
+Host-driven checks and the Chromium harness used Node 24.4.1 / pnpm 11.18.0,
+not the local Node pin. The application image uses Node 24.22.3 (independently
+queried) and builds with pnpm 11.18.0. Tested image:
+`sha256:3d16212395424d25ea58129efd682a882ef9fd44ee578b04a58cc3f569326b25`.
+The first full Chromium attempt passed the new retry regression but failed an
+existing colleague zero-queue-count assertion because the new regression had
+already added an explicitly shared ticket. Moving the regression after the
+existing permission matrix fixed test-data interference without weakening any
+assertion; the full rerun passed. No application source changed after the image
+build; only host-side test order and evidence text changed.
+
+Successful commands for this correction:
+
+```sh
+pnpm verify
+pnpm test:phase
+docker build -f .neander/Dockerfile -t resolve:reply-retry-check .
+NEANDER_TEMPLATE_IMAGE=resolve:reply-retry-check python3 scripts/test_entrypoint.py
+NEANDER_TEMPLATE_IMAGE=resolve:reply-retry-check pnpm test:production
+docker run --rm resolve:reply-retry-check node --version
+```
+
+Retry memory remains current-tab only: reloading or closing after an ambiguous
+send loses that in-memory recovery state. Lost responses to draft saves themselves
+remain a separate limitation. No live-mail, managed preview, published-app,
+actual-phone or new GitHub CI result is claimed. No commit or push was made.
+
 ### Follow-on slice evidence and remaining gates — 2026-11-22
 
 Local `pnpm test:phase` passed 18 tests in disposable Postgres, including the
@@ -153,7 +204,7 @@ gates. Do not mark the overall Plan or email acceptance complete.
 | W2 | New/Open/Pending customer/Resolved/Closed; resolution details/windows; late-reply follow-ups | Partial | Migration 003 and server/UI implement five states and public resolution details; configurable manual close/reopen rules and requester-only unshared follow-ups tested locally; scheduled closure/full audit and preview/live acceptance pending |
 | K1 | Public replies/private notes/files/mentions/canned replies/drafts/presence | Partial | Public replies/private notes and per-account durable drafts implemented; files/mentions/canned replies/presence remain deferred |
 | K2 | Review To/CC; authorized participant changes; no private payload/email/search/notification/export leakage | Partial | Staff review fixed requester To and admin-approved explicitly person-granted CC; offline transport excludes private content and rechecks revoked recipients; customer payloads hide recipients/delivery summaries/other drafts; inbound participants/files/search/notifications/exports remain unimplemented or unverified |
-| K3 | Concurrent edits/sends; failure/session-expiry draft retention; duplicate-send prevention | Partial | Local isolated tests cover optimistic ticket/draft conflicts and duplicate/altered submission keys; saved drafts survive rejected sends/session expiry without browser storage; unsaved offline edits and provider crash ambiguity require separate handling/verification |
+| K3 | Concurrent edits/sends; failure/session-expiry draft retention; duplicate-send prevention | Partial | Local isolated tests cover optimistic ticket/draft conflicts and duplicate/altered submission keys; saved drafts survive rejected sends/session expiry without browser storage; R-022 full built-container Chromium verifies current-tab lost-response replay without duplicate messages/outbox; reload-after-ambiguity and draft-save response loss remain limitations; unsaved offline edits and provider crash ambiguity require separate handling/verification |
 | D1 | Compatible same-requester merge preserving messages/files/visibility/IDs/history/old-thread routing; secondary read-only | Not run | Merges not implemented |
 | D2 | Reject cross-business/different-requester/incompatible-access merge; related links grant nothing | Not run | Merge/link features deferred |
 | E1 | Real incoming mail+attachment creates ticket; agent reply in inbox; customer reply threads back; real recovery mail | Blocked | Exact owner/provider/staging/inbox dependencies in live-verification-access.md; outbound adapter and inbound/attachment implementation still required; no live round trip run |
@@ -181,7 +232,7 @@ gates. Do not mark the overall Plan or email acceptance complete.
 | T9 | Neander managed preview desktop HTTP/rendered check | Not run | Parent/coordinator must use managed preview tool; no worker server started |
 | T10 | Approved published app desktop and actual phone | Not run | PR #2 correction/publication workflow is requested; approved app desktop/phone evidence is still absent; provide owner steps and secure role access with the managed URL |
 | T11 | Actual phone URL/roles/steps/screenshots if owner-run; distinguish local/simulation/preview/published/device | Partial | Handover checklist supplied; reachable managed/published URLs not supplied or verified |
-| H1 | One bug spreadsheet: steps/expected/actual/environment/version/evidence/status/fix/retest | Partial | Single docs/bugs.csv retains R-015–R-018 historical CI evidence and adds R-019–R-021 collaboration/live-mail/harness records with local evidence; later scope and live retests remain pending |
+| H1 | One bug spreadsheet: steps/expected/actual/environment/version/evidence/status/fix/retest | Partial | Single docs/bugs.csv retains R-015–R-018 historical CI evidence and R-019–R-021 collaboration/live-mail/harness records; R-022 records lost-response correction and passing local retests plus corrected harness-order failure; later scope and live retests remain pending |
 | H2 | Published URL/Neander email/walkthrough/secure role access/permission-state-SLA rules/import samples/provider-scheduler/recovery/evidence | Partial | Permission/core-state/setup walkthrough supplied; platform account/email/URLs not supplied; later artifacts deferred |
 | F1 | Preserve feature work/private repo/CI/maintainer review/protected main/existing records; owner approval before service/spend/access expansion | Partial | Saved branch/setup preserved; PR #2 corrected-head CI passed at the recorded revision; maintainer review remains pending; no Git publication in this delegated edit |
 | F2 | Focused PR then independent work around blockers | Partial | PR #2 exists; latest user instruction requests its correction and CI verification followed by a focused lifecycle/collaboration/application-side email PR; continuation is authorized, not completed here |

@@ -9,6 +9,7 @@ import { migrate } from './migrate.mjs';
 import { fixtures } from './fixtures.mjs';
 import { closeDatabase } from '../lib/db.ts';
 import { browserPermissions } from './permission-browser.mjs';
+import { browserReplyRetry } from './reply-retry-browser.mjs';
 import project from '../project.json' with { type:'json' };
 const image=process.env.NEANDER_TEMPLATE_IMAGE||'neander-app-starter:ci';
 const name='resolve-check-'+randomUUID(),port=await freePort(),origin=`http://127.0.0.1:${port}`;
@@ -117,6 +118,8 @@ try {
   await login('otherOrg');const denied=await page.goto(ticketUrl);assert.equal(denied.status(),404);
   await login('otherAgent');const foreign=await page.goto(ticketUrl);assert.equal(foreign.status(),404);
   await browserPermissions({ browser, fixture, origin, ticketUrl });
+  await login('agent');
+  await browserReplyRetry({ page, fixture, origin });
   assert.deepEqual(errors,[]);
   console.log('PASS: built-container health/404/static assets, real Postgres sign-in/intake/replies/notes/resolve/reopen, server isolation, origin checks, session revocation, restart persistence and responsive Chromium smoke. Email delivery simulated separately; no live provider, managed preview or actual phone certified.');
 } finally {

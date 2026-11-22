@@ -31,9 +31,14 @@ export async function lifecycleCases(fixture, sessions) {
   assert.equal((await data('agent')).drafts[0].body, save.body);
 
   const send = { ...await input('agent'), body: 'Public reply only', submission_id: randomUUID() };
+  await submit(sessions.agent, 'save-draft', { ...send, kind: 'reply', draft_version: 0 });
+  await submit(sessions.agent, 'save-draft', { ...send, kind: 'reply', draft_version: 1 });
   const duplicates = await Promise.all([submit(sessions.agent, 'reply', send), submit(sessions.agent, 'reply', send)]);
   assert.equal(duplicates[0], duplicates[1]);
   assert.equal((await data('agent')).messages.filter(message => message.body === send.body).length, 1);
+  assert.ok(!(await data('agent')).drafts.some(draft => draft.kind === 'reply'));
+  await rejected(submit(sessions.agent, 'save-draft', { ...send, kind: 'reply', draft_version: 2 }), 409);
+  assert.equal(await submit(sessions.agent, 'reply', send), duplicates[0]);
   await rejected(submit(sessions.agent, 'reply', { ...send, body: 'Reused key altered' }), 409);
   const stale = await input('agent');
   const races = await Promise.allSettled(['First simultaneous reply', 'Second simultaneous reply'].map(body => submit(sessions.agent, 'reply', { ...stale, body, submission_id: randomUUID() })));
