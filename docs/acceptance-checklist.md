@@ -137,6 +137,45 @@ send loses that in-memory recovery state. Lost responses to draft saves themselv
 remain a separate limitation. No live-mail, managed preview, published-app,
 actual-phone or new GitHub CI result is claimed. No commit or push was made.
 
+### PR #3 navigation assertion CI correction — 2026-11-22
+
+R-023 records a later CI failure at head `935f729`, GitHub Actions run
+`45055265281`: production failed in `scripts/reply-retry-browser.mjs:74`
+with `2 !== 1`. This supersedes the original local pass as evidence for the
+old navigation assertion; it does not establish that the application sent twice.
+
+Reproduced against the unchanged `resolve:reply-retry-check` image. A diagnostic
+Chromium DevTools Protocol trace, after allowing the recovered page to settle,
+showed exactly one `Page.frameNavigated` document event followed by one
+`Page.navigatedWithinDocument` event with `navigationType: historyApi`, both for
+the same ticket URL. The old Playwright `framenavigated` counter counted both
+and failed `2 !== 1`. An earlier diagnostic run saw only one event before its
+assertion, demonstrating why the old result depended on hydration timing.
+The installed Next app router uses `history.replaceState` when committing its
+canonical URL; this is consistent with the observed same-document history event,
+not evidence of a second document redirect.
+
+The harness now records every main-frame document navigation request, without
+filtering out unexpected destinations. Before recovery there must be none; after
+recovery and page settling there must be exactly one GET to the recovered ticket,
+with a 200 document response. Same-document history events cannot inflate this
+count. The version-2 saved draft, committed-response abort, byte-identical original
+payload/key replay, no intervening draft save, changed-text UI block, API 409,
+one message/submission and one queued outbox row per authorized To/CC recipient
+assertions all remain intact. Application code and the image were not changed.
+
+**Pass for this local harness correction:** `pnpm verify` passed types, lint,
+10 Node tests, 7 policy tests and the host production build.
+`NEANDER_TEMPLATE_IMAGE=resolve:reply-retry-check pnpm test:production` passed
+the focused retry regression within the full built-container Chromium suite,
+including the existing permission/privacy/revocation checks. The image was reused,
+not rebuilt: `sha256:3d16212395424d25ea58129efd682a882ef9fd44ee578b04a58cc3f569326b25`.
+Host Node remains 24.4.1 / pnpm 11.18.0; application image Node remains 24.22.3.
+Phase tests and entrypoint checks were not rerun for this harness/docs-only change;
+their earlier evidence above remains historical. The known remote failure is
+recorded, not presented as a new CI pass. No commit or push was made. Managed
+preview, live email, published-app and actual-phone acceptance remain separate.
+
 ### Follow-on slice evidence and remaining gates — 2026-11-22
 
 Local `pnpm test:phase` passed 18 tests in disposable Postgres, including the

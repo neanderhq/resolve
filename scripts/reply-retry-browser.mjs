@@ -28,12 +28,12 @@ export async function browserReplyRetry({ page, fixture, origin }) {
   assert.equal(await editor.inputValue(), body);
   const drafts = () => database().query("SELECT version FROM ticket_drafts WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3 AND kind='reply'", [tenant, ticketId, fixture.users.agent.id]);
   assert.equal((await drafts()).rows[0].version, 2);
-  const sends = [], actions = [];
-  let recoveredRedirect, navigations = 0;
+  const sends = [], actions = [], documents = [];
+  let recoveredRedirect;
   const recordAction = request => {
     if (request.method() === 'POST' && request.url().startsWith(origin + '/api/actions/')) actions.push(request.url().split('/').pop());
+    if (request.isNavigationRequest() && request.resourceType() === 'document' && request.frame() === page.mainFrame()) documents.push({ method: request.method(), url: request.url() });
   };
-  const recordNavigation = frame => { if (frame === page.mainFrame() && frame.url() === origin + redirect) navigations++; };
   const intercept = async route => {
     sends.push(route.request().postData());
     const response = await route.fetch();
@@ -50,7 +50,6 @@ export async function browserReplyRetry({ page, fixture, origin }) {
     }
   };
   page.on('request', recordAction);
-  page.on('framenavigated', recordNavigation);
   await page.route('**/api/actions/reply', intercept);
   try {
     await send.click();
@@ -67,11 +66,16 @@ export async function browserReplyRetry({ page, fixture, origin }) {
     });
     assert.equal(changed.status(), 409);
     assert.equal((await changed.json()).error, 'This send key was already used for a different message.');
+    assert.deepEqual(documents, []);
     await editor.fill(body);
+    const recoveredDocument = page.waitForResponse(response => response.request().isNavigationRequest() && response.request().resourceType() === 'document' && response.request().frame() === page.mainFrame());
     await send.click();
+    const documentResponse = await recoveredDocument;
+    assert.equal(documentResponse.status(), 200);
+    assert.equal(documentResponse.url(), origin + redirect);
     await page.locator('article.message').getByText(body, { exact: true }).waitFor();
+    await page.waitForLoadState('networkidle');
     assert.equal(recoveredRedirect, redirect);
-    assert.equal(navigations, 1);
     assert.equal(sends.length, 2);
     assert.equal(sends[1], sends[0]);
     assert.deepEqual(actions, ['save-draft', 'reply', 'reply']);
@@ -84,10 +88,10 @@ export async function browserReplyRetry({ page, fixture, origin }) {
     const outbox = await database().query('SELECT recipient_id,count(*)::int count FROM mail_outbox WHERE tenant_id=$1 AND ticket_id=$2 AND message_id=$3 GROUP BY recipient_id ORDER BY recipient_id', [tenant, ticketId, messages.rows[0].id]);
     assert.deepEqual(outbox.rows, [fixture.users.customer.id, fixture.users.colleague.id].sort().map(recipient => ({ recipient_id: recipient, count: 1 })));
     assert.equal((await drafts()).rowCount, 0);
-    console.log('PASS: Chromium lost committed reply response; original payload/key replay recovered one redirect, one message/submission and one outbox row per authorized To/CC recipient; changed-body reuse rejected.');
+    assert.deepEqual(documents, [{ method: 'GET', url: origin + redirect }]);
+    console.log('PASS: Chromium lost committed reply response; original payload/key replay recovered exactly one main-frame document GET/200, one message/submission and one outbox row per authorized To/CC recipient; changed-body reuse rejected.');
   } finally {
     await page.unroute('**/api/actions/reply', intercept);
     page.off('request', recordAction);
-    page.off('framenavigated', recordNavigation);
   }
 }
