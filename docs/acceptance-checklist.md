@@ -84,6 +84,27 @@ app and actual-phone checks remain separate acceptance gates.
 
 ## Current inventory
 
+### PR #3 Harbor mail fixture correction — 2026-11-22
+
+R-024: observed failed GitHub Actions run `45057358252` at `b40b61a`
+reported 19 tests / 18 pass; the mail case threw `TypeError` reading `foreign.id`
+because no Harbor ticket had been created. The test now explicitly creates a
+synthetic Harbor ticket through the authorized `mutate` helper using
+`sessions.otherAdmin` and `fixture.users.otherCustomer`, then uses its returned
+ID for the foreign reply route. The cross-business `rejected-route` assertion
+and lost-response Chromium regression are unchanged.
+
+The user reports all 19 tests passed with this fixture in a temporary copy;
+that is attributed user evidence, not an independent retest of this checkout.
+Independent local `pnpm test:phase` retest passed all 19 tests with zero failures
+in disposable Docker Postgres. `pnpm verify` also passed types, lint, 14 Node
+tests, 7 policy tests and the production build. These checks used host Node
+24.4.1 / pnpm 11.18.0, not pinned Node 24.22.3 (not installed locally).
+Independent pinned-runtime/CI retest remains pending. Branch remains
+`neander/lifecycle-collaboration-email` at `b40b61a` plus this uncommitted
+test/docs correction. No commit, push, preview, production Chromium rerun or new
+CI result is claimed; application and Chromium source files are unchanged.
+
 ### PR #3 lost-response retry correction — 2026-11-22
 
 R-022: the composer previously saved its draft before every send attempt. A reply

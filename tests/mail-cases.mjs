@@ -82,9 +82,9 @@ export async function mailCases(fixture, sessions) {
     assert.equal((await deliver({ from: fixture.users.otherCustomer.email, to: [mails[0].replyTo] })).result, 'triage');
     assert.equal((await deliver({ from: fixture.users.customer.email, authentication: { dmarc: 'fail' } })).result, 'triage');
     assert.equal((await deliver({ authentication: { dmarc: 'pass' }, to: ['reply+' + 'a'.repeat(48) + '@mail.example.invalid'] })).result, 'rejected-route');
-    const foreign = (await database().query('SELECT id FROM tickets WHERE tenant_id=$1 LIMIT 1', [fixture.businesses.harbor])).rows[0];
+    const foreign = (await mutate(sessions.otherAdmin, 'create-ticket', { requester_id: fixture.users.otherCustomer.id, subject: 'Harbor mail route synthetic', body: 'Foreign business request' })).split('/').pop();
     const foreignToken = 'b'.repeat(48);
-    await database().query('INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id) VALUES($1,$2,$3,$4)', [foreignToken, fixture.businesses.harbor, foreign.id, fixture.users.otherCustomer.id]);
+    await database().query('INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id) VALUES($1,$2,$3,$4)', [foreignToken, fixture.businesses.harbor, foreign, fixture.users.otherCustomer.id]);
     assert.equal((await deliver({ to: [`reply+${foreignToken}@mail.example.invalid`] })).result, 'rejected-route');
     assert.equal((await deliver({ to: [mails[0].replyTo], headers: { 'auto-submitted': 'auto-replied' } })).result, 'suppressed-automatic');
     assert.equal((await deliver({ headers: { 'return-path': '<>' } })).result, 'suppressed-automatic');
