@@ -1,6 +1,6 @@
 import { AppError } from './security.ts';
 
-export const ticketStatuses = ['new', 'open', 'pending_customer', 'resolved', 'closed'] as const;
+export { ticketStatuses } from './ticket-options.ts';
 export function expectedVersion(value: unknown, current: number) {
   if (!/^\d+$/.test(String(value)) || Number(value) !== current) throw new AppError('This conversation changed. Reload before saving; your saved draft is retained.', 409);
 }

@@ -28,7 +28,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
     const session = request.cookies.get(SESSION_COOKIE)?.value;
     let redirect = '/';
     let newSession: string | undefined;
-    if (operation === 'login') newSession = await signIn(input);
+    if (operation === 'login') {
+      newSession = await signIn(input);
+      if (typeof input.return_to === 'string' && /^\/tickets\/[a-f0-9-]{36}$/.test(input.return_to)) redirect = input.return_to;
+    }
     else if (operation === 'logout') { await signOut(session); redirect = '/login'; }
     else if (operation === 'recover') { await requestRecovery(input); return NextResponse.json({ message: 'If an active account matches, a recovery email has been requested. Check your inbox; delivery depends on your mail provider.' }, { headers: { 'Cache-Control': 'no-store' } }); }
     else if (operation === 'reset') { await resetPassword(input); redirect = '/login?reset=done'; }

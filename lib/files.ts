@@ -4,6 +4,7 @@ import { rateLimit } from './auth.ts';
 import { transaction } from './db.ts';
 import { accessibleTicket, authorized } from './resolve.ts';
 import { AppError, uuid } from './security.ts';
+import { writableTicket } from './collaboration.ts';
 
 export const fileLimit = 262144;
 export type SafeFile = { filename: string; type: string; content: Buffer };
@@ -16,6 +17,9 @@ export function validateFile(file: SafeFile) {
   return createHash('sha256').update(file.content).digest('hex');
 }
 export async function storeFile(client: PoolClient, tenant: string, ticket: string, message: string, author: string, id: string, file: SafeFile) {
+  const destination = (await client.query('SELECT merged_into FROM tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [tenant, ticket])).rows[0];
+  if (!destination) throw new AppError('Ticket not found.', 404);
+  writableTicket(destination);
   const checksum = validateFile(file);
   uuid(id);
   const existing = (await client.query('SELECT * FROM attachments WHERE id=$1', [id])).rows[0];
@@ -35,6 +39,7 @@ export async function uploadFile(session: string | undefined, input: { ticket: s
   return transaction(async client => {
     const user = await authorized(client, session, true);
     const ticket = await accessibleTicket(client, user, input.ticket, true);
+    writableTicket(ticket);
     const message = (await client.query('SELECT * FROM messages WHERE tenant_id=$1 AND ticket_id=$2 AND id=$3', [user.tenant_id, ticket.id, uuid(input.message)])).rows[0];
     if (!message || message.author_id !== user.id || (message.private && user.role === 'customer')) throw new AppError('Only the author can attach files to an accessible message.', 404);
     if (ticket.status === 'closed') throw new AppError('Closed conversations are read-only.', 409);

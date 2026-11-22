@@ -107,7 +107,12 @@ export async function receiveWebhook(raw: string, headers: Headers, retrieve: (i
     if (route) {
       ticket = (await client.query('SELECT * FROM tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [tenant, route.ticket_id])).rows[0];
       const cc = user && (await client.query('SELECT 1 FROM ticket_cc cc JOIN ticket_user_grants g USING(tenant_id,ticket_id,user_id) WHERE cc.tenant_id=$1 AND cc.ticket_id=$2 AND cc.user_id=$3', [tenant, route.ticket_id, user.id])).rowCount;
-      if (!user || route.recipient_id !== user.id || (ticket.requester_id !== user.id && !cc)) reason = 'Sender is not authorized for this reply route.';
+      if (!ticket || !user || route.recipient_id !== user.id || (ticket.requester_id !== user.id && !cc)) reason = 'Sender is not authorized for this reply route.';
+      if (ticket?.merged_into && !reason) {
+        ticket = (await client.query('SELECT * FROM tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [tenant, ticket.merged_into])).rows[0];
+        const primaryCc = ticket && (await client.query('SELECT 1 FROM ticket_cc cc JOIN ticket_user_grants g USING(tenant_id,ticket_id,user_id) WHERE cc.tenant_id=$1 AND cc.ticket_id=$2 AND cc.user_id=$3', [tenant, ticket.id, user.id])).rowCount;
+        if (!ticket || ticket.merged_into || (ticket.requester_id !== user.id && !primaryCc)) reason = 'Sender is not authorized for the merged reply destination.';
+      }
     }
     if (reason) {
       await client.query('INSERT INTO mail_intake(id,tenant_id,provider_id,sender,subject,body,reason) VALUES($1,$2,$3,$4,$5,$6,$7)', [randomUUID(), tenant, provider, sender, String(received.subject).slice(0, 200), String(received.text).slice(0, 20000), reason]);
@@ -120,7 +125,7 @@ export async function receiveWebhook(raw: string, headers: Headers, retrieve: (i
     }
     if (!destination) {
       destination = randomUUID();
-      await client.query('INSERT INTO tickets(id,tenant_id,requester_id,organization_id,subject,followup_of) VALUES($1,$2,$3,$4,$5,$6)', [destination, tenant, user.id, user.organization_id, text(received.subject || '(No subject)', 'Subject', 200), ticket?.id || null]);
+      await client.query("INSERT INTO tickets(id,tenant_id,requester_id,organization_id,subject,followup_of,channel) VALUES($1,$2,$3,$4,$5,$6,'email')", [destination, tenant, user.id, user.organization_id, text(received.subject || '(No subject)', 'Subject', 200), ticket?.id || null]);
     } else await client.query("UPDATE tickets SET status='open',closed_at=NULL WHERE tenant_id=$1 AND id=$2", [tenant, destination]);
     const message = randomUUID();
     await client.query('INSERT INTO messages(id,tenant_id,ticket_id,author_id,body) VALUES($1,$2,$3,$4,$5)', [message, tenant, destination, user.id, text(received.text, 'Email body', 20000)]);

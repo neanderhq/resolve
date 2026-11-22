@@ -13,6 +13,8 @@ import { mutate } from './ticket-actions.mjs';
 import { lifecycleCases } from './lifecycle-cases.mjs';
 import { permissionCases } from './permission-cases.mjs';
 import { mailCases } from './mail-cases.mjs';
+import { workspaceCases } from './workspace-cases.mjs';
+import { collaborationCases, draftRecoveryCases, mergeCases } from './collaboration-cases.mjs';
 
 let fixture, sessions = {}, ticket;
 const rejected = (promise, status) => assert.rejects(promise, error => error.status === status);
@@ -285,4 +287,16 @@ test('lifecycle, durable scoped drafts, duplicate/conflicting sends, participant
 });
 test('secure email dispatch, authenticated intake and replay, isolated triage and protected file matrix', async () => {
   await mailCases(fixture, sessions);
+});
+test('workspace combined filters, private saved views, real pagination and authorized atomic bulk changes', async () => {
+  await workspaceCases(fixture, sessions);
+});
+test('collaboration canned replies, scoped mentions, private notifications and expiring presence', async () => {
+  await collaborationCases(fixture, sessions);
+});
+test('collaboration durable draft saves replay across expired sessions without stale or duplicate sends', async () => {
+  await draftRecoveryCases(fixture, sessions);
+});
+test('merge preservation, read-only secondaries, incompatible access rejection and old-thread routing', async () => {
+  await mergeCases(fixture, sessions);
 });

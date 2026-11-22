@@ -5,9 +5,11 @@ import { transaction } from './db.ts';
 import { AppError, choice, digest, email, hashPassword, password, text, uuid } from './security.ts';
 import { canReopen, expectedVersion, lifecycleRules, ticketStatuses } from './lifecycle.ts';
 import { enqueueReply } from './mail-outbox.ts';
+import { bulkSelection, priorities, ticketTags, workspaceFilters, type WorkspaceFilters } from './workspace.ts';
+import { compatibleAccess, mentionIds, writableTicket } from './collaboration.ts';
 
-export type Ticket = { id: string; number: string; subject: string; status: string; priority: string; requester_id: string; organization_id: string | null; group_id: string | null; assignee_id: string | null; requester: string; organization: string | null; group_name: string | null; assignee: string | null; updated_at: Date; created_at: Date; version: number; resolution_details: string; resolved_at: Date | null; closed_at: Date | null; followup_of: string | null };
-export type Message = { id: string; author_id: string; body: string; private: boolean; author: string; role: string; created_at: Date };
+export type Ticket = { id: string; number: string; subject: string; status: string; priority: string; requester_id: string; organization_id: string | null; group_id: string | null; assignee_id: string | null; requester: string; organization: string | null; group_name: string | null; assignee: string | null; updated_at: Date; created_at: Date; version: number; resolution_details: string; resolved_at: Date | null; closed_at: Date | null; followup_of: string | null; category: string; product: string; tags: string[]; channel: string; merged_into: string | null };
+export type Message = { id: string; ticket_id: string; author_id: string; body: string; private: boolean; author: string; role: string; created_at: Date };
 export type Contact = { id: string; name: string; email: string; role: string; organization_id: string | null; organization: string | null; active: boolean };
 export type Named = { id: string; name: string };
 const visibility = `($2::text='admin'
@@ -47,22 +49,64 @@ export async function accessibleTicket(client: PoolClient, user: Actor, id: stri
   if (!found.rowCount) throw new AppError('Ticket not found or unavailable to your account.', 404);
   return found.rows[0];
 }
-export async function workspaceData(session: string | undefined, filter = 'open', groupId = '') {
+async function ticketStaff(client: PoolClient, user: Actor, id: string) {
+  staff(user);
+  const candidateVisibility = visibility.replaceAll('$2', 'u.role').replaceAll('$3', 'u.id').replaceAll('$4', 'u.organization_id');
+  return (await client.query<Named>(`SELECT u.id,u.name FROM users u JOIN tickets t ON t.tenant_id=u.tenant_id
+    WHERE t.tenant_id=$1 AND t.id=$2 AND u.active AND u.role IN ('admin','manager','agent') AND ${candidateVisibility} ORDER BY u.name,u.id`, [user.tenant_id, id])).rows;
+}
+export async function collaborationData(session: string | undefined, id: string) {
+  return transaction(async client => {
+    const user = await authorized(client, session); staff(user);
+    const ticket = await accessibleTicket(client, user, id);
+    const visible = await ticketStaff(client, user, ticket.id);
+    const presence = (await client.query<Named>(`SELECT u.id,u.name FROM ticket_presence p JOIN users u ON u.tenant_id=p.tenant_id AND u.id=p.user_id
+      WHERE p.tenant_id=$1 AND p.ticket_id=$2 AND p.expires_at>clock_timestamp() AND u.id=ANY($3::uuid[]) AND u.id<>$4 ORDER BY u.name`, [user.tenant_id, ticket.id, visible.map(person => person.id), user.id])).rows;
+    return { presence };
+  });
+}
+export async function notificationData(session: string | undefined) {
+  return transaction(async client => {
+    const user = await authorized(client, session); staff(user);
+    const notifications = (await client.query<{ id: string; ticket_id: string; message_id: string; subject: string; actor: string; read_at: Date | null; created_at: Date }>(`SELECT n.id,n.ticket_id,n.message_id,t.subject,u.name actor,n.read_at,n.created_at FROM staff_notifications n
+      JOIN tickets t ON t.tenant_id=n.tenant_id AND t.id=n.ticket_id JOIN users u ON u.tenant_id=n.tenant_id AND u.id=n.actor_id
+      WHERE n.tenant_id=$1 AND n.recipient_id=$3 AND ${visibility} ORDER BY n.created_at DESC,n.id LIMIT 100`, scope(user))).rows;
+    return { user, notifications };
+  });
+}
+export async function workspaceData(session: string | undefined, filter: string | Record<string, unknown> = 'open', groupId = '') {
   return transaction(async client => {
     const user = await authorized(client, session);
-    if (groupId) { staff(user); await permittedGroup(client, user, groupId); }
-    const queue = choice(filter, ['open', 'mine', 'unassigned', 'resolved', 'all']);
-    const tickets = await client.query<Ticket>(`${ticketSelect} WHERE t.tenant_id=$1 AND ${visibility}
+    const requested = typeof filter === 'string' ? { queue: filter, group: groupId } : filter;
+    const views = (await client.query<{ id: string; name: string; filters: WorkspaceFilters }>('SELECT id,name,filters FROM saved_views WHERE tenant_id=$1 AND user_id=$2 ORDER BY name,id', [user.tenant_id, user.id])).rows;
+    const view = requested.view ? views.find(item => item.id === uuid(requested.view)) : undefined;
+    if (requested.view && !view) throw new AppError('Saved view not found.', 404);
+    const filters = workspaceFilters(view ? { ...view.filters, ...requested } : requested);
+    const queue = filters.queue;
+    if (filters.group) { staff(user); await permittedGroup(client, user, filters.group); }
+    const rawPage = requested.page || '1';
+    if (!/^[1-9]\d{0,6}$/.test(String(rawPage))) throw new AppError('Invalid page.');
+    const where = `WHERE t.tenant_id=$1 AND ${visibility} AND ($5='all' OR t.merged_into IS NULL)
       AND ($5='all' OR ($5='open' AND t.status IN ('new','open','pending_customer')) OR ($5='resolved' AND t.status IN ('resolved','closed'))
       OR ($5='mine' AND t.assignee_id=$3 AND t.status IN ('new','open','pending_customer')) OR ($5='unassigned' AND t.assignee_id IS NULL AND t.status IN ('new','open','pending_customer')))
-      AND ($6::uuid IS NULL OR t.group_id=$6) ORDER BY t.updated_at DESC LIMIT 200`, [...scope(user), queue, groupId || null]);
+      AND ($6::uuid IS NULL OR t.group_id=$6) AND ($7='' OR t.status=$7) AND ($8='' OR t.priority=$8)
+      AND ($9='' OR ($9='none' AND t.assignee_id IS NULL) OR t.assignee_id::text=$9)
+      AND ($10='' OR t.category=$10) AND ($11='' OR t.product=$11) AND t.tags @> $12::text[]
+      AND ($13='' OR t.channel=$13) AND ($14='' OR strpos(lower(t.subject),lower($14))>0 OR t.number::text=$14)`;
+    const values = [...scope(user), queue, filters.group || null, filters.status, filters.priority, filters.assignee, filters.category, filters.product, ticketTags(filters.tags), filters.channel, filters.search];
+    const total = (await client.query<{ count: number }>(`SELECT count(*)::int count FROM tickets t ${where}`, values)).rows[0].count;
+    const pageSize = Number(filters.page_size), pages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(Number(rawPage), pages);
+    const ordering = { updated_desc: 't.updated_at DESC', created_desc: 't.created_at DESC', created_asc: 't.created_at ASC', priority_desc: `CASE t.priority WHEN 'urgent' THEN 4 WHEN 'high' THEN 3 WHEN 'normal' THEN 2 ELSE 1 END DESC`, number_desc: 't.number DESC' }[filters.sort];
+    const tickets = await client.query<Ticket>(`${ticketSelect} ${where} ORDER BY ${ordering},t.id DESC LIMIT $15 OFFSET $16`, [...values, pageSize, (page - 1) * pageSize]);
     const counts = await client.query(`SELECT count(*) FILTER(WHERE t.status IN ('new','open','pending_customer'))::int open,
       count(*) FILTER(WHERE t.status IN ('resolved','closed'))::int resolved,
       count(*) FILTER(WHERE t.status IN ('new','open','pending_customer') AND t.assignee_id=$3)::int mine,
       count(*) FILTER(WHERE t.status IN ('new','open','pending_customer') AND t.assignee_id IS NULL)::int unassigned
-      FROM tickets t WHERE t.tenant_id=$1 AND ${visibility} AND ($5::uuid IS NULL OR t.group_id=$5)`, [...scope(user), groupId || null]);
+      FROM tickets t WHERE t.tenant_id=$1 AND ${visibility} AND t.merged_into IS NULL AND ($5::uuid IS NULL OR t.group_id=$5)`, [...scope(user), filters.group || null]);
     const groups = user.role !== 'customer' ? await permittedGroups(client, user) : [];
-    return { user, tickets: tickets.rows, counts: counts.rows[0] as Record<string, number>, groups };
+    const assignees = user.role === 'customer' ? [] : (await visibleContacts(client, user)).filter(person => person.active && person.role !== 'customer').map(person => ({ id: person.id, name: person.name }));
+    return { user, tickets: tickets.rows, counts: counts.rows[0] as Record<string, number>, groups, filters, views, total, page, pages, pageSize, assignees };
   });
 }
 export async function directory(session: string | undefined) {
@@ -79,9 +123,10 @@ export async function directory(session: string | undefined) {
 export async function ticketData(session: string | undefined, id: string) {
   return transaction(async client => {
     const user = await authorized(client, session), ticket = await accessibleTicket(client, user, id);
-    const messages = await client.query<Message>(`SELECT m.id,m.author_id,m.body,m.private,m.created_at,u.name author,u.role FROM messages m
-      JOIN users u ON u.id=m.author_id AND u.tenant_id=m.tenant_id WHERE m.tenant_id=$1 AND m.ticket_id=$2
-      AND ($3::text <> 'customer' OR NOT m.private) ORDER BY m.created_at,m.id`, [user.tenant_id, ticket.id, user.role]);
+    const sources = (await client.query<{ id: string }>(`SELECT t.id FROM tickets t WHERE t.tenant_id=$1 AND ${visibility} AND (t.id=$5 OR t.merged_into=$5)`, [...scope(user), ticket.id])).rows.map(source => source.id);
+    const messages = await client.query<Message>(`SELECT m.id,m.ticket_id,m.author_id,m.body,m.private,m.created_at,u.name author,u.role FROM messages m
+      JOIN users u ON u.id=m.author_id AND u.tenant_id=m.tenant_id WHERE m.tenant_id=$1 AND m.ticket_id=ANY($2::uuid[])
+      AND ($3::text <> 'customer' OR NOT m.private) ORDER BY m.created_at,m.id`, [user.tenant_id, sources, user.role]);
     const groups = user.role === 'customer' ? [] : await permittedGroups(client, user);
     const canAssign = user.role === 'admin' || groups.some(group => group.id === ticket.group_id);
     const assignees = !canAssign || user.role === 'customer' ? [] : (await client.query<Named>(`SELECT u.id,u.name FROM users u WHERE u.tenant_id=$1 AND u.active AND u.role IN ('admin','manager','agent')
@@ -90,10 +135,10 @@ export async function ticketData(session: string | undefined, id: string) {
       users: (await client.query<{ id: string; name: string }>(`SELECT u.id,u.name FROM ticket_user_grants p JOIN users u ON u.tenant_id=p.tenant_id AND u.id=p.user_id WHERE p.tenant_id=$1 AND p.ticket_id=$2`, [user.tenant_id, ticket.id])).rows,
       organizations: (await client.query<Named>(`SELECT o.id,o.name FROM ticket_organization_grants p JOIN organizations o ON o.tenant_id=p.tenant_id AND o.id=p.organization_id WHERE p.tenant_id=$1 AND p.ticket_id=$2`, [user.tenant_id, ticket.id])).rows,
     } : null;
-    const drafts = (await client.query<{ kind: string; body: string; version: number }>(`SELECT kind,body,version FROM ticket_drafts WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3 AND ($4::text<>'customer' OR kind='reply')`, [user.tenant_id, ticket.id, user.id, user.role])).rows;
+    const drafts = (await client.query<{ kind: string; body: string; version: number; base_version: number; mentions: string[] }>(`SELECT kind,body,version,base_version,CASE WHEN $4::text='customer' THEN '{}'::uuid[] ELSE mentions END mentions FROM ticket_drafts WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3 AND ($4::text<>'customer' OR kind='reply')`, [user.tenant_id, ticket.id, user.id, user.role])).rows;
     const files = (await client.query<{ id: string; message_id: string; filename: string }>(`SELECT a.id,a.message_id,a.filename FROM attachments a
       JOIN messages m ON m.tenant_id=a.tenant_id AND m.ticket_id=a.ticket_id AND m.id=a.message_id
-      WHERE a.tenant_id=$1 AND a.ticket_id=$2 AND ($3::text<>'customer' OR NOT m.private) ORDER BY a.created_at`, [user.tenant_id, ticket.id, user.role])).rows;
+      WHERE a.tenant_id=$1 AND a.ticket_id=ANY($2::uuid[]) AND ($3::text<>'customer' OR NOT m.private) ORDER BY a.created_at`, [user.tenant_id, sources, user.role])).rows;
     const recipients = user.role === 'customer' ? [] : (await client.query<{ id: string; name: string; email: string; kind: string }>(`SELECT u.id,u.name,u.email,CASE WHEN u.id=t.requester_id THEN 'To' ELSE 'CC' END kind
       FROM tickets t JOIN users u ON u.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.id=$2 AND u.active AND u.role='customer'
       AND (u.id=t.requester_id OR (EXISTS(SELECT 1 FROM ticket_cc cc WHERE cc.tenant_id=t.tenant_id AND cc.ticket_id=t.id AND cc.user_id=u.id)
@@ -102,7 +147,14 @@ export async function ticketData(session: string | undefined, id: string) {
     const ccChoices = user.role !== 'admin' ? [] : (await client.query<Named>(`SELECT u.id,u.name FROM users u WHERE u.tenant_id=$1 AND u.role='customer' AND u.id<>$3
       AND (EXISTS(SELECT 1 FROM ticket_user_grants p WHERE p.tenant_id=u.tenant_id AND p.ticket_id=$2 AND p.user_id=u.id)
         OR EXISTS(SELECT 1 FROM ticket_cc cc WHERE cc.tenant_id=u.tenant_id AND cc.ticket_id=$2 AND cc.user_id=u.id)) ORDER BY u.name`, [user.tenant_id, ticket.id, ticket.requester_id])).rows;
-    return { user, ticket, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files };
+    const events = user.role === 'customer' ? [] : (await client.query<{ id: string; kind: string; actor: string; created_at: Date; before_data: Record<string, unknown>; after_data: Record<string, unknown> }>(`SELECT e.id,e.kind,u.name actor,e.created_at,e.before_data,e.after_data FROM ticket_events e
+      JOIN users u ON u.tenant_id=e.tenant_id AND u.id=e.actor_id WHERE e.tenant_id=$1 AND e.ticket_id=ANY($2::uuid[]) ORDER BY e.created_at,e.id`, [user.tenant_id, sources])).rows;
+    const canned = user.role === 'customer' ? [] : (await client.query<{ id: string; title: string; body: string; version: number }>('SELECT id,title,body,version FROM canned_replies WHERE tenant_id=$1 AND user_id=$2 ORDER BY title,id', [user.tenant_id, user.id])).rows;
+    const mentionChoices = user.role === 'customer' ? [] : await ticketStaff(client, user, ticket.id);
+    const mergeChoices = !['admin', 'manager'].includes(user.role) || ticket.merged_into ? [] : (await client.query<{ id: string; number: string; subject: string; version: number }>(`SELECT t.id,t.number,t.subject,t.version FROM tickets t WHERE t.tenant_id=$1 AND ${visibility}
+      AND t.id<>$5 AND t.requester_id=$6 AND t.organization_id IS NOT DISTINCT FROM $7::uuid AND t.group_id IS NOT DISTINCT FROM $8::uuid
+      AND t.merged_into IS NULL ORDER BY t.updated_at DESC,t.id LIMIT 100`, [...scope(user), ticket.id, ticket.requester_id, ticket.organization_id, ticket.group_id])).rows;
+    return { user, ticket, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices };
   });
 }
 async function customer(client: PoolClient, tenant: string, id: unknown, active = true) {
@@ -116,11 +168,140 @@ async function reference(client: PoolClient, table: 'organizations' | 'groups', 
   if (!result.rowCount) throw new AppError('The selected record is not in your business.');
   return id as string;
 }
+async function setStatus(client: PoolClient, user: Actor, ticket: Ticket, input: Record<string, unknown>) {
+  const status = choice(input.status, ticketStatuses);
+  if (user.role === 'customer' && !['open', 'resolved'].includes(status)) throw new AppError('Staff manage this ticket state.', 403);
+  if (['resolved', 'closed'].includes(ticket.status) && ![ticket.status, 'open', 'closed'].includes(status)) throw new AppError('Reopen the conversation before choosing another active state.', 409);
+  if (['resolved', 'closed'].includes(ticket.status) && status !== ticket.status && status !== 'closed' && !canReopen(ticket)) throw new AppError('The reopen window ended. Send a public reply to create a linked follow-up.', 409);
+  if (status === 'closed' && (ticket.status !== 'resolved' || !ticket.resolved_at || Date.now() - ticket.resolved_at.getTime() < lifecycleRules().closeHours * 3600000)) throw new AppError('Resolve the ticket and wait for the configured close window.', 409);
+  const resolution = status === 'resolved' ? text(input.resolution_details, 'Resolution details', 4000) : ticket.resolution_details;
+  await client.query(`UPDATE tickets SET status=$1,resolution_details=$2,
+    resolved_at=CASE WHEN $1='resolved' AND status<>'resolved' THEN now() ELSE resolved_at END,
+    closed_at=CASE WHEN $1='closed' THEN now() WHEN $1 IN ('new','open','pending_customer') THEN NULL ELSE closed_at END
+    WHERE tenant_id=$3 AND id=$4`, [status, resolution, user.tenant_id, ticket.id]);
+}
+async function setAssignment(client: PoolClient, user: Actor, ticket: Ticket, input: Record<string, unknown>) {
+  const group = await reference(client, 'groups', user.tenant_id, input.group_id);
+  if (user.role !== 'admin') {
+    await permittedGroup(client, user, ticket.group_id);
+    if (group !== ticket.group_id) throw new AppError('Only administrators can move tickets between groups or triage.', 403);
+  }
+  const assignee = input.assignee_id ? uuid(input.assignee_id) : null;
+  if (assignee) {
+    const valid = await client.query(`SELECT id FROM users WHERE tenant_id=$1 AND id=$2 AND role IN ('admin','manager','agent') AND active
+      AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM group_members WHERE tenant_id=$1 AND group_id=$3 AND user_id=$2))`, [user.tenant_id, assignee, group]);
+    if (!valid.rowCount) throw new AppError('Choose active staff in the selected group, or leave the assignee empty.');
+  }
+  await client.query('UPDATE tickets SET group_id=$1,assignee_id=$2,priority=$3 WHERE tenant_id=$4 AND id=$5', [group, assignee, choice(input.priority, priorities), user.tenant_id, ticket.id]);
+}
+async function recordEvent(client: PoolClient, user: Actor, ticket: Ticket, kind: string) {
+  const current = (await client.query('SELECT status,priority,group_id,assignee_id,category,product,tags,channel,version FROM tickets WHERE tenant_id=$1 AND id=$2', [user.tenant_id, ticket.id])).rows[0];
+  const previous = Object.fromEntries(Object.keys(current).map(key => [key, ticket[key as keyof Ticket]]));
+  await client.query('INSERT INTO ticket_events(id,tenant_id,ticket_id,actor_id,kind,before_data,after_data) VALUES($1,$2,$3,$4,$5,$6,$7)', [randomUUID(), user.tenant_id, ticket.id, user.id, kind, previous, current]);
+}
 export async function mutate(session: string | undefined, operation: string, input: Record<string, unknown>) {
   const authenticated = await transaction(client => actor(client, session));
-  await rateLimit(`write:${authenticated.tenant_id}:${authenticated.id}`, 120);
+  await rateLimit(`${operation === 'presence' ? 'presence' : 'write'}:${authenticated.tenant_id}:${authenticated.id}`, 120);
   return transaction(async client => {
     const user = await authorized(client, session, true);
+    if (['save-canned', 'delete-canned'].includes(operation)) {
+      staff(user);
+      if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
+      const ticket = await accessibleTicket(client, user, uuid(input.ticket_id));
+      writableTicket(ticket);
+      if (input.id) {
+        const existing = (await client.query('SELECT version FROM canned_replies WHERE tenant_id=$1 AND user_id=$2 AND id=$3 FOR UPDATE', [user.tenant_id, user.id, uuid(input.id)])).rows[0];
+        if (!existing) throw new AppError('Canned reply not found.', 404);
+        expectedVersion(input.canned_version, existing.version);
+        if (operation === 'delete-canned') await client.query('DELETE FROM canned_replies WHERE tenant_id=$1 AND user_id=$2 AND id=$3', [user.tenant_id, user.id, input.id]);
+        else await client.query('UPDATE canned_replies SET title=$1,body=$2,version=version+1 WHERE tenant_id=$3 AND user_id=$4 AND id=$5', [text(input.title, 'Title', 100), text(input.body, 'Canned reply', 20000), user.tenant_id, user.id, input.id]);
+      } else {
+        if (operation === 'delete-canned') throw new AppError('Choose a canned reply.');
+        const count = (await client.query('SELECT count(*)::int count FROM canned_replies WHERE tenant_id=$1 AND user_id=$2', [user.tenant_id, user.id])).rows[0].count;
+        if (count >= 100) throw new AppError('Keep up to 100 personal canned replies.', 409);
+        await client.query('INSERT INTO canned_replies(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,$4,$5)', [randomUUID(), user.tenant_id, user.id, text(input.title, 'Title', 100), text(input.body, 'Canned reply', 20000)]);
+      }
+      return `/tickets/${ticket.id}`;
+    }
+    if (operation === 'read-notification') {
+      staff(user);
+      const notification = (await client.query('SELECT ticket_id FROM staff_notifications WHERE tenant_id=$1 AND recipient_id=$2 AND id=$3', [user.tenant_id, user.id, uuid(input.id)])).rows[0];
+      if (!notification) throw new AppError('Notification not found.', 404);
+      await accessibleTicket(client, user, notification.ticket_id);
+      await client.query('UPDATE staff_notifications SET read_at=COALESCE(read_at,clock_timestamp()) WHERE tenant_id=$1 AND recipient_id=$2 AND id=$3', [user.tenant_id, user.id, input.id]);
+      return '/notifications';
+    }
+    if (operation === 'presence') {
+      staff(user);
+      const ticket = await accessibleTicket(client, user, uuid(input.ticket_id));
+      writableTicket(ticket);
+      if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
+      await client.query(`INSERT INTO ticket_presence(tenant_id,ticket_id,user_id,expires_at) VALUES($1,$2,$3,clock_timestamp()+interval '60 seconds')
+        ON CONFLICT(tenant_id,ticket_id,user_id) DO UPDATE SET expires_at=EXCLUDED.expires_at`, [user.tenant_id, ticket.id, user.id]);
+      return `/tickets/${ticket.id}`;
+    }
+    if (operation === 'merge') {
+      staff(user);
+      if (user.role === 'agent') throw new AppError('Only administrators and group managers can merge conversations.', 403);
+      if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
+      const sourceId = uuid(input.ticket_id), primaryId = uuid(input.primary_id);
+      if (sourceId === primaryId) throw new AppError('Choose a different primary ticket.');
+      const pair: Record<string, Ticket> = {};
+      for (const id of [sourceId, primaryId].sort()) pair[id] = await accessibleTicket(client, user, id, true);
+      const source = pair[sourceId], primary = pair[primaryId];
+      writableTicket(source); writableTicket(primary);
+      expectedVersion(input.version, source.version); expectedVersion(input.primary_version, primary.version);
+      if (user.role !== 'admin') { await permittedGroup(client, user, source.group_id); await permittedGroup(client, user, primary.group_id); }
+      if (source.requester_id !== primary.requester_id || source.organization_id !== primary.organization_id || source.group_id !== primary.group_id) throw new AppError('Merge requires the same requester, organization and group. Access must not widen.', 409);
+      const children = (await client.query<{ id: string }>('SELECT id FROM tickets WHERE tenant_id=$1 AND merged_into=$2 ORDER BY id', [user.tenant_id, source.id])).rows;
+      const family = [source];
+      for (const child of children) family.push(await accessibleTicket(client, user, child.id, true));
+      for (const member of family) {
+        if (member.requester_id !== primary.requester_id || member.organization_id !== primary.organization_id || member.group_id !== primary.group_id) throw new AppError('A merged source has incompatible requester, organization or group access.', 409);
+        await compatibleAccess(client, user.tenant_id, member.id, primary.id);
+      }
+      await client.query('UPDATE tickets SET merged_into=$1,merged_at=COALESCE(merged_at,clock_timestamp()),merged_by=COALESCE(merged_by,$2) WHERE tenant_id=$3 AND id=ANY($4::uuid[])', [primary.id, user.id, user.tenant_id, family.map(member => member.id)]);
+      await client.query('UPDATE tickets SET updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2', [user.tenant_id, primary.id]);
+      for (const ticket of [...family, primary]) await client.query('INSERT INTO ticket_events(id,tenant_id,ticket_id,actor_id,kind,before_data,after_data) VALUES($1,$2,$3,$4,$5,$6,$7)', [randomUUID(), user.tenant_id, ticket.id, user.id, 'merge', { primary: ticket.merged_into }, { primary: primary.id, secondary: source.id }]);
+      return `/tickets/${primary.id}`;
+    }
+    if (operation === 'save-view') {
+      if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
+      const filters = workspaceFilters(input);
+      if (filters.group) { staff(user); await permittedGroup(client, user, filters.group); }
+      const id = randomUUID();
+      const saved = await client.query<{ id: string }>(`INSERT INTO saved_views(id,tenant_id,user_id,name,filters) VALUES($1,$2,$3,$4,$5)
+        ON CONFLICT(tenant_id,user_id,name) DO UPDATE SET filters=EXCLUDED.filters RETURNING id`, [id, user.tenant_id, user.id, text(input.name, 'View name', 80), filters]);
+      return `/?view=${saved.rows[0].id}`;
+    }
+    if (operation === 'delete-view') {
+      const removed = await client.query('DELETE FROM saved_views WHERE tenant_id=$1 AND user_id=$2 AND id=$3', [user.tenant_id, user.id, uuid(input.id)]);
+      if (!removed.rowCount) throw new AppError('Saved view not found.', 404);
+      return '/';
+    }
+    if (operation === 'bulk-update') {
+      staff(user);
+      if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
+      const selection = bulkSelection(input.tickets);
+      const field = choice(input.field, ['status', 'priority', 'assignment']);
+      const tickets: Ticket[] = [];
+      for (const selected of selection) {
+        const ticket = await accessibleTicket(client, user, selected.id, true);
+        writableTicket(ticket);
+        expectedVersion(selected.version, ticket.version);
+        tickets.push(ticket);
+      }
+      for (const ticket of tickets) {
+        if (field === 'status') await setStatus(client, user, ticket, input);
+        if (field === 'priority') {
+          if (user.role !== 'admin') await permittedGroup(client, user, ticket.group_id);
+          await client.query('UPDATE tickets SET priority=$1 WHERE tenant_id=$2 AND id=$3', [choice(input.priority, priorities), user.tenant_id, ticket.id]);
+        }
+        if (field === 'assignment') await setAssignment(client, user, ticket, { ...input, group_id: ticket.group_id, priority: ticket.priority });
+        await recordEvent(client, user, ticket, `bulk-${field}`);
+      }
+      return '/';
+    }
     if (operation === 'review-mail') {
       admin(user);
       const result = await client.query('UPDATE mail_intake SET state=$3,reviewed_by=$4 WHERE tenant_id=$1 AND id=$2', [user.tenant_id, uuid(input.id), choice(input.state, ['reviewed', 'dismissed']), user.id]);
@@ -132,25 +313,48 @@ export async function mutate(session: string | undefined, operation: string, inp
       if (user.role !== 'customer' && user.role !== 'admin' && !(await visibleContacts(client, user)).some(person => person.id === requester.id)) throw new AppError('Customer not found or unavailable to your account.', 404);
       const group = user.role === 'customer' ? null : await permittedGroup(client, user, input.group_id);
       const id = randomUUID();
-      await client.query(`INSERT INTO tickets(id,tenant_id,requester_id,organization_id,subject,priority,group_id) VALUES($1,$2,$3,$4,$5,$6,$7)`, [id, user.tenant_id, requester.id, requester.organization_id, text(input.subject, 'Subject', 200), choice(input.priority || 'normal', ['low', 'normal', 'high', 'urgent']), group]);
+      const channel = choice(input.channel || 'portal', ['portal', 'phone', 'walk_up']);
+      if (user.role === 'customer' && (channel !== 'portal' || input.category || input.product || input.tags)) throw new AppError('Staff manage intake channels and classification.', 403);
+      await client.query(`INSERT INTO tickets(id,tenant_id,requester_id,organization_id,subject,priority,group_id,channel,category,product,tags) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [id, user.tenant_id, requester.id, requester.organization_id, text(input.subject, 'Subject', 200), choice(input.priority || 'normal', priorities), group, channel, text(input.category ?? '', 'Category', 80, 0), text(input.product ?? '', 'Product', 80, 0), ticketTags(input.tags)]);
       await client.query(`INSERT INTO messages(id,tenant_id,ticket_id,author_id,body) VALUES($1,$2,$3,$4,$5)`, [randomUUID(), user.tenant_id, id, user.id, text(input.body, 'Description', 20000)]);
       return `/tickets/${id}`;
     }
-    if (['reply', 'note', 'status', 'assign', 'save-draft', 'participant'].includes(operation)) {
-      if (operation === 'note' || operation === 'assign') staff(user);
+    if (['reply', 'note', 'status', 'assign', 'classify', 'save-draft', 'participant'].includes(operation)) {
+      if (['note', 'assign', 'classify'].includes(operation)) staff(user);
       const ticket = await accessibleTicket(client, user, uuid(input.ticket_id), true);
       if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
       if (operation === 'save-draft') {
         const kind = choice(input.kind, ['reply', 'note']);
         if (kind === 'note') staff(user);
         const body = text(input.body, 'Draft', 20000, 0);
+        const mentions = mentionIds(input.mentions);
+        if (mentions.length) staff(user);
+        const baseVersion = input.version === undefined ? ticket.version : Number(input.version);
+        if (!Number.isSafeInteger(baseVersion) || baseVersion < 1 || baseVersion > ticket.version) throw new AppError('Invalid draft conversation version.', 409);
+        let saveId = '';
+        const fingerprint = digest(JSON.stringify([ticket.id, kind, body, mentions, baseVersion, String(input.draft_version)]));
+        if (input.draft_save_id) {
+          saveId = uuid(input.draft_save_id);
+          const previous = (await client.query('SELECT fingerprint FROM draft_saves WHERE tenant_id=$1 AND user_id=$2 AND save_id=$3', [user.tenant_id, user.id, saveId])).rows[0];
+          if (previous) {
+            if (previous.fingerprint !== fingerprint) throw new AppError('This draft save key was already used for different text.', 409);
+            return `/tickets/${ticket.id}`;
+          }
+        }
+        writableTicket(ticket);
+        if (mentions.length) {
+          const choices = await ticketStaff(client, user, ticket.id);
+          if (mentions.some(id => !choices.some(person => person.id === id))) throw new AppError('Mentioned staff no longer have access to this ticket.', 409);
+        }
         const existing = await client.query('SELECT version FROM ticket_drafts WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3 AND kind=$4 FOR UPDATE', [user.tenant_id, ticket.id, user.id, kind]);
         expectedVersion(input.draft_version, existing.rows[0]?.version ?? 0);
-        await client.query(`INSERT INTO ticket_drafts(tenant_id,ticket_id,user_id,kind,body) VALUES($1,$2,$3,$4,$5)
-          ON CONFLICT(tenant_id,ticket_id,user_id,kind) DO UPDATE SET body=EXCLUDED.body,version=ticket_drafts.version+1`, [user.tenant_id, ticket.id, user.id, kind, body]);
+        await client.query(`INSERT INTO ticket_drafts(tenant_id,ticket_id,user_id,kind,body,base_version,mentions) VALUES($1,$2,$3,$4,$5,$6,$7)
+          ON CONFLICT(tenant_id,ticket_id,user_id,kind) DO UPDATE SET body=EXCLUDED.body,base_version=EXCLUDED.base_version,mentions=EXCLUDED.mentions,version=ticket_drafts.version+1`, [user.tenant_id, ticket.id, user.id, kind, body, baseVersion, mentions]);
+        if (saveId) await client.query('INSERT INTO draft_saves(tenant_id,ticket_id,user_id,save_id,fingerprint) VALUES($1,$2,$3,$4,$5)', [user.tenant_id, ticket.id, user.id, saveId, fingerprint]);
         return `/tickets/${ticket.id}`;
       }
       if (operation === 'participant') {
+        writableTicket(ticket);
         admin(user);
         expectedVersion(input.version, ticket.version);
         const target = await customer(client, user.tenant_id, input.user_id, input.remove !== 'yes');
@@ -169,14 +373,20 @@ export async function mutate(session: string | undefined, operation: string, inp
       if (operation === 'reply' || operation === 'note') {
         const body = text(input.body, 'Message', 20000);
         submission = uuid(input.submission_id);
-        fingerprint = digest(JSON.stringify([ticket.id, operation, body]));
+        const mentions = mentionIds(input.mentions);
+        if (mentions.length) staff(user);
+        fingerprint = digest(JSON.stringify(mentions.length ? [ticket.id, operation, body, mentions] : [ticket.id, operation, body]));
         const previous = await client.query('SELECT fingerprint,redirect FROM ticket_submissions WHERE tenant_id=$1 AND user_id=$2 AND submission_id=$3', [user.tenant_id, user.id, submission]);
         if (previous.rowCount) {
           if (previous.rows[0].fingerprint !== fingerprint) throw new AppError('This send key was already used for a different message.', 409);
           return previous.rows[0].redirect as string;
         }
       }
+      writableTicket(ticket);
       expectedVersion(input.version, ticket.version);
+      if (operation === 'classify') {
+        await client.query('UPDATE tickets SET category=$1,product=$2,tags=$3 WHERE tenant_id=$4 AND id=$5', [text(input.category ?? '', 'Category', 80, 0), text(input.product ?? '', 'Product', 80, 0), ticketTags(input.tags), user.tenant_id, ticket.id]);
+      }
       if (operation === 'reply' || operation === 'note') {
         const body = text(input.body, 'Message', 20000), message = randomUUID();
         let destination = ticket.id;
@@ -188,42 +398,30 @@ export async function mutate(session: string | undefined, operation: string, inp
         } else if (operation === 'note' && ticket.status === 'closed') throw new AppError('Closed conversations are read-only.');
         else if (operation === 'reply') await client.query(`UPDATE tickets SET status=CASE WHEN status IN ('new','pending_customer','resolved') THEN 'open' ELSE status END WHERE tenant_id=$1 AND id=$2`, [user.tenant_id, ticket.id]);
         await client.query('INSERT INTO messages(id,tenant_id,ticket_id,author_id,body,private) VALUES($1,$2,$3,$4,$5,$6)', [message, user.tenant_id, destination, user.id, body, operation === 'note']);
+        const mentions = mentionIds(input.mentions);
+        if (mentions.length) {
+          const choices = await ticketStaff(client, user, destination);
+          if (mentions.some(id => !choices.some(person => person.id === id))) throw new AppError('Mentioned staff no longer have access to this ticket.', 409);
+          for (const id of mentions) await client.query('INSERT INTO staff_notifications(id,tenant_id,ticket_id,message_id,recipient_id,actor_id) VALUES($1,$2,$3,$4,$5,$6)', [randomUUID(), user.tenant_id, destination, message, id, user.id]);
+        }
         if (operation === 'reply' && user.role !== 'customer') await enqueueReply(client, user.tenant_id, destination, message);
         await client.query('INSERT INTO ticket_submissions(tenant_id,ticket_id,user_id,submission_id,fingerprint,redirect) VALUES($1,$2,$3,$4,$5,$6)', [user.tenant_id, ticket.id, user.id, submission, fingerprint, redirect]);
-        await client.query('DELETE FROM ticket_drafts WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3 AND kind=$4 AND body=$5', [user.tenant_id, ticket.id, user.id, operation, body]);
+        await client.query('DELETE FROM ticket_drafts WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3 AND kind=$4 AND body=$5 AND mentions=$6::uuid[]', [user.tenant_id, ticket.id, user.id, operation, body, mentions]);
       }
       if (operation === 'status') {
-        const status = choice(input.status, ticketStatuses);
-        if (user.role === 'customer' && !['open', 'resolved'].includes(status)) throw new AppError('Staff manage this ticket state.', 403);
-        if (['resolved', 'closed'].includes(ticket.status) && ![ticket.status, 'open', 'closed'].includes(status)) throw new AppError('Reopen the conversation before choosing another active state.', 409);
-        if (['resolved', 'closed'].includes(ticket.status) && status !== ticket.status && status !== 'closed' && !canReopen(ticket)) throw new AppError('The reopen window ended. Send a public reply to create a linked follow-up.', 409);
-        if (status === 'closed' && (ticket.status !== 'resolved' || !ticket.resolved_at || Date.now() - ticket.resolved_at.getTime() < lifecycleRules().closeHours * 3600000)) throw new AppError('Resolve the ticket and wait for the configured close window.', 409);
-        const resolution = status === 'resolved' ? text(input.resolution_details, 'Resolution details', 4000) : ticket.resolution_details;
-        await client.query(`UPDATE tickets SET status=$1,resolution_details=$2,
-          resolved_at=CASE WHEN $1='resolved' AND status<>'resolved' THEN now() ELSE resolved_at END,
-          closed_at=CASE WHEN $1='closed' THEN now() WHEN $1 IN ('new','open','pending_customer') THEN NULL ELSE closed_at END
-          WHERE tenant_id=$3 AND id=$4`, [status, resolution, user.tenant_id, ticket.id]);
+        await setStatus(client, user, ticket, input);
       }
       if (operation === 'assign') {
-        const group = await reference(client, 'groups', user.tenant_id, input.group_id);
-        if (user.role !== 'admin') {
-          await permittedGroup(client, user, ticket.group_id);
-          if (group !== ticket.group_id) throw new AppError('Only administrators can move tickets between groups or triage.', 403);
-        }
-        const assignee = input.assignee_id ? uuid(input.assignee_id) : null;
-        if (assignee) {
-          const valid = await client.query(`SELECT id FROM users WHERE tenant_id=$1 AND id=$2 AND role IN ('admin','manager','agent') AND active
-            AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM group_members WHERE tenant_id=$1 AND group_id=$3 AND user_id=$2))`, [user.tenant_id, assignee, group]);
-          if (!valid.rowCount) throw new AppError('Choose active staff in the selected group, or leave the assignee empty.');
-        }
-        await client.query('UPDATE tickets SET group_id=$1,assignee_id=$2,priority=$3 WHERE tenant_id=$4 AND id=$5', [group, assignee, choice(input.priority, ['low', 'normal', 'high', 'urgent']), user.tenant_id, ticket.id]);
+        await setAssignment(client, user, ticket, input);
       }
       await client.query('UPDATE tickets SET updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2', [user.tenant_id, ticket.id]);
+      if (['classify', 'status', 'assign'].includes(operation)) await recordEvent(client, user, ticket, operation);
       return redirect;
     }
     admin(user);
     if (operation === 'ticket-grant') {
       const ticket = await accessibleTicket(client, user, uuid(input.ticket_id), true);
+      writableTicket(ticket);
       const kind = choice(input.kind, ['user', 'organization']);
       const target = uuid(input.target_id);
       const table = kind === 'user' ? 'ticket_user_grants' : 'ticket_organization_grants';

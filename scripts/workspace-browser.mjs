@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { database } from '../lib/db.ts';
+
+export async function browserWorkspace({ browser, fixture, origin }) {
+  const context = await browser.newContext(), page = await context.newPage(), errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const marker = 'Workspace browser ' + randomUUID();
+  async function login(key) {
+    await page.goto(origin + '/login');
+    await page.getByLabel('Business workspace').fill(fixture.users[key].workspace);
+    await page.getByLabel('Email address').fill(fixture.users[key].email);
+    await page.getByLabel('Password', { exact: true }).fill(fixture.password);
+    await page.getByRole('button', { name: 'Sign in', exact: false }).click();
+    await page.waitForURL(origin + '/');
+  }
+  async function filter(extra = {}) {
+    await page.goto(origin + '/?' + new URLSearchParams({ queue: 'all', category: marker, ...extra }));
+    await page.getByRole('heading', { name: 'Conversations', exact: true }).waitFor();
+  }
+  async function create(channel) {
+    await page.goto(origin + '/tickets/new');
+    await page.getByLabel('Customer', { exact: true }).selectOption(fixture.users.customer.id);
+    await page.getByLabel('Group', { exact: true }).selectOption(fixture.groups.cedar);
+    await page.getByLabel('Intake channel', { exact: true }).selectOption(channel);
+    await page.getByLabel('Subject', { exact: true }).fill(marker + ' ' + channel);
+    await page.getByLabel('Category', { exact: true }).fill(marker);
+    await page.getByLabel('Product', { exact: true }).fill('Portal');
+    await page.getByLabel('Tags (comma separated)', { exact: true }).fill('Setup, review');
+    await page.getByLabel('Tell us more', { exact: true }).fill('Synthetic phone or walk-up contact.');
+    await page.getByRole('button', { name: 'Create ticket', exact: false }).click();
+    await page.waitForURL(/\/tickets\/[a-f0-9-]+$/);
+    return new URL(page.url()).pathname.split('/').pop();
+  }
+  try {
+    await login('admin');
+    const phone = await create('phone'), walkUp = await create('walk_up');
+    await page.getByLabel('Product', { exact: true }).fill('Desktop');
+    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.getByRole('button', { name: 'Save classification', exact: true }).click()]);
+    assert.equal(await page.getByLabel('Product', { exact: true }).inputValue(), 'Desktop');
+    await filter();
+    assert.equal(await page.locator('.ticket-row').count(), 2);
+    await page.getByLabel('Product', { exact: true }).fill('Portal');
+    await page.getByLabel('Tags (comma separated, matches all)', { exact: true }).fill('setup, review');
+    await page.getByLabel('Intake channel', { exact: true }).selectOption('phone');
+    await page.getByLabel('Sort by', { exact: true }).selectOption('priority_desc');
+    await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
+    await page.waitForURL(/channel=phone/);
+    assert.equal(await page.locator('.ticket-row').count(), 1);
+    assert.ok((await page.locator('.ticket-row').getAttribute('href')).endsWith(phone));
+    await page.getByText('My saved views (0)', { exact: true }).click();
+    await page.getByLabel('Save current filters and sorting as', { exact: true }).fill(marker);
+    await page.getByRole('button', { name: 'Save view', exact: true }).click();
+    await page.waitForURL(/\?view=/);
+    const savedUrl = page.url();
+    assert.equal(await page.locator('.ticket-row').count(), 1);
+    await page.goto(origin + '/');
+    await page.getByText('My saved views (1)', { exact: true }).click();
+    await page.getByRole('link', { name: marker + ' ↗', exact: true }).click();
+    await page.waitForURL(savedUrl);
+    await filter();
+    await page.getByRole('checkbox', { name: 'Select all tickets on this page', exact: true }).check();
+    await page.getByText('Update selected tickets (2)', { exact: true }).click();
+    await page.getByLabel('New priority', { exact: true }).selectOption('urgent');
+    await page.getByRole('button', { name: 'Apply to 2 tickets', exact: true }).click();
+    await page.waitForURL(origin + '/');
+    const updated = (await database().query('SELECT id,priority FROM tickets WHERE tenant_id=$1 AND id=ANY($2::uuid[])', [fixture.businesses.cedar, [phone, walkUp]])).rows;
+    assert.equal(updated.length, 2); assert.ok(updated.every(ticket => ticket.priority === 'urgent'));
+    await database().query(`INSERT INTO tickets(id,tenant_id,requester_id,group_id,subject,category)
+      SELECT gen_random_uuid(),$1,$2,$3,$4 || ' page ' || sequence,$4 FROM generate_series(1,26) sequence`, [fixture.businesses.cedar, fixture.users.customer.id, fixture.groups.cedar, marker]);
+    await filter({ sort: 'created_asc' });
+    assert.equal(await page.locator('.ticket-row').count(), 25);
+    const firstPage = await page.locator('.ticket-row').evaluateAll(elements => elements.map(element => element.getAttribute('href')));
+    await page.getByRole('link', { name: 'Next →', exact: true }).click();
+    await page.waitForURL(/page=2/);
+    assert.equal(await page.locator('.ticket-row').count(), 3);
+    const secondPage = await page.locator('.ticket-row').evaluateAll(elements => elements.map(element => element.getAttribute('href')));
+    assert.ok(secondPage.every(href => !firstPage.includes(href)));
+    await page.getByRole('link', { name: '← Previous', exact: true }).click();
+    await page.waitForURL(/page=1/);
+    assert.deepEqual(await page.locator('.ticket-row').evaluateAll(elements => elements.map(element => element.getAttribute('href'))), firstPage);
+    await login('manager');
+    assert.equal((await page.goto(savedUrl)).status(), 404);
+    await login('otherAdmin');
+    await page.goto(origin + '/?' + new URLSearchParams({ queue: 'all', category: marker }));
+    assert.equal(await page.locator('.ticket-row').count(), 0);
+    assert.deepEqual(errors, []);
+    console.log('PASS: workspace phone/walk-up intake, classification, combined filters/sorting, private saved views, bulk priority and real pagination in Chromium.');
+  } finally { await context.close(); }
+}

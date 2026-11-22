@@ -1,0 +1,3 @@
+export function TicketClassification({ category = '', product = '', tags = [] }: { category?: string; product?: string; tags?: string[] }) {
+  return <><label>Category<input name="category" maxLength={80} defaultValue={category} placeholder="e.g. Account access" /></label><label>Product<input name="product" maxLength={80} defaultValue={product} placeholder="e.g. Customer portal" /></label><label>Tags (comma separated)<input name="tags" maxLength={2000} defaultValue={tags.join(', ')} placeholder="onboarding, billing-question" /></label><p className="muted">Up to 20 tags, 60 characters each. Tags are saved in lowercase.</p></>;
+}
