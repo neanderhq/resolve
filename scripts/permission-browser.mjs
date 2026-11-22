@@ -133,7 +133,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
     await navigate('admin', origin + '/manage');
     assert.equal(await adminPage.locator('select[name="role"] option[value="manager"]').count(), 1);
     await navigate('admin', ticketUrl);
-    await adminPage.getByLabel('Grant organization', { exact: true }).selectOption(fixture.orgs.atlas);
+    await adminPage.getByRole('combobox', { name: 'Grant organization', exact: true }).selectOption(fixture.orgs.atlas);
     await adminPage.getByRole('button', { name: 'Grant organization access', exact: true }).click();
     await adminPage.getByRole('button', { name: 'Revoke Atlas Studio (synthetic)', exact: true }).waitFor();
     await screenshot(adminPage, 'test-results/ticket-explicit-grants.png');

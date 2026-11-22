@@ -2,12 +2,16 @@
 
 Source: the complete user-supplied “Pasted text.txt” attached as text in the
 2026-11-22 handoff, preserved below. It is available, not a missing dependency.
-Latest scoped instruction controls this action: preserve all saved implementation
-and setup; change core ticket security only; add tests but defer their execution
-to a separate declared verification action; no server/preview management, database
-mutation, provisioning, spend, commit, push, PR or later-feature implementation.
-The permission plan item remains in progress. Source requests for a draft PR and
-continuing later phases are retained but deferred, not silently discarded.
+Latest user instruction: continue from existing PR #2, correct the organization-
+grant dropdown locator without changing grant/revocation assertions, push the fix
+to that PR and verify GitHub's policy, app and production jobs; leave maintainer
+review intact. Then continue the full scope in a focused lifecycle, collaboration
+and application-side two-way email PR, documenting exact staging database, sender
+and inbound routing access needed for live checks while independent work proceeds.
+This delegated edit covers only the locator and evidence records; publication,
+CI verification and follow-on implementation belong to the coordinating workflow.
+Preserve saved setup, private visibility, existing records and approval gates for
+services, spend, expanded access and public release. The plan remains in progress.
 
 Statuses: **Pass** = observed evidence for the named environment and revision;
 **Partial** = some source exists, not full acceptance; **Blocked** = named external
@@ -39,6 +43,23 @@ repair, preview lifecycle or real database change in this corrective action.
 Parent must separately use Neander's managed preview tool for the current chat
 app's desktop HTTP/rendered smoke (`managed-preview`). Approved publication and
 actual-phone acceptance remain separate and unverified; plan stays in progress.
+
+## PR #2 dropdown correction — 2026-11-22
+
+R-018 records the verified Chromium timeout at the `Grant organization` dropdown,
+separate from the earlier email-substring failure. The locator now uses
+`getByRole('combobox', { name: 'Grant organization', exact: true })` instead of
+`getByLabel`; all grant and revocation assertions remain intact. The user reports
+that the full production browser suite passed locally with this one-line change
+in a temporary copy. That is user-reported evidence, not a pass observed in this
+checkout or by this worker; no command log, test count or CI result was supplied.
+Retest on the corrected PR #2 head remains pending GitHub `policy`, `app` and
+`production` jobs. Do not mark the permission work accepted before that evidence.
+The local pinned-runtime repair was attempted twice and is blocked by a GPG
+keybox lock; do not repeat installation/repair. Host Node 24.4.1 with pnpm 11.18.0
+is supplementary evidence only, not pinned Node 24.22.3 acceptance. Managed
+preview desktop checks remain for the parent's managed preview tool; published
+app and actual-phone checks remain separate acceptance gates.
 
 ## Current inventory
 
@@ -84,12 +105,12 @@ actual-phone acceptance remain separate and unverified; plan stays in progress.
 | T7 | CSV bad headers/duplicates; formula-safe exports; archive/backup identical-file restoration | Not run | Import/export/storage/archive deferred |
 | T8 | Pagination/concurrency datasets and measured timings | Not run | No performance certification; per-business core-write serialization documented |
 | T9 | Neander managed preview desktop HTTP/rendered check | Not run | Parent/coordinator must use managed preview tool; no worker server started |
-| T10 | Approved published app desktop and actual phone | Not run | No publication authorized; owner phone steps and secure role access after managed URL supplied |
+| T10 | Approved published app desktop and actual phone | Not run | PR #2 correction/publication workflow is requested; approved app desktop/phone evidence is still absent; provide owner steps and secure role access with the managed URL |
 | T11 | Actual phone URL/roles/steps/screenshots if owner-run; distinguish local/simulation/preview/published/device | Partial | Handover checklist supplied; reachable managed/published URLs not supplied or verified |
 | H1 | One bug spreadsheet: steps/expected/actual/environment/version/evidence/status/fix/retest | Partial | Single docs/bugs.csv extended, old reports identified as historical; security retest pending |
 | H2 | Published URL/Neander email/walkthrough/secure role access/permission-state-SLA rules/import samples/provider-scheduler/recovery/evidence | Partial | Permission/core-state/setup walkthrough supplied; platform account/email/URLs not supplied; later artifacts deferred |
-| F1 | Preserve feature work/private repo/CI/maintainer review/protected main/existing records; owner approval before service/spend/access expansion | Partial | Saved branch/setup preserved; no Git remote or publication mutations; runtime checks deferred |
-| F2 | Focused PR then independent work around blockers | Not run | Explicitly deferred by latest scope; do not open PR or implement later features this action |
+| F1 | Preserve feature work/private repo/CI/maintainer review/protected main/existing records; owner approval before service/spend/access expansion | Partial | Saved branch/setup preserved; PR #2 exists; corrected-head CI and maintainer review remain pending; no Git publication in this delegated edit |
+| F2 | Focused PR then independent work around blockers | Partial | PR #2 exists; latest user instruction requests its correction and CI verification followed by a focused lifecycle/collaboration/application-side email PR; continuation is authorized, not completed here |
 | X1 | Excluded scope is not implemented by this patch | Pass | Source-change scope only; full excluded list retained verbatim below; not a runtime claim |
 
 ## Complete supplied requirements (verbatim)
