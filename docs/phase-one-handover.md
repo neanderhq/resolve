@@ -1,5 +1,64 @@
 # Resolve phase-one security handover
 
+## Follow-on slice — 2026-11-22
+
+Current branch: `neander/lifecycle-collaboration-email`, stacked above PR #2's
+`neander/solace-minted-quiver` at `15f5b3a`. The sections below this addendum record
+the earlier security work, not a claim that no follow-on features now exist.
+No accounts, saved setup, original migrations or permission assertions were
+discarded. No commit, push, real database mutation, service provisioning or shell
+preview server is part of this action.
+
+- Explicit migration 003 preserves original records and adds New/Open/Pending
+  customer/Resolved/Closed, resolution details/timestamps, optimistic versions,
+  linked follow-ups, per-account drafts, submission dedupe, CC and outbox tables.
+  Review/back up first; migration is never automatic on app startup.
+- Close is manual staff-only after the configured delay (24 hours default).
+  Reopen is allowed through 168 hours inclusive from closure or resolution.
+  An expired resolved reply or a reply to Closed creates a follow-up only for
+  the authenticated requester: ungrouped admin triage, no copied grants/private
+  notes/files. Closed staff replies and notes are rejected; links grant no access.
+- Reply/note/status/assignment mutations require the current ticket version and
+  matching actor ID. Conflicts return 409 rather than overwriting. Public replies
+  and notes use an actor-bound submission UUID: exact replay returns the previous
+  result after fresh authorization; altered content with that key is rejected.
+- Public and private-note drafts are stored separately by business/ticket/user.
+  Save draft explicitly before leaving; send first saves the draft. Database-saved
+  drafts survive rejected sends and session expiry; another account or revoked
+  user cannot read/send them. Unsaved offline edits remain only in the current
+  tab, not browser storage. Draft-version conflicts never silently overwrite.
+- To is the active requester. Administrators may add/remove CC only for active
+  same-business customers with an existing explicit person grant. Organization
+  membership, organization grants and email domains are not sufficient for CC.
+  Recipients and delivery summaries are staff-only; no participant action creates
+  an access grant. Removing CC stops future delivery but does not revoke a separate
+  person grant; revoke that grant explicitly when access should end.
+- Staff public replies queue one transactional mail item per recipient; notes and
+  drafts never queue mail. The server-only injected transport rechecks access,
+  suppresses revoked recipients, bounds attempts/timeouts and uses a stable
+  provider idempotency key. It distinguishes queued/failed/accepted/suppressed;
+  accepted is not inbox receipt. The UI shows safe delivery errors, never raw
+  provider responses. No provider adapter, automatic runner or dispatch endpoint
+  is connected. Tests use only injected synthetic transport, not a mail provider.
+
+Local verification and current limitations are recorded in the
+[acceptance checklist](acceptance-checklist.md). The full requirements remain
+intact. Final local checks passed: `pnpm test:phase` (18 tests), `pnpm verify`
+(types/lint/10 Node tests/7 policy tests/build), 10 Node tests under pinned
+Node 24.22.3, fresh pinned-container build, entrypoint and full Chromium. The
+host-driven checks used Node 24.4.1; the application container used pinned
+24.22.3. Initial harness failures were corrected and rerun (R-021); no new GitHub
+CI result is claimed. Inbound opaque routing, sender authorization, unknown-sender triage,
+signed replay-protected callbacks, attachments, real round trip/recovery inbox
+delivery and scheduler integration are **not implemented or accepted** by this
+slice. Nor are mentions/canned replies/presence, merges or full audit/export/SLA
+scope. See [exact owner access and provider-contract gates](live-verification-access.md).
+The parent must use managed preview for desktop smoke; published and actual-phone
+checks are separate. Leave review, branch publication and PR creation to the
+coordinating workflow.
+
+## Historical security handover
+
 Updated 2026-11-22; existing branch `neander/solace-minted-quiver` and saved
 uncommitted implementation/setup preserved. Security work remains **in progress**:
 tests and managed preview follow in separately declared actions. No commit, push,

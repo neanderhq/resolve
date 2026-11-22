@@ -2,7 +2,10 @@
 
 A private, responsive support workspace. Phase one adds real accounts, a customer
 portal, staff ticket queues, public replies, private notes and resolve/reopen,
-backed by Postgres/Neon. It does not send ticket emails or implement later phases.
+backed by Postgres/Neon. The next focused slice adds lifecycle states, saved drafts,
+versioned replies and an offline-tested transactional email queue. It does not
+send live ticket email or receive inbound mail yet. See
+[live access requirements](docs/live-verification-access.md) before staging work.
 See [phase-one handover](docs/phase-one-handover.md) for role rules, acceptance
 statuses, synthetic-role setup and live-service blockers.
 
@@ -11,8 +14,8 @@ explicit per-ticket person/organization grants. Organization membership or email
 domains alone never grant ticket access. See [permissions](docs/permissions.md)
 for the conservative role matrix, ungrouped triage and non-destructive migration
 002 policy; [full acceptance](docs/acceptance-checklist.md) preserves every supplied
-requirement and exclusion. Current patch verification is deferred to a separate
-declared action; previous passing checks do not certify these changes.
+requirement and exclusion, current local verification and remaining live/preview
+gates. Earlier GitHub passes certify only their recorded revision, not later work.
 
 ## Development
 

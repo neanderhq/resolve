@@ -70,7 +70,7 @@ try {
   const ticketUrl=page.url();
   await page.getByLabel('Public reply').fill('<script>window.resolveXss=true</script> Customer follow-up.');
   await page.getByRole('button',{name:'Send public reply'}).click();
-  await page.getByText('<script>window.resolveXss=true</script> Customer follow-up.',{exact:true}).waitFor();
+  await page.locator('article.message').getByText('<script>window.resolveXss=true</script> Customer follow-up.',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.resolveXss),undefined);
   await page.getByRole('button',{name:'Sign out'}).click();await page.waitForURL(origin+'/login');
   assert.equal((await post('create-ticket',{subject:'Revoked',body:'No access'},{cookie:`resolve_session=${sessionCookie.value}`})).status,401);
@@ -81,8 +81,12 @@ try {
   await login('agent');await page.goto(ticketUrl);
   await page.getByText('Add a private note',{exact:true}).click();
   await page.getByLabel('Private note',{exact:true}).fill('SYNTHETIC-PRIVATE-STAFF-ONLY');
-  await page.getByRole('button',{name:'Save private note'}).click();await page.getByText('SYNTHETIC-PRIVATE-STAFF-ONLY',{exact:true}).waitFor();
-  await page.getByLabel('Public reply').fill('A helpful agent reply.');await page.getByRole('button',{name:'Send public reply'}).click();await page.getByText('A helpful agent reply.',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Save private note'}).click();await page.locator('article.message').getByText('SYNTHETIC-PRIVATE-STAFF-ONLY',{exact:true}).waitFor();
+  await page.getByLabel('Public reply').fill('Synthetic durable account draft');
+  await page.getByRole('button',{name:'Save public draft',exact:true}).click();await page.getByText('Draft saved to your account.',{exact:true}).waitFor();
+  await page.reload();assert.equal(await page.getByLabel('Public reply').inputValue(),'Synthetic durable account draft');
+  await page.getByLabel('Public reply').fill('A helpful agent reply.');await page.getByRole('button',{name:'Send public reply'}).click();await page.locator('article.message').getByText('A helpful agent reply.',{exact:true}).waitFor();
+  await page.getByLabel('Resolution details',{exact:true}).first().fill('Synthetic production resolution.');
   await page.getByRole('button',{name:'Resolve ticket',exact:false}).click();await page.getByRole('button',{name:'Reopen ticket',exact:false}).waitFor();
   await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:'test-results/ticket-desktop.png',fullPage:true});
   await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:'test-results/ticket-mobile.png',fullPage:true});

@@ -3,8 +3,10 @@ import type { PoolClient } from 'pg';
 import { actor, admin, staff, rateLimit, type Actor } from './auth.ts';
 import { transaction } from './db.ts';
 import { AppError, choice, digest, email, hashPassword, password, text, uuid } from './security.ts';
+import { canReopen, expectedVersion, lifecycleRules, ticketStatuses } from './lifecycle.ts';
+import { enqueueReply } from './mail-outbox.ts';
 
-export type Ticket = { id: string; number: string; subject: string; status: string; priority: string; requester_id: string; organization_id: string | null; group_id: string | null; assignee_id: string | null; requester: string; organization: string | null; group_name: string | null; assignee: string | null; updated_at: Date; created_at: Date };
+export type Ticket = { id: string; number: string; subject: string; status: string; priority: string; requester_id: string; organization_id: string | null; group_id: string | null; assignee_id: string | null; requester: string; organization: string | null; group_name: string | null; assignee: string | null; updated_at: Date; created_at: Date; version: number; resolution_details: string; resolved_at: Date | null; closed_at: Date | null; followup_of: string | null };
 export type Message = { id: string; body: string; private: boolean; author: string; role: string; created_at: Date };
 export type Contact = { id: string; name: string; email: string; role: string; organization_id: string | null; organization: string | null; active: boolean };
 export type Named = { id: string; name: string };
@@ -51,13 +53,13 @@ export async function workspaceData(session: string | undefined, filter = 'open'
     if (groupId) { staff(user); await permittedGroup(client, user, groupId); }
     const queue = choice(filter, ['open', 'mine', 'unassigned', 'resolved', 'all']);
     const tickets = await client.query<Ticket>(`${ticketSelect} WHERE t.tenant_id=$1 AND ${visibility}
-      AND ($5='all' OR ($5='open' AND t.status='open') OR ($5='resolved' AND t.status='resolved')
-      OR ($5='mine' AND t.assignee_id=$3 AND t.status='open') OR ($5='unassigned' AND t.assignee_id IS NULL AND t.status='open'))
+      AND ($5='all' OR ($5='open' AND t.status IN ('new','open','pending_customer')) OR ($5='resolved' AND t.status IN ('resolved','closed'))
+      OR ($5='mine' AND t.assignee_id=$3 AND t.status IN ('new','open','pending_customer')) OR ($5='unassigned' AND t.assignee_id IS NULL AND t.status IN ('new','open','pending_customer')))
       AND ($6::uuid IS NULL OR t.group_id=$6) ORDER BY t.updated_at DESC LIMIT 200`, [...scope(user), queue, groupId || null]);
-    const counts = await client.query(`SELECT count(*) FILTER(WHERE t.status='open')::int open,
-      count(*) FILTER(WHERE t.status='resolved')::int resolved,
-      count(*) FILTER(WHERE t.status='open' AND t.assignee_id=$3)::int mine,
-      count(*) FILTER(WHERE t.status='open' AND t.assignee_id IS NULL)::int unassigned
+    const counts = await client.query(`SELECT count(*) FILTER(WHERE t.status IN ('new','open','pending_customer'))::int open,
+      count(*) FILTER(WHERE t.status IN ('resolved','closed'))::int resolved,
+      count(*) FILTER(WHERE t.status IN ('new','open','pending_customer') AND t.assignee_id=$3)::int mine,
+      count(*) FILTER(WHERE t.status IN ('new','open','pending_customer') AND t.assignee_id IS NULL)::int unassigned
       FROM tickets t WHERE t.tenant_id=$1 AND ${visibility} AND ($5::uuid IS NULL OR t.group_id=$5)`, [...scope(user), groupId || null]);
     const groups = user.role !== 'customer' ? await permittedGroups(client, user) : [];
     return { user, tickets: tickets.rows, counts: counts.rows[0] as Record<string, number>, groups };
@@ -88,11 +90,20 @@ export async function ticketData(session: string | undefined, id: string) {
       users: (await client.query<{ id: string; name: string }>(`SELECT u.id,u.name FROM ticket_user_grants p JOIN users u ON u.tenant_id=p.tenant_id AND u.id=p.user_id WHERE p.tenant_id=$1 AND p.ticket_id=$2`, [user.tenant_id, ticket.id])).rows,
       organizations: (await client.query<Named>(`SELECT o.id,o.name FROM ticket_organization_grants p JOIN organizations o ON o.tenant_id=p.tenant_id AND o.id=p.organization_id WHERE p.tenant_id=$1 AND p.ticket_id=$2`, [user.tenant_id, ticket.id])).rows,
     } : null;
-    return { user, ticket, messages: messages.rows, groups, assignees, canAssign, grants };
+    const drafts = (await client.query<{ kind: string; body: string; version: number }>(`SELECT kind,body,version FROM ticket_drafts WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3 AND ($4::text<>'customer' OR kind='reply')`, [user.tenant_id, ticket.id, user.id, user.role])).rows;
+    const recipients = user.role === 'customer' ? [] : (await client.query<{ id: string; name: string; email: string; kind: string }>(`SELECT u.id,u.name,u.email,CASE WHEN u.id=t.requester_id THEN 'To' ELSE 'CC' END kind
+      FROM tickets t JOIN users u ON u.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.id=$2 AND u.active AND u.role='customer'
+      AND (u.id=t.requester_id OR (EXISTS(SELECT 1 FROM ticket_cc cc WHERE cc.tenant_id=t.tenant_id AND cc.ticket_id=t.id AND cc.user_id=u.id)
+        AND EXISTS(SELECT 1 FROM ticket_user_grants p WHERE p.tenant_id=t.tenant_id AND p.ticket_id=t.id AND p.user_id=u.id))) ORDER BY kind DESC,u.name`, [user.tenant_id, ticket.id])).rows;
+    const deliveries = user.role === 'customer' ? [] : (await client.query<{ state: string; error: string | null }>('SELECT state,error FROM mail_outbox WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY created_at DESC LIMIT 20', [user.tenant_id, ticket.id])).rows;
+    const ccChoices = user.role !== 'admin' ? [] : (await client.query<Named>(`SELECT u.id,u.name FROM users u WHERE u.tenant_id=$1 AND u.role='customer' AND u.id<>$3
+      AND (EXISTS(SELECT 1 FROM ticket_user_grants p WHERE p.tenant_id=u.tenant_id AND p.ticket_id=$2 AND p.user_id=u.id)
+        OR EXISTS(SELECT 1 FROM ticket_cc cc WHERE cc.tenant_id=u.tenant_id AND cc.ticket_id=$2 AND cc.user_id=u.id)) ORDER BY u.name`, [user.tenant_id, ticket.id, ticket.requester_id])).rows;
+    return { user, ticket, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices };
   });
 }
-async function customer(client: PoolClient, tenant: string, id: unknown) {
-  const result = await client.query(`SELECT id,organization_id FROM users WHERE tenant_id=$1 AND id=$2 AND role='customer' AND active FOR SHARE`, [tenant, uuid(id)]);
+async function customer(client: PoolClient, tenant: string, id: unknown, active = true) {
+  const result = await client.query(`SELECT id,organization_id FROM users WHERE tenant_id=$1 AND id=$2 AND role='customer' AND (NOT $3::boolean OR active) FOR SHARE`, [tenant, uuid(id), active]);
   if (!result.rowCount) throw new AppError('Choose an active customer in this business.');
   return result.rows[0] as { id: string; organization_id: string | null };
 }
@@ -116,15 +127,73 @@ export async function mutate(session: string | undefined, operation: string, inp
       await client.query(`INSERT INTO messages(id,tenant_id,ticket_id,author_id,body) VALUES($1,$2,$3,$4,$5)`, [randomUUID(), user.tenant_id, id, user.id, text(input.body, 'Description', 20000)]);
       return `/tickets/${id}`;
     }
-    if (['reply', 'note', 'status', 'assign'].includes(operation)) {
+    if (['reply', 'note', 'status', 'assign', 'save-draft', 'participant'].includes(operation)) {
       if (operation === 'note' || operation === 'assign') staff(user);
       const ticket = await accessibleTicket(client, user, uuid(input.ticket_id), true);
+      if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
+      if (operation === 'save-draft') {
+        const kind = choice(input.kind, ['reply', 'note']);
+        if (kind === 'note') staff(user);
+        const body = text(input.body, 'Draft', 20000, 0);
+        const existing = await client.query('SELECT version FROM ticket_drafts WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3 AND kind=$4 FOR UPDATE', [user.tenant_id, ticket.id, user.id, kind]);
+        expectedVersion(input.draft_version, existing.rows[0]?.version ?? 0);
+        await client.query(`INSERT INTO ticket_drafts(tenant_id,ticket_id,user_id,kind,body) VALUES($1,$2,$3,$4,$5)
+          ON CONFLICT(tenant_id,ticket_id,user_id,kind) DO UPDATE SET body=EXCLUDED.body,version=ticket_drafts.version+1`, [user.tenant_id, ticket.id, user.id, kind, body]);
+        return `/tickets/${ticket.id}`;
+      }
+      if (operation === 'participant') {
+        admin(user);
+        expectedVersion(input.version, ticket.version);
+        const target = await customer(client, user.tenant_id, input.user_id, input.remove !== 'yes');
+        if (target.id === ticket.requester_id) throw new AppError('The requester remains the To recipient.');
+        if (input.remove === 'yes') await client.query('DELETE FROM ticket_cc WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3', [user.tenant_id, ticket.id, target.id]);
+        else {
+          const grant = await client.query('SELECT 1 FROM ticket_user_grants WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3', [user.tenant_id, ticket.id, target.id]);
+          if (!grant.rowCount) throw new AppError('CC requires an existing explicit person grant; membership or domain is not enough.', 403);
+          await client.query('INSERT INTO ticket_cc(tenant_id,ticket_id,user_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [user.tenant_id, ticket.id, target.id]);
+        }
+        await client.query('UPDATE tickets SET updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2', [user.tenant_id, ticket.id]);
+        return `/tickets/${ticket.id}`;
+      }
+      let redirect = `/tickets/${ticket.id}`;
+      let fingerprint = '', submission = '';
       if (operation === 'reply' || operation === 'note') {
-        await client.query('INSERT INTO messages(id,tenant_id,ticket_id,author_id,body,private) VALUES($1,$2,$3,$4,$5,$6)', [randomUUID(), user.tenant_id, ticket.id, user.id, text(input.body, 'Message', 20000), operation === 'note']);
+        const body = text(input.body, 'Message', 20000);
+        submission = uuid(input.submission_id);
+        fingerprint = digest(JSON.stringify([ticket.id, operation, body]));
+        const previous = await client.query('SELECT fingerprint,redirect FROM ticket_submissions WHERE tenant_id=$1 AND user_id=$2 AND submission_id=$3', [user.tenant_id, user.id, submission]);
+        if (previous.rowCount) {
+          if (previous.rows[0].fingerprint !== fingerprint) throw new AppError('This send key was already used for a different message.', 409);
+          return previous.rows[0].redirect as string;
+        }
+      }
+      expectedVersion(input.version, ticket.version);
+      if (operation === 'reply' || operation === 'note') {
+        const body = text(input.body, 'Message', 20000), message = randomUUID();
+        let destination = ticket.id;
+        if (operation === 'reply' && (ticket.status === 'closed' || (ticket.status === 'resolved' && !canReopen(ticket)))) {
+          if (user.role !== 'customer' || user.id !== ticket.requester_id) throw new AppError('Only the requester can create a late-reply follow-up. Create an independently authorized ticket instead.', 403);
+          destination = randomUUID();
+          await client.query(`INSERT INTO tickets(id,tenant_id,requester_id,organization_id,subject,followup_of) VALUES($1,$2,$3,$4,$5,$6)`, [destination, user.tenant_id, user.id, user.organization_id, ticket.subject, ticket.id]);
+          redirect = `/tickets/${destination}`;
+        } else if (operation === 'note' && ticket.status === 'closed') throw new AppError('Closed conversations are read-only.');
+        else if (operation === 'reply') await client.query(`UPDATE tickets SET status=CASE WHEN status IN ('new','pending_customer','resolved') THEN 'open' ELSE status END WHERE tenant_id=$1 AND id=$2`, [user.tenant_id, ticket.id]);
+        await client.query('INSERT INTO messages(id,tenant_id,ticket_id,author_id,body,private) VALUES($1,$2,$3,$4,$5,$6)', [message, user.tenant_id, destination, user.id, body, operation === 'note']);
+        if (operation === 'reply' && user.role !== 'customer') await enqueueReply(client, user.tenant_id, destination, message);
+        await client.query('INSERT INTO ticket_submissions(tenant_id,ticket_id,user_id,submission_id,fingerprint,redirect) VALUES($1,$2,$3,$4,$5,$6)', [user.tenant_id, ticket.id, user.id, submission, fingerprint, redirect]);
+        await client.query('DELETE FROM ticket_drafts WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3 AND kind=$4 AND body=$5', [user.tenant_id, ticket.id, user.id, operation, body]);
       }
       if (operation === 'status') {
-        const status = choice(input.status, ['open', 'resolved']);
-        await client.query('UPDATE tickets SET status=$1 WHERE tenant_id=$2 AND id=$3', [status, user.tenant_id, ticket.id]);
+        const status = choice(input.status, ticketStatuses);
+        if (user.role === 'customer' && !['open', 'resolved'].includes(status)) throw new AppError('Staff manage this ticket state.', 403);
+        if (['resolved', 'closed'].includes(ticket.status) && ![ticket.status, 'open', 'closed'].includes(status)) throw new AppError('Reopen the conversation before choosing another active state.', 409);
+        if (['resolved', 'closed'].includes(ticket.status) && status !== ticket.status && status !== 'closed' && !canReopen(ticket)) throw new AppError('The reopen window ended. Send a public reply to create a linked follow-up.', 409);
+        if (status === 'closed' && (ticket.status !== 'resolved' || !ticket.resolved_at || Date.now() - ticket.resolved_at.getTime() < lifecycleRules().closeHours * 3600000)) throw new AppError('Resolve the ticket and wait for the configured close window.', 409);
+        const resolution = status === 'resolved' ? text(input.resolution_details, 'Resolution details', 4000) : ticket.resolution_details;
+        await client.query(`UPDATE tickets SET status=$1,resolution_details=$2,
+          resolved_at=CASE WHEN $1='resolved' AND status<>'resolved' THEN now() ELSE resolved_at END,
+          closed_at=CASE WHEN $1='closed' THEN now() WHEN $1 IN ('new','open','pending_customer') THEN NULL ELSE closed_at END
+          WHERE tenant_id=$3 AND id=$4`, [status, resolution, user.tenant_id, ticket.id]);
       }
       if (operation === 'assign') {
         const group = await reference(client, 'groups', user.tenant_id, input.group_id);
@@ -141,7 +210,7 @@ export async function mutate(session: string | undefined, operation: string, inp
         await client.query('UPDATE tickets SET group_id=$1,assignee_id=$2,priority=$3 WHERE tenant_id=$4 AND id=$5', [group, assignee, choice(input.priority, ['low', 'normal', 'high', 'urgent']), user.tenant_id, ticket.id]);
       }
       await client.query('UPDATE tickets SET updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2', [user.tenant_id, ticket.id]);
-      return `/tickets/${ticket.id}`;
+      return redirect;
     }
     admin(user);
     if (operation === 'ticket-grant') {
@@ -155,6 +224,7 @@ export async function mutate(session: string | undefined, operation: string, inp
       if (!found.rowCount) throw new AppError('Grant target not found in this business.', 404);
       if (input.remove === 'yes') await client.query(`DELETE FROM ${table} WHERE tenant_id=$1 AND ticket_id=$2 AND ${column}=$3`, [user.tenant_id, ticket.id, target]);
       else await client.query(`INSERT INTO ${table}(tenant_id,ticket_id,${column},granted_by) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [user.tenant_id, ticket.id, target, user.id]);
+      await client.query('UPDATE tickets SET updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2', [user.tenant_id, ticket.id]);
       return `/tickets/${ticket.id}`;
     }
     if (operation === 'organization' || operation === 'group') {

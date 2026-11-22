@@ -8,7 +8,9 @@ import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
 import { database, transaction, closeDatabase } from '../lib/db.ts';
 import { signIn, signOut, requestRecovery, resetPassword, bootstrap, rateLimit } from '../lib/auth.ts';
 import { digest, token } from '../lib/security.ts';
-import { mutate, workspaceData, ticketData, directory } from '../lib/resolve.ts';
+import { workspaceData, ticketData, directory } from '../lib/resolve.ts';
+import { mutate } from './ticket-actions.mjs';
+import { lifecycleCases } from './lifecycle-cases.mjs';
 import { permissionCases } from './permission-cases.mjs';
 
 let fixture, sessions = {}, ticket;
@@ -42,7 +44,10 @@ before(async () => {
     const preserved = {};
     for (const table of preservedTables) preserved[table] = (await database().query(`SELECT * FROM ${table} ORDER BY to_jsonb(${table})::text`)).rows;
     await migrate(); await migrate();
-    for (const table of preservedTables) assert.deepEqual((await database().query(`SELECT * FROM ${table} ORDER BY to_jsonb(${table})::text`)).rows, preserved[table]);
+    for (const table of preservedTables) {
+      const records = (await database().query(`SELECT * FROM ${table} ORDER BY to_jsonb(${table})::text`)).rows;
+      assert.deepEqual(records.map(record => Object.fromEntries(Object.keys(preserved[table][0] || record).map(key => [key, record[key]]))), preserved[table]);
+    }
     assert.equal((await database().query('SELECT count(*)::int count FROM ticket_user_grants')).rows[0].count, 0);
     assert.equal((await database().query('SELECT count(*)::int count FROM ticket_organization_grants')).rows[0].count, 0);
     assert.equal((await ticketData(legacySession, legacyTicket)).ticket.id, legacyTicket);
@@ -272,4 +277,8 @@ test('database-backed rate limits survive transactions and reset only after the 
 });
 test('complete group, record, organization-grant and revocation matrix for reads and writes', async () => {
   await permissionCases(fixture, sessions);
+});
+
+test('lifecycle, durable scoped drafts, duplicate/conflicting sends, participants and offline outbox', async () => {
+  await lifecycleCases(fixture, sessions);
 });

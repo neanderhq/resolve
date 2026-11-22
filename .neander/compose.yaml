@@ -20,6 +20,8 @@ x-neander:
     - APP_ORIGIN
     - RESEND_API_KEY
     - EMAIL_FROM
+    - TICKET_CLOSE_AFTER_HOURS
+    - TICKET_REOPEN_HOURS
   probes:
     - path: /api/health
       success_status_range: 2xx

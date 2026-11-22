@@ -32,7 +32,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
     else if (operation === 'logout') { await signOut(session); redirect = '/login'; }
     else if (operation === 'recover') { await requestRecovery(input); return NextResponse.json({ message: 'If an active account matches, a recovery email has been requested. Check your inbox; delivery depends on your mail provider.' }, { headers: { 'Cache-Control': 'no-store' } }); }
     else if (operation === 'reset') { await resetPassword(input); redirect = '/login?reset=done'; }
-    else redirect = await mutate(session, operation, input);
+    else {
+      redirect = await mutate(session, operation, input);
+      if (operation === 'save-draft') return NextResponse.json({ message: 'Draft saved to your account.', version: Number(input.draft_version) + 1 }, { headers: { 'Cache-Control': 'no-store' } });
+    }
     const response = NextResponse.json({ redirect }, { headers: { 'Cache-Control': 'no-store' } });
     if (newSession) response.cookies.set(SESSION_COOKIE, newSession, cookieOptions());
     if (operation === 'logout' || operation === 'reset') response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });

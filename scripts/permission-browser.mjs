@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 
 export function contactExposure(source, contact) {
   let decoded = source;
@@ -70,6 +71,11 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
       roles[key] = { context, page: await context.newPage() };
     }
     const post = async (key, operation, form) => {
+      if (['reply', 'note', 'status', 'assign'].includes(operation)) {
+        const { database } = await import('../lib/db.ts');
+        const version = (await database().query('SELECT version FROM tickets WHERE id=$1', [form.ticket_id])).rows[0]?.version ?? 0;
+        form = { ...form, actor_id: fixture.users[key].id, version: String(version), submission_id: randomUUID(), resolution_details: 'Synthetic browser resolution.' };
+      }
       payloadEvidence = [];
       current = { role: key, url: safeUrl(origin + '/api/actions/' + operation), status: 'pending' };
       const response = await roles[key].context.request.post(origin + '/api/actions/' + operation, { headers: { origin }, form });

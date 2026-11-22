@@ -8,16 +8,18 @@ to that PR and verify GitHub's policy, app and production jobs; leave maintainer
 review intact. Then continue the full scope in a focused lifecycle, collaboration
 and application-side two-way email PR, documenting exact staging database, sender
 and inbound routing access needed for live checks while independent work proceeds.
-This delegated edit covers only the evidence records for the supplied successful
-GitHub run; publication and follow-on implementation belong to the coordinating
-workflow. No source edits, test runs or Git operations occur in this action.
+The current delegated action implements the first follow-on lifecycle,
+collaboration and application-side outbound queue slice on
+`neander/lifecycle-collaboration-email`, stacked above PR #2 at `15f5b3a`.
+No commits, publication, provisioning or real database mutations are authorized
+in this action; review and focused stacked PR creation belong to the parent.
 Preserve saved setup, private visibility, existing records and approval gates for
 services, spend, expanded access and public release. The plan remains in progress.
 
 Statuses: **Pass** = observed evidence for the named environment and revision;
 **Partial** = some source exists, not full acceptance; **Blocked** = named external
 dependency; **Not run** = not executed or not yet implemented. Source inspection
-is not test evidence. The current automated permission results below apply only
+is not test evidence. The historical automated permission results below apply only
 to the named GitHub revision; historical local reports do not certify changed code
 or live environments.
 
@@ -84,6 +86,57 @@ app and actual-phone checks remain separate acceptance gates.
 
 ## Current inventory
 
+### Follow-on slice evidence and remaining gates — 2026-11-22
+
+Local `pnpm test:phase` passed 18 tests in disposable Postgres, including the
+existing permission matrix and the new lifecycle/draft/concurrency/CC/outbox
+regression. `pnpm verify` passed types, lint, 10 Node tests, 7 policy tests and the
+production build. Host Node is 24.4.1 with pnpm 11.18.0, not pinned Node 24.22.3;
+these host results are supplementary. All 10 Node tests also passed in a read-only
+Node 24.22.3 container. A fresh application image built with pinned Node 24.22.3
+and pnpm 11.18.0 passed entrypoint checks and the full production Chromium suite,
+including saved-draft reload and retained grant/revocation/privacy coverage.
+Final image: `sha256:c97c5d2766a35ee242f9866f0b0353c53a5a896954174d3d249f9dc22ce8bb80`.
+The earlier PR #2 GitHub result does not certify this follow-on source. No new CI
+result is claimed. Initial harness fixture/count/selector/wait failures were
+corrected and rerun successfully; see R-021, not an outstanding Chromium failure.
+
+Commands actually run successfully on the final application source:
+
+```sh
+pnpm test:phase
+pnpm verify
+docker run --rm --mount "type=bind,source=$PWD,target=/workspace,readonly" --workdir /workspace node:24.22.3-bookworm-slim node --test tests/*.test.mjs
+docker build -f .neander/Dockerfile -t resolve:lifecycle-check .
+NEANDER_TEMPLATE_IMAGE=resolve:lifecycle-check python3 scripts/test_entrypoint.py
+NEANDER_TEMPLATE_IMAGE=resolve:lifecycle-check pnpm test:production
+git diff --check
+```
+
+Production evidence is a disposable-container check, not managed preview or a
+published app. Chromium viewport checks are not actual-phone acceptance. Later
+edits to this evidence text do not change the tested application source.
+
+Migration 003 is explicit/additive, with original migration files unchanged.
+Queue counts include New/Open/Pending customer as active and Resolved/Closed as
+completed. Close is manual after a configurable resolution delay; reopen rules
+and requester-only late follow-ups are server-enforced. Saved account-scoped
+drafts and actor/version checks prevent cross-account submission, stale overwrite
+and duplicate reply/note submission. To remains the active requester; admin-only
+CC requires an existing explicit person grant. A separately revoked grant or CC
+is rechecked before dispatch. Private notes/drafts do not enter the mail queue or
+another account's customer data.
+
+The outbound queue is transactional and offline-testable, **not connected to a
+live provider or scheduler**. Provider acceptance is not inbox receipt. Inbound
+opaque reply routing, authenticated sender processing, unknown-sender triage,
+signed replay-protected callbacks and attachments remain unimplemented. Offline
+submission dedupe is not evidence of inbound callback replay protection.
+See [live-verification access](live-verification-access.md) and the
+[handover addendum](phase-one-handover.md). Managed preview, publication, actual
+phone, live inbox delivery and the remainder of the full product remain separate
+gates. Do not mark the overall Plan or email acceptance complete.
+
 | ID | Acceptance requirement | Status | Evidence / remaining gate |
 | --- | --- | --- | --- |
 | P1 | Neander build/test/hosting/database; one brand/business; teams fewer than 500; no 500-ticket/customer cap | Partial | Next/Postgres/Neander recipes preserved; production platform and load not verified; latest-200 queue is not a storage cap |
@@ -97,16 +150,16 @@ app and actual-phone checks remain separate acceptance gates.
 | C1 | Permission-aware help search, forms, attachments, list/detail/replies/status/reopen | Partial | Core form/thread exists with scoped reads; help search/attachments not implemented |
 | C2 | Unknown-sender mail triage without access to old tickets; phone/walk-up intake | Not run | Mail and contact-channel features deferred; current portal intake is ungrouped admin triage |
 | W1 | Queues/priority/assignment/category/product/tags/filters/sort/saved views/pagination/authorized bulk | Partial | Queues, group filter, priority and assignment exist; remaining controls deferred |
-| W2 | New/Open/Pending customer/Resolved/Closed; resolution details/windows; late-reply follow-ups | Partial | Open/resolved/reopen only; full lifecycle deferred |
-| K1 | Public replies/private notes/files/mentions/canned replies/drafts/presence | Partial | Public replies/private notes only; files and other collaboration deferred |
-| K2 | Review To/CC; authorized participant changes; no private payload/email/search/notification/export leakage | Partial | Current customer SQL excludes notes; other output channels/participants absent and unverified |
-| K3 | Concurrent edits/sends; failure/session-expiry draft retention; duplicate-send prevention | Not run | Beyond current atomic writes and permission-revocation locking; deferred |
+| W2 | New/Open/Pending customer/Resolved/Closed; resolution details/windows; late-reply follow-ups | Partial | Migration 003 and server/UI implement five states and public resolution details; configurable manual close/reopen rules and requester-only unshared follow-ups tested locally; scheduled closure/full audit and preview/live acceptance pending |
+| K1 | Public replies/private notes/files/mentions/canned replies/drafts/presence | Partial | Public replies/private notes and per-account durable drafts implemented; files/mentions/canned replies/presence remain deferred |
+| K2 | Review To/CC; authorized participant changes; no private payload/email/search/notification/export leakage | Partial | Staff review fixed requester To and admin-approved explicitly person-granted CC; offline transport excludes private content and rechecks revoked recipients; customer payloads hide recipients/delivery summaries/other drafts; inbound participants/files/search/notifications/exports remain unimplemented or unverified |
+| K3 | Concurrent edits/sends; failure/session-expiry draft retention; duplicate-send prevention | Partial | Local isolated tests cover optimistic ticket/draft conflicts and duplicate/altered submission keys; saved drafts survive rejected sends/session expiry without browser storage; unsaved offline edits and provider crash ambiguity require separate handling/verification |
 | D1 | Compatible same-requester merge preserving messages/files/visibility/IDs/history/old-thread routing; secondary read-only | Not run | Merges not implemented |
 | D2 | Reject cross-business/different-requester/incompatible-access merge; related links grant nothing | Not run | Merge/link features deferred |
-| E1 | Real incoming mail+attachment creates ticket; agent reply in inbox; customer reply threads back; real recovery mail | Blocked | Owner-approved sender/inbound route/provider credentials/real inbox needed; no live mail implemented or run |
+| E1 | Real incoming mail+attachment creates ticket; agent reply in inbox; customer reply threads back; real recovery mail | Blocked | Exact owner/provider/staging/inbox dependencies in live-verification-access.md; outbound adapter and inbound/attachment implementation still required; no live round trip run |
 | E2 | Metadata/opaque routing plus authorized sender; authenticated callbacks | Not run | Inbound mail deferred |
-| E3 | Unknown senders/spoof/replay/duplicates/delay/loops/auto-replies/bounces/retry failures | Not run | Email robustness deferred |
-| E4 | Visible delivery errors; acceptance distinct from actual receipt; exact owner setup; secrets server-side | Partial | Recovery errors/server-only variables exist; full delivery tracking not implemented |
+| E3 | Unknown senders/spoof/replay/duplicates/delay/loops/auto-replies/bounces/retry failures | Partial | Offline outbound timeout/failure and bounded stable-key retries tested; inbound sender/spoof/event replay/loops/bounces and live provider robustness remain unimplemented or unverified |
+| E4 | Visible delivery errors; acceptance distinct from actual receipt; exact owner setup; secrets server-side | Partial | Transactional outbox and staff-only safe queued/failed/accepted/suppressed summaries; stable recipient delivery keys and bounded offline retries/timeouts; no live adapter/receipt callbacks; exact access gates documented |
 | S1 | First human response/resolution by priority/tier/group; hours/holidays/time zones/pauses/escalations | Not run | SLA features deferred |
 | S2 | Preserve elapsed clocks/breaches across reassignment/priority/reopen; exclude auto-receipts/private notes | Not run | SLA calculation cases deferred |
 | S3 | Routing/active-agent round robin/follow-ups/closure reminders; stale/duplicate jobs and loop prevention | Blocked | Implementation deferred; approved Neander scheduler mechanism/authentication/ownership needed before provisioning |
@@ -120,15 +173,15 @@ app and actual-phone checks remain separate acceptance gates.
 | T1 | Synthetic real staff/customer accounts, separate organizations, second support business | Pass | Automated GitHub environment only: same revision/run; isolated Cedar/Harbor and Atlas/Beacon accounts with inside/outside manager and agent fixtures; no live role-account or device certification |
 | T2 | Portal/live email/participant/merge journeys | Partial | Portal implementation/tests exist; other journeys deferred or blocked |
 | T3 | Unauthorized notes/files/history/search/exports via UI/URLs/APIs | Partial | Same successful CI revision/run covers current notes/thread/queues/counts/directory/lookups/mutations and rendered DOM/HTML/RSC privacy; files/search/exports and full history scope remain unimplemented or unverified |
-| T4 | Revoked sessions; different-password recovery; expired/used tokens; simultaneous edits/sends | Partial | Same successful CI revision/run covers session/recovery simulations and controlled reset/read overlap; live recovery email unverified and edit/send concurrency not implemented |
-| T5 | Provider timeouts/retries/duplicates/replay/unknown-sender/loops/unsafe files | Not run | Later mail/upload robustness deferred |
+| T4 | Revoked sessions; different-password recovery; expired/used tokens; simultaneous edits/sends | Partial | Earlier CI evidence remains revision-specific; follow-on isolated tests cover revoked draft access and concurrent/duplicate versioned replies; recovery simulations retained; live recovery and full multi-device/provider sends unverified |
+| T5 | Provider timeouts/retries/duplicates/replay/unknown-sender/loops/unsafe files | Partial | Offline injected transport timeout/failure/retry ceiling and duplicate submission tests pass; no live-provider timeout ambiguity, authenticated callback replay, unknown sender, loop or unsafe-file certification |
 | T6 | SLA weekends/holidays/pauses/priority/reopen; report and satisfaction reconciliation | Not run | Required fixtures/calculations deferred |
 | T7 | CSV bad headers/duplicates; formula-safe exports; archive/backup identical-file restoration | Not run | Import/export/storage/archive deferred |
 | T8 | Pagination/concurrency datasets and measured timings | Not run | No performance certification; per-business core-write serialization documented |
 | T9 | Neander managed preview desktop HTTP/rendered check | Not run | Parent/coordinator must use managed preview tool; no worker server started |
 | T10 | Approved published app desktop and actual phone | Not run | PR #2 correction/publication workflow is requested; approved app desktop/phone evidence is still absent; provide owner steps and secure role access with the managed URL |
 | T11 | Actual phone URL/roles/steps/screenshots if owner-run; distinguish local/simulation/preview/published/device | Partial | Handover checklist supplied; reachable managed/published URLs not supplied or verified |
-| H1 | One bug spreadsheet: steps/expected/actual/environment/version/evidence/status/fix/retest | Partial | Single docs/bugs.csv records R-015–R-018 CI retests with revision/run/job evidence; historical failures retained; later scope evidence still pending |
+| H1 | One bug spreadsheet: steps/expected/actual/environment/version/evidence/status/fix/retest | Partial | Single docs/bugs.csv retains R-015–R-018 historical CI evidence and adds R-019–R-021 collaboration/live-mail/harness records with local evidence; later scope and live retests remain pending |
 | H2 | Published URL/Neander email/walkthrough/secure role access/permission-state-SLA rules/import samples/provider-scheduler/recovery/evidence | Partial | Permission/core-state/setup walkthrough supplied; platform account/email/URLs not supplied; later artifacts deferred |
 | F1 | Preserve feature work/private repo/CI/maintainer review/protected main/existing records; owner approval before service/spend/access expansion | Partial | Saved branch/setup preserved; PR #2 corrected-head CI passed at the recorded revision; maintainer review remains pending; no Git publication in this delegated edit |
 | F2 | Focused PR then independent work around blockers | Partial | PR #2 exists; latest user instruction requests its correction and CI verification followed by a focused lifecycle/collaboration/application-side email PR; continuation is authorized, not completed here |
