@@ -1,0 +1,141 @@
+# Resolve durable acceptance checklist
+
+Source: the complete user-supplied “Pasted text.txt” attached as text in the
+2026-11-22 handoff, preserved below. It is available, not a missing dependency.
+Latest scoped instruction controls this action: preserve all saved implementation
+and setup; change core ticket security only; add tests but defer their execution
+to a separate declared verification action; no server/preview management, database
+mutation, provisioning, spend, commit, push, PR or later-feature implementation.
+The permission plan item remains in progress. Source requests for a draft PR and
+continuing later phases are retained but deferred, not silently discarded.
+
+Statuses: **Pass** = observed evidence for the named environment and revision;
+**Partial** = some source exists, not full acceptance; **Blocked** = named external
+dependency; **Not run** = not executed or not yet implemented. Source inspection
+is not test evidence. No current security-patch test result is claimed. Historical
+handoff test reports are not certification of changed code.
+
+## Corrective review checkpoint — 2026-11-22
+
+R-015 (uppercase own UUID), R-016 (user/session lock ordering), and R-017
+(overlapping-email browser assertion) are corrected in source with regressions,
+but remain **Not run / pending retest**, not accepted. The browser assertions
+retain overlapping fixture emails and reject both forbidden UUID and exact email
+in rendered records, full DOM, HTTP HTML/inline RSC and standalone RSC payloads.
+Failure evidence is role/URL/status metadata and masked screenshots, never raw
+payloads, session tokens or credentials. The concurrency regression uses an
+observed database-lock barrier around a real reset and authenticated read and
+requires completion plus session revocation; it has not been executed here.
+
+Pre-correction evidence in
+`artifacts/permissions-verification-20261122T170502Z/verification-notes.json`
+reports verify and 16 integration cases exiting 0 under wrong local Node 24.4.1;
+the pinned 24.22.3 image build/entrypoint exited 0, but Chromium exited 1 at the
+email substring assertion before later grant/revocation coverage. This is not
+current passing evidence. **Blocked:** parent setup must restore local Node
+24.22.3, then separately run stable checks `verify`, `phase`, `container` and
+`permissions-matrix` on corrected source and a fresh image. No suites, runtime
+repair, preview lifecycle or real database change in this corrective action.
+Parent must separately use Neander's managed preview tool for the current chat
+app's desktop HTTP/rendered smoke (`managed-preview`). Approved publication and
+actual-phone acceptance remain separate and unverified; plan stays in progress.
+
+## Current inventory
+
+| ID | Acceptance requirement | Status | Evidence / remaining gate |
+| --- | --- | --- | --- |
+| P1 | Neander build/test/hosting/database; one brand/business; teams fewer than 500; no 500-ticket/customer cap | Partial | Next/Postgres/Neander recipes preserved; production platform and load not verified; latest-200 queue is not a storage cap |
+| P2 | Resolve UI, titles, mail sender/templates, reports/exports/handover | Partial | Existing UI/title and recovery subject; reports/exports/ticket mail not implemented; approved sender required |
+| P3 | Authentication, password recovery, sessions | Partial | Existing server implementation; recovery transport simulation is historical, real inbox blocked |
+| P4 | Surface email/scheduler/storage/licensing/access/cost before action; no paid plan/custom domain required | Partial | Exact owners/dependencies in handover; no provisioning/spend this action; final license/platform review pending |
+| A1 | Real admin/manager/agent/customer, groups, contacts, organizations, validated CSV import | Partial | Manager schema/type/creation/profile plus existing directory; imports not implemented |
+| A2 | Backend identity/business/group/record/participant/file permissions; no domain grants | Partial | Central ticket predicate and scoped directory/lookups changed; participant/file systems not implemented |
+| A3 | Own tickets, explicit person sharing and explicit organization-ticket grants only | Not run | SQL and admin grant panel; integration/browser matrices added, not executed |
+| A4 | Immediate grants/membership revocation; preserve users/history; revoke sessions | Not run | Fresh authorization and transaction locks; empty grant migration; account revocation retained; matrix pending |
+| C1 | Permission-aware help search, forms, attachments, list/detail/replies/status/reopen | Partial | Core form/thread exists with scoped reads; help search/attachments not implemented |
+| C2 | Unknown-sender mail triage without access to old tickets; phone/walk-up intake | Not run | Mail and contact-channel features deferred; current portal intake is ungrouped admin triage |
+| W1 | Queues/priority/assignment/category/product/tags/filters/sort/saved views/pagination/authorized bulk | Partial | Queues, group filter, priority and assignment exist; remaining controls deferred |
+| W2 | New/Open/Pending customer/Resolved/Closed; resolution details/windows; late-reply follow-ups | Partial | Open/resolved/reopen only; full lifecycle deferred |
+| K1 | Public replies/private notes/files/mentions/canned replies/drafts/presence | Partial | Public replies/private notes only; files and other collaboration deferred |
+| K2 | Review To/CC; authorized participant changes; no private payload/email/search/notification/export leakage | Partial | Current customer SQL excludes notes; other output channels/participants absent and unverified |
+| K3 | Concurrent edits/sends; failure/session-expiry draft retention; duplicate-send prevention | Not run | Beyond current atomic writes and permission-revocation locking; deferred |
+| D1 | Compatible same-requester merge preserving messages/files/visibility/IDs/history/old-thread routing; secondary read-only | Not run | Merges not implemented |
+| D2 | Reject cross-business/different-requester/incompatible-access merge; related links grant nothing | Not run | Merge/link features deferred |
+| E1 | Real incoming mail+attachment creates ticket; agent reply in inbox; customer reply threads back; real recovery mail | Blocked | Owner-approved sender/inbound route/provider credentials/real inbox needed; no live mail implemented or run |
+| E2 | Metadata/opaque routing plus authorized sender; authenticated callbacks | Not run | Inbound mail deferred |
+| E3 | Unknown senders/spoof/replay/duplicates/delay/loops/auto-replies/bounces/retry failures | Not run | Email robustness deferred |
+| E4 | Visible delivery errors; acceptance distinct from actual receipt; exact owner setup; secrets server-side | Partial | Recovery errors/server-only variables exist; full delivery tracking not implemented |
+| S1 | First human response/resolution by priority/tier/group; hours/holidays/time zones/pauses/escalations | Not run | SLA features deferred |
+| S2 | Preserve elapsed clocks/breaches across reassignment/priority/reopen; exclude auto-receipts/private notes | Not run | SLA calculation cases deferred |
+| S3 | Routing/active-agent round robin/follow-ups/closure reminders; stale/duplicate jobs and loop prevention | Blocked | Implementation deferred; approved Neander scheduler mechanism/authentication/ownership needed before provisioning |
+| B1 | Public/customer/staff articles; categories/owners; draft/review/publish/archive/revision restore | Not run | Knowledge base deferred |
+| B2 | One scoped satisfaction invitation per eligible cycle; one rating/optional comment/replay protection | Not run | Satisfaction deferred |
+| O1 | Backlog/aging/workload/response-resolution/SLA/reopens/satisfaction reports; counts and denominators reconciled | Not run | Reporting deferred; current queue counts share ticket authorization |
+| O2 | Authorized spreadsheet-safe CSV exports and audit history | Not run | Export/audit features deferred |
+| O3 | Departing-agent reassignment/admin recovery; archive/restore tickets/articles/files | Partial | Admin assignment and password recovery exist; operational recovery/archive deferred |
+| O4 | Backup/recovery of conversations/files/configuration | Blocked | Approved database backup/restore and storage policy needed from owners; no restore attempted |
+| O5 | Server validation/safe uploads/content/atomic writes/conflict-retry handling | Partial | Current validation/transactions/plain-text rendering retained; uploads/conflict workflow deferred |
+| T1 | Synthetic real staff/customer accounts, separate organizations, second support business | Partial | Cedar/Harbor, Atlas/Beacon retained; inside/outside manager and agent fixtures added; current run pending |
+| T2 | Portal/live email/participant/merge journeys | Partial | Portal implementation/tests exist; other journeys deferred or blocked |
+| T3 | Unauthorized notes/files/history/search/exports via UI/URLs/APIs | Not run | Current thread/queues/counts/directory/lookup/HTTP mutation coverage expanded; absent channels remain future gates |
+| T4 | Revoked sessions; different-password recovery; expired/used tokens; simultaneous edits/sends | Partial | Historical recovery tests retained; current patch not run; edit/send concurrency not implemented |
+| T5 | Provider timeouts/retries/duplicates/replay/unknown-sender/loops/unsafe files | Not run | Later mail/upload robustness deferred |
+| T6 | SLA weekends/holidays/pauses/priority/reopen; report and satisfaction reconciliation | Not run | Required fixtures/calculations deferred |
+| T7 | CSV bad headers/duplicates; formula-safe exports; archive/backup identical-file restoration | Not run | Import/export/storage/archive deferred |
+| T8 | Pagination/concurrency datasets and measured timings | Not run | No performance certification; per-business core-write serialization documented |
+| T9 | Neander managed preview desktop HTTP/rendered check | Not run | Parent/coordinator must use managed preview tool; no worker server started |
+| T10 | Approved published app desktop and actual phone | Not run | No publication authorized; owner phone steps and secure role access after managed URL supplied |
+| T11 | Actual phone URL/roles/steps/screenshots if owner-run; distinguish local/simulation/preview/published/device | Partial | Handover checklist supplied; reachable managed/published URLs not supplied or verified |
+| H1 | One bug spreadsheet: steps/expected/actual/environment/version/evidence/status/fix/retest | Partial | Single docs/bugs.csv extended, old reports identified as historical; security retest pending |
+| H2 | Published URL/Neander email/walkthrough/secure role access/permission-state-SLA rules/import samples/provider-scheduler/recovery/evidence | Partial | Permission/core-state/setup walkthrough supplied; platform account/email/URLs not supplied; later artifacts deferred |
+| F1 | Preserve feature work/private repo/CI/maintainer review/protected main/existing records; owner approval before service/spend/access expansion | Partial | Saved branch/setup preserved; no Git remote or publication mutations; runtime checks deferred |
+| F2 | Focused PR then independent work around blockers | Not run | Explicitly deferred by latest scope; do not open PR or implement later features this action |
+| X1 | Excluded scope is not implemented by this patch | Pass | Source-change scope only; full excluded list retained verbatim below; not a runtime claim |
+
+## Complete supplied requirements (verbatim)
+
+Continue building Resolve in the existing private repository, neanderhq/resolve. Resume the saved worktree on neander/solace-minted-quiver. Inspect the uncommitted changes and keep the working implementation. Use the requirements below as the source of truth for the complete delivery.
+
+FIRST ACTION
+
+Fix the access-control gaps in the existing ticket flow. Add the manager role, require an explicit grant for organization ticket access, and enforce group and record permissions on the server for reads and writes. Test members with and without a grant, staff inside and outside the permitted group, revoked users, and users from a second business. Rerun pnpm verify, pnpm test:phase, and the built-container Chromium suite. Update the bug log and handover, then open a focused draft PR. Continue with independent work while the PR is under review.
+
+FULL PRODUCT REQUIREMENTS
+
+1. Platform and branding. Build, test, and deploy through Neander using its hosting and database. Use Resolve branding in the UI, browser titles, email sender names and templates, reports, exports, and handover. Support one business and brand for teams of fewer than 500 employees. Do not cap customers or tickets at 500. Include authentication, password recovery, and sessions. Surface any email, scheduler, storage, licensing, access, or cost dependency before acting on it. No paid Neander plan or custom domain is required.
+
+2. People and access. Implement real admin, manager, agent, and customer accounts, staff groups, contacts, organizations, and validated CSV import. Verify identity and enforce business, group, record, participant, and file permissions on the backend. Customers can access their own tickets and tickets explicitly shared with them. An email-domain match does not grant access. Revoke users and sessions while preserving history.
+
+3. Customer portal and intake. Provide permission-aware help search, ticket forms and attachments, ticket lists and details, public replies, status, and reopening. Incoming mail from a new sender can enter triage without giving that sender access to existing tickets. Agents can log phone and walk-up contacts.
+
+4. Agent workspace and lifecycle. Provide queues, priority, assignment, category, product, tags, filters, sorting, saved views, pagination, and authorized bulk actions. Support New, Open, Pending customer, Resolved, and Closed, including resolution details, close and reopen windows, and linked follow-ups for late replies.
+
+5. Collaboration. Support public replies, private notes and files, mentions, canned replies, drafts, and agent presence. Let agents review To and CC and enforce authorization for participant changes. Keep private data out of customer payloads, email, search, notifications, and exports. Protect concurrent edits and sends, preserve drafts after failures or session expiry, and prevent duplicate sends.
+
+6. Duplicate tickets. Allow same-requester merges when access rules are compatible. Preserve messages, files, visibility, IDs, history, and routing for old email threads. Make the secondary ticket read-only. Reject cross-business, different-requester, and incompatible-access merges. Related-ticket links never grant access.
+
+7. Real two-way email. Prove that an incoming email with an attachment creates a ticket, an agent reply reaches the customer's inbox, and a customer reply threads back to the correct ticket. Use message metadata or opaque routing identifiers together with sender authorization. Authenticate provider callbacks. Handle unknown senders, spoofing, replay, duplicates, delays, loops, auto-replies, bounces, and retry failures. Show delivery errors and distinguish provider acceptance from actual inbox receipt. Verify real password-recovery email as well. Flag the exact sender, inbound routing, credentials, and configuration needed from the owner. Keep secrets server-side.
+
+8. SLAs and automation. Track first human response and resolution by priority, tier, and group. Apply business hours, holidays, time zones, pauses, and escalations. Reassignment must preserve the clock. Priority changes and reopening must preserve elapsed time and breaches. Auto-receipts and private notes must not count as first responses. Add routing, active-agent round robin, follow-ups, and closure reminders. Prevent stale or duplicate jobs and automation loops.
+
+9. Knowledge base and satisfaction. Support public, customer, and staff articles with categories and owners. Include draft, review, publish, archive, and revision restore. Issue one scoped satisfaction invitation per eligible cycle with one rating, an optional comment, and replay protection.
+
+10. Reporting and operations. Report backlog, aging, workload, response and resolution times, SLA results, reopens, and satisfaction. Document counts and denominators and reconcile them against test data. Include authorized, spreadsheet-safe CSV exports and audit history. Support reassignment when an agent leaves, admin recovery, and archive/restore for tickets, articles, and files. Verify backup and recovery of conversations, files, and configuration. Use server validation, safe uploads and content handling, and atomic writes with conflict and retry handling.
+
+ACCEPTANCE AND HANDOVER
+
+Use synthetic data, real staff and customer test accounts, separate customer organizations, and a second support business. Verify the portal journey, live email round trip, participant changes, and merge behavior. Check that unauthorized users cannot access private notes, files, history, search results, or exports through the UI, URLs, or APIs. Test revoked sessions, different-password recovery, expired and used tokens, simultaneous edits and sends, provider timeouts and retries, duplicates and replay, unknown senders and loops, and unsafe files.
+
+Verify SLA calculations across weekends, holidays, pauses, priority changes, and reopens. Reconcile reports and satisfaction results. Verify CSV rejection for bad headers and duplicates, formula-safe exports, and archive and backup restoration with identical files. Measure pagination and concurrency and report the datasets and timings.
+
+Test both Neander preview and the approved published app on desktop and an actual phone. If I need to run the phone checks, provide the URL, role access, exact steps, and screenshots to capture. Record Pass, Partial, Blocked, or Not run with evidence. Distinguish local tests, simulations, managed preview, published tests, and actual-device results.
+
+Maintain one bug spreadsheet for every app and Neander issue, fixed or unresolved. Record reproduction steps, expected and actual results, environment and version, screenshots or logs, status, fix or workaround, and retest results. Deliver the published URL, Neander account email, walkthrough, secure test-role access, permissions and ticket-state rules, SLA rules, import samples, provider and scheduler setup, recovery instructions, and all referenced evidence.
+
+WORKFLOW
+
+Use feature branches and focused PRs. Preserve CI and maintainer review. Keep the repository private and leave public release to the client or maintainer after acceptance. Preserve existing records and accounts. Continue independent work when a provider or platform dependency is blocked. Flag the exact blocker and owner action before provisioning a service, creating a provider account, incurring costs, or expanding access.
+
+Excluded scope: chat, AI features, voice or social integrations, multi-brand, billing and payments, refunds, CRM, SSO, ticket splitting, cross-requester merging, enterprise workflow or workforce tools, native apps, and ITSM asset, problem, or change modules.
+
+Start with the permission fixes and first product PR, then continue through the full scope. Use the acceptance checklist to track progress through delivery.

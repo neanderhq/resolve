@@ -1,0 +1,46 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
+import { mutate } from '../../../../lib/resolve.ts';
+import { AppError, cookieOptions, SESSION_COOKIE, validateOrigin } from '../../../../lib/security.ts';
+
+export const runtime = 'nodejs';
+export async function POST(request: NextRequest, context: { params: Promise<{ operation: string }> }) {
+  try {
+    validateOrigin(request.headers.get('origin'));
+    if (!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')) throw new AppError('Unsupported form format.', 415);
+    const reader = request.body?.getReader();
+    if (!reader) throw new AppError('Form data is missing.');
+    const chunks: Uint8Array[] = []; let size = 0;
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.length;
+      if (size > 256000) { await reader.cancel(); throw new AppError('This form is too large.', 413); }
+      chunks.push(part.value);
+    }
+    const params = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+    const input: Record<string, unknown> = {};
+    for (const [key, value] of params) {
+      if (Object.hasOwn(input, key) || ['__proto__', 'constructor', 'prototype'].includes(key)) throw new AppError('Invalid form data.');
+      input[key] = value;
+    }
+    const { operation } = await context.params;
+    const session = request.cookies.get(SESSION_COOKIE)?.value;
+    let redirect = '/';
+    let newSession: string | undefined;
+    if (operation === 'login') newSession = await signIn(input);
+    else if (operation === 'logout') { await signOut(session); redirect = '/login'; }
+    else if (operation === 'recover') { await requestRecovery(input); return NextResponse.json({ message: 'If an active account matches, a recovery email has been requested. Check your inbox; delivery depends on your mail provider.' }, { headers: { 'Cache-Control': 'no-store' } }); }
+    else if (operation === 'reset') { await resetPassword(input); redirect = '/login?reset=done'; }
+    else redirect = await mutate(session, operation, input);
+    const response = NextResponse.json({ redirect }, { headers: { 'Cache-Control': 'no-store' } });
+    if (newSession) response.cookies.set(SESSION_COOKIE, newSession, cookieOptions());
+    if (operation === 'logout' || operation === 'reset') response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });
+    return response;
+  } catch (error) {
+    const duplicate = typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
+    const status = error instanceof AppError ? error.status : duplicate ? 409 : 503;
+    const message = error instanceof AppError ? error.message : duplicate ? 'That name or email already exists in this business.' : 'Resolve could not complete this request. Ask your administrator to check the database connection and migrations.';
+    return NextResponse.json({ error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
+  }
+}

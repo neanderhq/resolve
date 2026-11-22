@@ -1,0 +1,100 @@
+import { randomUUID } from 'node:crypto';
+import type { PoolClient } from 'pg';
+import { transaction } from './db.ts';
+import { AppError, digest, email, hashPassword, password, text, token, verifyPassword, workspace } from './security.ts';
+
+export type Actor = { id: string; tenant_id: string; organization_id: string | null; name: string; email: string; role: 'admin' | 'manager' | 'agent' | 'customer'; business_name: string; slug: string };
+export async function rateLimit(key: string, limit: number, minutes = 15) {
+  const count = await transaction(async client => {
+    const result = await client.query(`INSERT INTO rate_limits(key,count,resets_at) VALUES($1,1,now()+$2 * interval '1 minute')
+      ON CONFLICT(key) DO UPDATE SET count=CASE WHEN rate_limits.resets_at<=now() THEN 1 ELSE rate_limits.count+1 END,
+      resets_at=CASE WHEN rate_limits.resets_at<=now() THEN EXCLUDED.resets_at ELSE rate_limits.resets_at END RETURNING count`, [digest(key), minutes]);
+    return result.rows[0].count;
+  });
+  if (count > limit) throw new AppError('Too many attempts. Please try again in 15 minutes.', 429);
+}
+export async function actor(client: PoolClient, session: string | undefined): Promise<Actor> {
+  if (!session || !/^[a-f0-9]{64}$/.test(session)) throw new AppError('Please sign in to continue.', 401);
+  const result = await client.query(`SELECT u.id,u.tenant_id,u.organization_id,u.name,u.email,u.role,b.name business_name,b.slug
+    FROM sessions s JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id JOIN businesses b ON b.id=u.tenant_id
+    WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.active FOR SHARE OF u`, [digest(session)]);
+  if (!result.rowCount) throw new AppError('Your session has ended. Please sign in again.', 401);
+  const activeSession = await client.query(`SELECT token_hash FROM sessions
+    WHERE token_hash=$1 AND tenant_id=$2 AND user_id=$3 AND revoked_at IS NULL AND expires_at>now() FOR SHARE`, [digest(session), result.rows[0].tenant_id, result.rows[0].id]);
+  if (!activeSession.rowCount) throw new AppError('Your session has ended. Please sign in again.', 401);
+  return result.rows[0];
+}
+export const staff = (user: Actor) => { if (user.role === 'customer') throw new AppError('Staff access required.', 403); };
+export const admin = (user: Actor) => { if (user.role !== 'admin') throw new AppError('Administrator access required.', 403); };
+export async function signIn(input: Record<string, unknown>) {
+  const slug = workspace(input.workspace), address = email(input.email);
+  if (typeof input.password !== 'string' || input.password.length < 1 || input.password.length > 128) throw new AppError('Enter your password (up to 128 characters).');
+  const secret = input.password;
+  await rateLimit('login:global', 500);
+  await rateLimit(`login:${slug}:${address}`, 10);
+  return transaction(async client => {
+    const result = await client.query(`SELECT u.* FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 FOR UPDATE OF u`, [slug, address]);
+    const user = result.rows[0];
+    if (!await verifyPassword(secret, user?.password_hash ?? null) || !user?.active) throw new AppError('Workspace, email or password is incorrect.', 401);
+    const session = token();
+    await client.query(`INSERT INTO sessions(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+interval '7 days')`, [digest(session), user.tenant_id, user.id]);
+    return session;
+  });
+}
+export async function signOut(session: string | undefined) {
+  if (session) await transaction(client => client.query('UPDATE sessions SET revoked_at=now() WHERE token_hash=$1', [digest(session)]));
+}
+export function mailConfigured() { return Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM && process.env.APP_ORIGIN); }
+export async function requestRecovery(input: Record<string, unknown>) {
+  const slug = workspace(input.workspace), address = email(input.email);
+  await rateLimit('recovery:global', 100);
+  await rateLimit(`recovery:${slug}:${address}`, 3);
+  if (!mailConfigured()) throw new AppError('Password recovery email is unavailable. Ask your administrator to configure the mail provider.', 503);
+  const secret = token();
+  const recipient = await transaction(async client => {
+    const result = await client.query(`SELECT u.id,u.tenant_id FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 AND u.active FOR UPDATE OF u`, [slug, address]);
+    if (!result.rowCount) return null;
+    const user = result.rows[0];
+    await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [user.tenant_id, user.id]);
+    await client.query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+interval '30 minutes')`, [digest(secret), user.tenant_id, user.id]);
+    return user;
+  });
+  if (!recipient) return;
+  try {
+    const response = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: process.env.EMAIL_FROM, to: [address], subject: 'Reset your Resolve password', text: `A password reset was requested for your Resolve account in ${slug}. This link expires in 30 minutes and can be used once.\n\n${process.env.APP_ORIGIN}/reset#token=${secret}\n\nIf you did not request this, ignore this email.` }), signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error('Mail rejected');
+  } catch {
+    await transaction(client => client.query('UPDATE recovery_tokens SET used_at=now() WHERE token_hash=$1', [digest(secret)]));
+    throw new AppError('The email provider did not accept the recovery email. Please contact your administrator.', 503);
+  }
+}
+export async function resetPassword(input: Record<string, unknown>) {
+  const secret = text(input.token, 'Recovery token', 64, 64);
+  await rateLimit('reset:global', 100);
+  await rateLimit(`reset:${digest(secret)}`, 5);
+  const hashed = await hashPassword(password(input.password));
+  await transaction(async client => {
+    const found = await client.query('SELECT tenant_id,user_id FROM recovery_tokens WHERE token_hash=$1', [digest(secret)]);
+    if (!found.rowCount) throw new AppError('This recovery link is invalid or has expired. Request a new one.');
+    const { tenant_id: tenant, user_id: user } = found.rows[0];
+    await client.query('SELECT id FROM users WHERE tenant_id=$1 AND id=$2 AND active FOR UPDATE', [tenant, user]);
+    const result = await client.query(`UPDATE recovery_tokens SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now()
+      AND EXISTS(SELECT 1 FROM users WHERE id=$2 AND tenant_id=$3 AND active) RETURNING user_id`, [digest(secret), user, tenant]);
+    if (!result.rowCount) throw new AppError('This recovery link is invalid or has expired. Request a new one.');
+    await client.query('UPDATE users SET password_hash=$1 WHERE tenant_id=$2 AND id=$3', [hashed, tenant, user]);
+    await client.query('UPDATE sessions SET revoked_at=now() WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL', [tenant, user]);
+    await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [tenant, user]);
+  });
+}
+export async function bootstrap(input: Record<string, unknown>) {
+  const slug = workspace(input.workspace), name = text(input.business, 'Business name'), address = email(input.email), person = text(input.name, 'Your name');
+  const hashed = await hashPassword(password(input.password));
+  return transaction(async client => {
+    await client.query('SELECT pg_advisory_xact_lock(74283201)');
+    const existing = await client.query('SELECT id FROM businesses LIMIT 1');
+    if (existing.rowCount) throw new AppError('Bootstrap is disabled because this database already contains a business. Existing accounts are preserved.', 409);
+    const tenant = randomUUID();
+    await client.query('INSERT INTO businesses(id,slug,name) VALUES($1,$2,$3)', [tenant, slug, name]);
+    await client.query(`INSERT INTO users(id,tenant_id,email,name,role,password_hash) VALUES($1,$2,$3,$4,'admin',$5)`, [randomUUID(), tenant, address, person, hashed]);
+  });
+}
