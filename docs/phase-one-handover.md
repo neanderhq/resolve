@@ -1,0 +1,219 @@
+# Resolve phase-one security handover
+
+Updated 2026-11-22; existing branch `neander/solace-minted-quiver` and saved
+uncommitted implementation/setup preserved. Security work remains **in progress**:
+tests and managed preview follow in separately declared actions. No commit, push,
+PR, publication, provisioning, credential output, real database change or preview/
+server management occurred in this action. No later product features implemented.
+
+## What changed
+
+The old central rule exposed every business ticket to all staff and every
+organization ticket to all its customer members. Core reads and writes now share
+an explicit ticket policy: admin business-wide; managers/agents member-group or
+explicit person grant; customers own/person-granted/explicit organization-ticket
+grant. Organization membership and matching email domains alone never authorize.
+
+The patch adds a genuine manager account role and profile/creation UI, administrator
+person/organization ticket grant controls, scoped queues/counts/directory/intake/
+assignment lookups, and server checks for every current mutation. Non-admin staff
+cannot move a ticket to another group or ungrouped triage to escape scope. Account,
+organization, group, membership and grant administration is administrator-only.
+Managers deliberately have the same conservative core-ticket scope as agents,
+not implicit administrator privileges. Customers never receive private notes.
+
+See [role matrix and migration policy](permissions.md) and the
+[full requirements/checklist](acceptance-checklist.md). The entire supplied text,
+acceptance edge cases, workflow and excluded scope are recorded there. It is not
+missing, and later features remain requirements rather than implemented claims.
+The only issue spreadsheet is [bugs.csv](bugs.csv).
+
+### Corrective review batch (2026-11-22; retest pending)
+
+- R-015: validated UUIDs are lowercase before the own-account comparison and
+  database mutations. The regression submits the sole admin's uppercase UUID and
+  checks rejection, active account preservation and continued session access.
+- R-016: authentication now locks the user before the session, matching password
+  reset, and checks the session again under its lock. The new isolated integration
+  case pauses an actual reset with a database trigger/advisory barrier, observes
+  the authenticated read waiting on the reset using PostgreSQL blocking PIDs,
+  then releases it and requires successful reset, read denial and session
+  revocation. This is controlled overlap, not a sleep-only concurrency test.
+- R-017: overlapping `customer@example.invalid` and
+  `othercustomer@example.invalid` fixtures remain unchanged. Forbidden contact
+  UUID and exact decoded email are checked independently in rendered records,
+  full DOM, the full HTTP HTML/inline RSC body and a standalone RSC response.
+  Harbor admin's permitted overlapping contact must remain present as a positive
+  control, including its UUID in the DOM and server payloads.
+  Matcher regressions cover hidden fields, escaped payloads and UUID-only leaks.
+  Failures identify role/URL/status and write sanitized metadata plus a masked
+  screenshot in `test-results/permission-failure.*`; no raw HTML, headers,
+  cookies, credentials or tokens are saved. These artifacts do not exist until
+  a later failing run generates them.
+
+All three fixes are source changes, **not verified passes**. No verification
+suites, runtime repair, preview lifecycle or database operations ran in this
+corrective action. No new runtime requirements or migration were introduced.
+
+## Migration and existing accounts
+
+- Migration 001 remains unchanged. New `migrations/002_ticket_permissions.sql`
+  adds manager to the role constraint and creates two initially empty grant tables
+  with business-scoped foreign keys and administrator attribution.
+- No accounts, IDs, password hashes, records, conversations, organizations,
+  memberships or sessions are replaced, deleted, reseeded or promoted. Bootstrap
+  still refuses a database that already contains a business.
+- Maintainer backs up and reviews first, pauses traffic for coordinated schema+
+  application deployment, then explicitly runs `pnpm db:migrate` using a direct
+  DDL-capable approved connection. Startup never migrates or seeds automatically.
+  This worker did not run it. Do not edit an applied migration or auto-backfill grants.
+- Loss of old implicit access is intentional: admins route existing ungrouped
+  triage or add individually reviewed grants. Existing group members retain their
+  grouped tickets; existing requester ownership remains. No rollback to the old
+  insecure application. Further schema changes must be reviewed forward migrations.
+- Revocation is evaluated on each operation. Shared read/exclusive core-write
+  advisory locks coordinate group/grant changes. After a revocation commits, the
+  same logged-in browser's next operation is denied unless another valid access
+  path remains. Previously delivered data cannot be recalled. Writes serialize
+  per business; real concurrency/load timing is still Not run.
+
+## Current acceptance and evidence
+
+| Area | Status | Evidence / limit |
+| --- | --- | --- |
+| Source change: role matrix and backend permissions | Partial | Central policy, scoped lookups and grant UI implemented; no runtime verification this action |
+| Account-preserving migration | Not run | Explicit migration plus old-schema upgrade/repeatability assertions added to isolated integration tests |
+| Permission matrix | Not run | Real-role fixture additions and integration/HTTP/Chromium cases added; not executed |
+| Types/lint/unit/policy/build | Not run | Deferred to declared verification action |
+| UUID self-deactivation and reset/read overlap regressions | Not run | Corrective review cases added; require pinned-runtime execution |
+| Updated production image/Chromium/entrypoint | Not run | Must build a fresh image; older image results do not cover new code |
+| Managed preview desktop | Not run | Parent/coordinator must use its managed preview tool for current chat app HTTP and rendered smoke |
+| Approved published app | Not run | Not authorized/launched; normal CI and maintainer review remain intact |
+| Actual phone | Not run | Requires managed URL and secure role access; steps below |
+| Managed database/recovery mail | Blocked | Approved platform access and owner-controlled sender/provider/real inbox needed |
+| Full product delivery | Partial | Only accounts/core ticket implementation exists; later phases explicitly deferred |
+
+Latest pre-correction evidence (not acceptance):
+`artifacts/permissions-verification-20261122T170502Z/verification-notes.json`
+records `pnpm verify` exit 0 and `pnpm test:phase` exit 0 (16 integration tests),
+but the local launcher silently used Node **24.4.1**, not pinned **24.22.3**.
+The fresh `resolve:permissions` image used Node 24.22.3; build and entrypoint
+exited 0, while production Chromium exited 1 at the old raw-email assertion
+(`scripts/permission-browser.mjs:47`). Later browser grant/revocation cases did
+not execute; no failing-role/payload evidence established whether this was only
+the substring collision. Those artifacts and that image predate this corrective
+batch and cannot certify it. Local runtime remains **Blocked** (R-001); parent
+setup must supply the exact pin without silent fallback before separate checks.
+
+Older baseline evidence only: the previous handover reported `pnpm verify` exit 0
+(5 Node / 7 Python checks plus build), `pnpm test:phase` exit 0 (15 Postgres
+integration tests), Docker image build exit 0 and built-container Chromium exit 0.
+These results predate this security patch and are not reused as current passes.
+That handover reported host Node 24.4.1 versus pinned container Node 24.22.3 and a
+local mise/GPG installation issue; the corrective action did not reinstall
+runtimes. Keep `mise.toml`, setup instructions and lockfile.
+
+The previous harness startup failure (temporary Postgres init socket mistaken for
+final readiness) and subsequent 15/15 retest remain historical entries R-008/R-009
+in the bug sheet. Current tests retain TCP readiness and isolated generated
+credentials. No live email is used. Provider transport simulation is not inbox
+receipt, managed preview, published evidence or actual-phone evidence.
+
+## Separate verification action (not executed here)
+
+From this worktree, using Node **24.22.3** and pnpm **11.18.0**:
+
+~~~sh
+pnpm verify
+pnpm test:phase
+pnpm audit --prod --audit-level high
+pnpm exec playwright install chromium
+docker build -f .neander/Dockerfile -t resolve:phase1 .
+NEANDER_TEMPLATE_IMAGE=resolve:phase1 python3 scripts/test_entrypoint.py
+NEANDER_TEMPLATE_IMAGE=resolve:phase1 pnpm test:production
+~~~
+
+The integration and production harnesses create disposable Postgres 17 containers,
+replace inherited DATABASE_URL with an isolated localhost `resolve_synthetic`
+database, and clean up their own containers/volumes/network. They must never target
+customer data. Production testing intentionally starts temporary test containers;
+that is for the later verification action, not authorization to manage preview.
+
+Integration coverage adds same-business guessing, staff inside/outside groups
+including managers, second-business roles, customer organization with/without
+explicit grant, direct sharing, grant/membership/account revocation, all current
+record writes, admin-only management, lists/counts/directory/assignment lookups,
+and private-note exclusion. Browser coverage uses real sessions, pages and HTTP
+mutation requests, grant/revoke UI, scoped intake/queues/directory, routing denial,
+and account revocation. Existing recovery and core lifecycle cases remain.
+Generated screenshots (not generated this action) include
+`test-results/ticket-explicit-grants.png` and
+`test-results/manager-permissions-desktop.png` in addition to existing
+signin/inbox/ticket desktop/mobile and people-mobile images. Do not upload the
+ignored private role-password JSON as evidence. Record commands, exit codes,
+versions, datasets, failures and retests in the checklist and bug sheet after running.
+
+## Owner/platform dependencies — no provisioning or spend authorized
+
+| Dependency | Exact owner action before use | Current boundary |
+| --- | --- | --- |
+| Neander account/preview/publish | Platform owner supplies authorized account email, role access, current managed URL, approved deployment revision and confirms protected-main/review-compatible flow | Email/managed/published URL not supplied in this action; parent handles managed preview; no paid plan/custom domain required |
+| Neander database | Platform maintainer provides approved isolated staging Postgres/Neon DATABASE_URL through secret settings, verified TLS, direct DDL migration access and restricted web runtime access; review backup/recovery policy | No credentials inspected/output; no database provisioned or changed |
+| Password recovery | Owner approves existing/new provider and any cost before action; supplies server-only RESEND_API_KEY plus exact verified Resolve display-name EMAIL_FROM and a controlled real recipient inbox | Resend transport integration exists; no real inbox result claimed |
+| Two-way ticket email | Owner chooses/approves provider, exact outbound sender/reply address and inbound address/domain/route; provides required DNS permissions, send/receive scopes, webhook signing secret, callback configuration and controlled sender/recipient inboxes | Not implemented; provider-specific inbound credential names cannot be finalized before provider selection; do not create an account or buy a domain |
+| APP_ORIGIN | Platform maintainer sets exact browser origin (HTTPS except localhost), matching the managed/published URL | No guessed production origin; origin validation remains enabled |
+| Scheduler | Platform owner confirms existing Neander scheduled-job mechanism, authenticated caller identity, cadence/time zone, retry/lease ownership, limits and any cost | Later phase; no new scheduler/service provisioned |
+| File storage | Platform owner approves private storage location, server identity, signed access, MIME/size/retention/scanning/versioning and backup budget | No storage provider/account provisioned; file features deferred |
+| Licensing/access/cost | Owner/maintainer reviews dependency licenses and service terms before external service use or release; authorizes any cost or expanded access first | Repository remains private; no licensing/privacy/release flags changed |
+
+## Walkthrough and actual-phone checks
+
+1. On an approved isolated acceptance DB, maintainer migrates explicitly; bootstrap
+   only if no business exists. Create admin, manager, agent, customer and colleague
+   accounts plus another customer organization and second synthetic support
+   business. Share unique initial passwords or recovery access privately, never in
+   screenshots, logs, chat or bug CSV. Local fixture CLI still refuses remote or
+   nonempty databases; generated credentials stay ignored and mode 0600.
+2. Customer creates a ticket: it enters ungrouped admin triage. Admin routes it to
+   Customer care; its member manager/agent can reply, note, assign within that group
+   and resolve. Nonmembers and second-business staff must get unavailable/404.
+   Customer sees public replies and can reopen, never sees private notes.
+3. A same-organization colleague initially cannot access the URL. Admin explicitly
+   grants Atlas organization on that ticket; colleague can read/reply/resolve/reopen
+   public flow. Revoke and reload in the same session: unavailable/404 again. Repeat
+   person grant and revoke for a nonmember agent/manager; cross-group routing stays
+   forbidden. Remove group membership and confirm next read/write/queues/lookups deny.
+4. Parent/coordinator: use the managed preview tool for the current chat's desktop
+   HTTP smoke, rendered sign-in and scoped role flow, with exact APP_ORIGIN. Record
+   the actual managed URL and evidence before asking the owner to test. Do not
+   launch another server to substitute for Neander preview.
+5. Owner actual phone: open the provided HTTPS managed URL in Safari/Chrome, record
+   device/OS/browser/version/date, then repeat steps 2–3 using secure role access.
+   Capture sign-in, customer inbox, public thread without note, staff inbox/thread
+   with note, organization grant/revoke result and unavailable URLs for nonmember/
+   second-business roles. Check narrow layout, keyboard/forms, scrolling and sign-out.
+   Capture synthetic names only; exclude passwords/tokens/credentials.
+6. Test real password recovery only after mail is approved/configured: different
+   password, old password rejected, used/expired link rejected and old sessions
+   denied. Record Blocked if mail unavailable, not Pass. Approved published URL and
+   actual published-device runs are separate later gates. Log every issue/retest
+   in the single bug CSV; send evidence through the approved private channel.
+
+## Managed preview handoff
+
+CWD: `/Users/alireza/neander-projects/resolve-neander-worktrees/solace-minted-quiver`.
+Managed launch command: `pnpm dev`; expected local URL: `http://127.0.0.1:3000`.
+Neander should own startup and supply the real browser URL; set APP_ORIGIN exactly.
+No preview/server was launched or managed by this worker. The public sign-in/health
+can render without database credentials, but usable tickets/accounts require an
+approved Postgres connection, reviewed explicit migrations and existing/bootstrap
+accounts. Runtime pins remain Node 24.22.3 / pnpm 11.18.0 / Next 16.4.6; Postgres/pg
+are existing runtime dependencies. Recovery adds the already-declared optional
+RESEND_API_KEY and EMAIL_FROM. No new runtime service/env var/dependency was added,
+so `.neander/compose.yaml` requires no additional change for this patch.
+
+Production launch after the approved build remains
+`PORT=8080 HOSTNAME=0.0.0.0 pnpm start`; container launches its standalone
+`server.js` on port 8080. Build/test/launch commands above are handoff instructions,
+not execution evidence. Next action: declared verification, then parent-managed
+preview smoke. Leave the plan in progress; do not commit/push/open PR yet.

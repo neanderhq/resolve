@@ -1,0 +1,275 @@
+import assert from 'node:assert/strict';
+import { test, before, after } from 'node:test';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { setTimeout } from 'node:timers/promises';
+import { migrate } from '../scripts/migrate.mjs';
+import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
+import { database, transaction, closeDatabase } from '../lib/db.ts';
+import { signIn, signOut, requestRecovery, resetPassword, bootstrap, rateLimit } from '../lib/auth.ts';
+import { digest, token } from '../lib/security.ts';
+import { mutate, workspaceData, ticketData, directory } from '../lib/resolve.ts';
+import { permissionCases } from './permission-cases.mjs';
+
+let fixture, sessions = {}, ticket;
+const rejected = (promise, status) => assert.rejects(promise, error => error.status === status);
+const login = key => signIn({ ...fixture.users[key], password: fixture.password });
+const ticketInput = { subject: 'Synthetic onboarding question', body: 'Please help us configure our support workflow.', priority: 'normal' };
+before(async () => {
+  requireIsolatedDatabase();
+  const originalUrl = process.env.DATABASE_URL;
+  await database().query('CREATE SCHEMA bootstrap_synthetic');
+  await closeDatabase();
+  const bootstrapUrl = new URL(originalUrl); bootstrapUrl.searchParams.set('options', '-csearch_path=bootstrap_synthetic');
+  process.env.DATABASE_URL = bootstrapUrl.href;
+  try {
+    const originalMigration = await readFile(new URL('../migrations/001_phase_one.sql', import.meta.url), 'utf8');
+    await database().query(originalMigration);
+    await database().query('CREATE TABLE resolve_migrations(name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())');
+    await database().query('INSERT INTO resolve_migrations(name,checksum) VALUES($1,$2)', ['001_phase_one.sql', createHash('sha256').update(originalMigration).digest('hex')]);
+    const secret = '  Synthetic bootstrap password  ';
+    await bootstrap({ workspace: 'first-business', business: 'First synthetic business', name: 'First Admin', email: 'first@example.invalid', password: secret });
+    const legacyAdmin = (await database().query('SELECT * FROM users')).rows[0];
+    const legacyCustomer = randomUUID(), legacyAgent = randomUUID(), legacyOrg = randomUUID(), legacyGroup = randomUUID(), legacyTicket = randomUUID();
+    await database().query('INSERT INTO organizations(id,tenant_id,name) VALUES($1,$2,$3)', [legacyOrg, legacyAdmin.tenant_id, 'Legacy synthetic organization']);
+    await database().query(`INSERT INTO users(id,tenant_id,name,email,role,organization_id,password_hash) VALUES($1,$3,'Legacy customer','legacy-customer@example.invalid','customer',$4,$5),($2,$3,'Legacy agent','legacy-agent@example.invalid','agent',NULL,$5)`, [legacyCustomer, legacyAgent, legacyAdmin.tenant_id, legacyOrg, legacyAdmin.password_hash]);
+    await database().query('INSERT INTO groups(id,tenant_id,name) VALUES($1,$2,$3)', [legacyGroup, legacyAdmin.tenant_id, 'Legacy synthetic group']);
+    await database().query('INSERT INTO group_members(tenant_id,group_id,user_id) VALUES($1,$2,$3)', [legacyAdmin.tenant_id, legacyGroup, legacyAgent]);
+    await database().query('INSERT INTO tickets(id,tenant_id,requester_id,organization_id,group_id,assignee_id,subject) VALUES($1,$2,$3,$4,$5,$6,$7)', [legacyTicket, legacyAdmin.tenant_id, legacyCustomer, legacyOrg, legacyGroup, legacyAgent, 'Legacy synthetic conversation']);
+    await database().query('INSERT INTO messages(id,tenant_id,ticket_id,author_id,body,private) VALUES($1,$2,$3,$4,$5,true)', [randomUUID(), legacyAdmin.tenant_id, legacyTicket, legacyAgent, 'Legacy synthetic private note']);
+    const legacySession = await signIn({ workspace: 'first-business', email: 'legacy-agent@example.invalid', password: secret });
+    const preservedTables = ['businesses', 'users', 'organizations', 'groups', 'group_members', 'tickets', 'messages', 'sessions', 'recovery_tokens'];
+    const preserved = {};
+    for (const table of preservedTables) preserved[table] = (await database().query(`SELECT * FROM ${table} ORDER BY to_jsonb(${table})::text`)).rows;
+    await migrate(); await migrate();
+    for (const table of preservedTables) assert.deepEqual((await database().query(`SELECT * FROM ${table} ORDER BY to_jsonb(${table})::text`)).rows, preserved[table]);
+    assert.equal((await database().query('SELECT count(*)::int count FROM ticket_user_grants')).rows[0].count, 0);
+    assert.equal((await database().query('SELECT count(*)::int count FROM ticket_organization_grants')).rows[0].count, 0);
+    assert.equal((await ticketData(legacySession, legacyTicket)).ticket.id, legacyTicket);
+    const session = await signIn({ workspace: 'first-business', email: 'first@example.invalid', password: secret });
+    assert.equal((await workspaceData(session)).user.role, 'admin');
+    await rejected(signIn({ workspace: 'first-business', email: 'first@example.invalid', password: secret.trim() }), 401);
+  } finally { await closeDatabase(); process.env.DATABASE_URL = originalUrl; }
+  await migrate(); fixture = await fixtures();
+  for (const key of Object.keys(fixture.users)) sessions[key] = await login(key);
+});
+after(closeDatabase);
+
+test('real Postgres migrations are repeatable and bootstrap refuses to replace existing accounts', async () => {
+  await migrate();
+  assert.equal((await database().query('SELECT count(*)::int count FROM users')).rows[0].count, Object.keys(fixture.users).length);
+  await rejected(bootstrap({ workspace: 'replacement', business: 'Not permitted', name: 'No', email: 'no@example.invalid', password: fixture.password }), 409);
+  assert.equal((await database().query('SELECT count(*)::int count FROM users')).rows[0].count, Object.keys(fixture.users).length);
+});
+test('first-admin bootstrap creates a genuine administrator in its isolated schema with no credential bypass', async () => {
+  const result = await database().query("SELECT role,password_hash FROM bootstrap_synthetic.users WHERE email='first@example.invalid'");
+  assert.equal(result.rows[0].role, 'admin'); assert.match(result.rows[0].password_hash, /^scrypt-v1\$/);
+});
+test('sign-in checks workspace and password, persists only a token hash, and allows identical emails in different businesses', async () => {
+  await rejected(signIn({ ...fixture.users.customer, password: 'wrong-password-value' }), 401);
+  await rejected(signIn({ ...fixture.users.customer, workspace: 'unknown-workspace', password: fixture.password }), 401);
+  await database().query('UPDATE users SET email=$1 WHERE id=$2', [fixture.users.customer.email, fixture.users.otherCustomer.id]);
+  const other = await signIn({ workspace: 'synthetic-harbor', email: fixture.users.customer.email, password: fixture.password });
+  assert.equal((await workspaceData(other)).user.tenant_id, fixture.businesses.harbor);
+  const result = await database().query('SELECT token_hash FROM sessions WHERE token_hash=$1', [digest(sessions.customer)]);
+  assert.equal(result.rowCount, 1); assert.notEqual(result.rows[0].token_hash, sessions.customer);
+  assert.equal('password_hash' in (await workspaceData(sessions.admin)).user, false);
+});
+test('customer intake derives tenant, requester and organization on the server; separate organizations and businesses are isolated', async () => {
+  ticket = (await mutate(sessions.customer, 'create-ticket', { ...ticketInput, tenant_id: fixture.businesses.harbor, requester_id: fixture.users.otherCustomer.id, organization_id: fixture.orgs.beacon })).split('/').pop();
+  const data = await ticketData(sessions.customer, ticket);
+  assert.equal(data.ticket.requester_id, fixture.users.customer.id); assert.equal(data.ticket.organization_id, fixture.orgs.atlas);
+  await rejected(ticketData(sessions.colleague, ticket), 404);
+  for (const key of ['colleague', 'otherOrg', 'otherAdmin', 'otherAgent', 'otherCustomer', 'individual', 'agent', 'manager', 'outsideAgent', 'outsideManager', 'otherManager']) {
+    await rejected(ticketData(sessions[key], ticket), 404);
+    await rejected(mutate(sessions[key], 'reply', { ticket_id: ticket, body: 'forbidden' }), 404);
+    await rejected(mutate(sessions[key], 'status', { ticket_id: ticket, status: 'resolved' }), 404);
+    assert.equal((await workspaceData(sessions[key], 'all')).tickets.length, 0);
+  }
+  await mutate(sessions.admin, 'assign', { ticket_id: ticket, group_id: fixture.groups.cedar, priority: 'normal' });
+  await mutate(sessions.admin, 'ticket-grant', { ticket_id: ticket, kind: 'organization', target_id: fixture.orgs.atlas });
+  assert.equal((await workspaceData(sessions.agent)).tickets[0].id, ticket);
+});
+test('individual customers do not share tickets just because both have no organization', async () => {
+  const id = (await mutate(sessions.individual, 'create-ticket', ticketInput)).split('/').pop();
+  await rejected(ticketData(sessions.individualTwo, id), 404);
+  assert.equal((await ticketData(sessions.individual, id)).ticket.organization_id, null);
+});
+test('public replies and private notes persist, and private notes never enter any customer response', async () => {
+  await mutate(sessions.agent, 'reply', { ticket_id: ticket, body: 'A public answer.' });
+  await mutate(sessions.agent, 'note', { ticket_id: ticket, body: 'STAFF ONLY synthetic private note' });
+  await mutate(sessions.customer, 'reply', { ticket_id: ticket, body: '<script>alert("not executed")</script>' });
+  for (const key of ['customer', 'colleague']) {
+    const data = await ticketData(sessions[key], ticket);
+    assert.equal(data.messages.length, 3); assert.ok(data.messages.every(message => !message.private));
+    assert.ok(!JSON.stringify(data).includes('STAFF ONLY'));
+    await rejected(mutate(sessions[key], 'note', { ticket_id: ticket, body: 'Cannot inject private notes' }), 403);
+  }
+  assert.equal((await ticketData(sessions.admin, ticket)).messages.filter(message => message.private).length, 1);
+});
+test('assignment enforces staff and same-business group membership; queues and resolve/reopen use persisted state', async () => {
+  await rejected(mutate(sessions.customer, 'assign', { ticket_id: ticket }), 403);
+  await rejected(mutate(sessions.agent, 'assign', { ticket_id: ticket, group_id: fixture.groups.harbor, priority: 'normal' }), 400);
+  await rejected(mutate(sessions.agent, 'assign', { ticket_id: ticket, group_id: fixture.groups.cedar, assignee_id: fixture.users.admin.id, priority: 'normal' }), 400);
+  await rejected(mutate(sessions.agent, 'assign', { ticket_id: ticket, group_id: fixture.groups.cedar, assignee_id: fixture.users.otherAgent.id, priority: 'normal' }), 400);
+  await mutate(sessions.agent, 'assign', { ticket_id: ticket, group_id: fixture.groups.cedar, assignee_id: fixture.users.agent.id, priority: 'high' });
+  assert.equal((await workspaceData(sessions.agent, 'mine')).tickets[0].id, ticket);
+  assert.equal((await workspaceData(sessions.agent, 'open', fixture.groups.cedar)).tickets[0].id, ticket);
+  await rejected(workspaceData(sessions.agent, 'open', fixture.groups.harbor), 400);
+  await rejected(workspaceData(sessions.customer, 'open', fixture.groups.cedar), 403);
+  await mutate(sessions.agent, 'status', { ticket_id: ticket, status: 'resolved' });
+  assert.equal((await workspaceData(sessions.agent, 'mine')).tickets.length, 0);
+  assert.equal((await workspaceData(sessions.customer, 'resolved')).tickets[0].id, ticket);
+  await mutate(sessions.customer, 'status', { ticket_id: ticket, status: 'open' });
+  assert.equal((await ticketData(sessions.agent, ticket)).ticket.status, 'open');
+  await rejected(mutate(sessions.agent, 'status', { ticket_id: ticket, status: 'deleted' }), 400);
+});
+test('role controls protect directories, staff creation, groups and cross-business references', async () => {
+  await rejected(directory(sessions.customer), 403);
+  for (const operation of ['organization', 'group', 'contact', 'membership', 'update-contact', 'deactivate-contact']) await rejected(mutate(sessions.customer, operation, {}), 403);
+  await rejected(mutate(sessions.agent, 'group', { name: 'Forbidden' }), 403);
+  await rejected(mutate(sessions.agent, 'contact', { role: 'admin' }), 403);
+  await rejected(mutate(sessions.agent, 'contact', { role: 'customer', password: fixture.password }), 403);
+  await rejected(mutate(sessions.agent, 'update-contact', { id: fixture.users.admin.id, name: 'Forbidden' }), 403);
+  await rejected(mutate(sessions.agent, 'contact', { name: 'Foreign', email: 'foreign@example.invalid', organization_id: fixture.orgs.harbor }), 403);
+  await rejected(mutate(sessions.admin, 'update-contact', { id: fixture.users.otherCustomer.id, name: 'Foreign' }), 404);
+  await rejected(mutate(sessions.admin, 'organization', { id: fixture.orgs.harbor, name: 'Foreign' }), 404);
+  await rejected(mutate(sessions.admin, 'membership', { group_id: fixture.groups.cedar, user_id: fixture.users.otherAgent.id }), 400);
+  await mutate(sessions.admin, 'organization', { name: 'New synthetic organization' });
+  await mutate(sessions.admin, 'contact', { name: 'New synthetic contact', email: 'new@example.invalid', organization_id: fixture.orgs.beacon });
+  await mutate(sessions.admin, 'group', { name: 'Synthetic escalation' });
+  const data = await directory(sessions.admin);
+  assert.ok(data.organizations.some(org => org.name === 'New synthetic organization'));
+  assert.ok(data.contacts.some(person => person.email === 'new@example.invalid'));
+  assert.ok(data.groups.some(group => group.name === 'Synthetic escalation'));
+  assert.ok(!JSON.stringify(data).includes('password_hash'));
+  const escalation = data.groups.find(group => group.name === 'Synthetic escalation');
+  await mutate(sessions.admin, 'group', { id: escalation.id, name: 'Renamed escalation' });
+  await mutate(sessions.admin, 'membership', { group_id: escalation.id, user_id: fixture.users.agent.id });
+  assert.ok((await directory(sessions.agent)).members.some(member => member.group_id === escalation.id && member.user_id === fixture.users.agent.id));
+  await mutate(sessions.admin, 'membership', { group_id: escalation.id, user_id: fixture.users.agent.id, remove: 'yes' });
+  assert.ok(!(await directory(sessions.agent)).members.some(member => member.group_id === escalation.id));
+  await mutate(sessions.admin, 'update-contact', { id: fixture.users.colleague.id, name: 'Jordan Atlas', organization_id: fixture.orgs.beacon });
+  await rejected(ticketData(sessions.colleague, ticket), 404);
+  await mutate(sessions.admin, 'update-contact', { id: fixture.users.colleague.id, name: 'Jordan Atlas', organization_id: fixture.orgs.atlas });
+  await rejected(mutate(sessions.admin, 'update-contact', { id: fixture.users.colleague.id, name: 'Jordan Atlas', organization_id: fixture.orgs.harbor }), 400);
+  await mutate(sessions.admin, 'contact', { name: 'New Agent', email: 'new-agent@example.invalid', role: 'agent', password: fixture.password });
+  const newSession = await signIn({ workspace: 'synthetic-cedar', email: 'new-agent@example.invalid', password: fixture.password });
+  assert.equal((await workspaceData(newSession)).user.role, 'agent');
+});
+test('composite database constraints independently reject cross-business record links', async () => {
+  await assert.rejects(database().query('INSERT INTO organizations(id,tenant_id,name) VALUES($1,$2,$3)', [randomUUID(), randomUUID(), 'invalid']), error => error.code === '23503');
+  await assert.rejects(database().query('UPDATE tickets SET organization_id=$1 WHERE id=$2', [fixture.orgs.harbor, ticket]), error => error.code === '23503');
+  await assert.rejects(database().query('INSERT INTO ticket_user_grants(tenant_id,ticket_id,user_id,granted_by) VALUES($1,$2,$3,$4)', [fixture.businesses.cedar, ticket, fixture.users.otherCustomer.id, fixture.users.admin.id]), error => error.code === '23503');
+  await assert.rejects(database().query('INSERT INTO ticket_organization_grants(tenant_id,ticket_id,organization_id,granted_by) VALUES($1,$2,$3,$4)', [fixture.businesses.cedar, ticket, fixture.orgs.harbor, fixture.users.admin.id]), error => error.code === '23503');
+});
+test('expired, revoked, malformed and absent sessions cannot read or write', async () => {
+  const expired = await login('agent'), revoked = await login('agent');
+  await database().query('UPDATE sessions SET expires_at=now()-interval \'1 second\' WHERE token_hash=$1', [digest(expired)]);
+  await signOut(revoked);
+  for (const session of [undefined, 'bad-token', token(), expired, revoked]) {
+    await rejected(workspaceData(session), 401);
+    await rejected(mutate(session, 'create-ticket', ticketInput), 401);
+  }
+});
+test('unconfigured recovery fails honestly for known and unknown accounts without issuing tokens', async () => {
+  for (const email of [fixture.users.customer.email, 'unknown@example.invalid']) await rejected(requestRecovery({ workspace: 'synthetic-cedar', email }), 503);
+  assert.equal((await database().query('SELECT count(*)::int count FROM recovery_tokens')).rows[0].count, 0);
+});
+test('recovery provider simulation uses real Postgres single-use tokens, supersedes old links, revokes sessions and handles rejection', async () => {
+  process.env.RESEND_API_KEY = 'synthetic-non-live-key'; process.env.EMAIL_FROM = 'Resolve <support@example.invalid>';
+  const originalFetch = globalThis.fetch, delivered = [];
+  globalThis.fetch = async (url, options) => { assert.equal(url, 'https://api.resend.com/emails'); delivered.push(JSON.parse(options.body)); return new Response('{}', { status: 200 }); };
+  try {
+    const input = { ...fixture.users.colleague };
+    await requestRecovery(input); await requestRecovery(input);
+    assert.equal(delivered.length, 2); assert.equal(delivered[0].subject, 'Reset your Resolve password');
+    const first = delivered[0].text.match(/token=([a-f0-9]{64})/)[1], latest = delivered[1].text.match(/token=([a-f0-9]{64})/)[1];
+    await rejected(resetPassword({ token: first, password: fixture.password }), 400);
+    const changedPassword = 'Changed synthetic recovery password';
+    const attempts = await Promise.allSettled([resetPassword({ token: latest, password: changedPassword }), resetPassword({ token: latest, password: changedPassword })]);
+    assert.equal(attempts.filter(result => result.status === 'fulfilled').length, 1);
+    await rejected(workspaceData(sessions.colleague), 401);
+    await rejected(resetPassword({ token: latest, password: fixture.password }), 400);
+    await rejected(login('colleague'), 401);
+    sessions.colleague = await signIn({ ...fixture.users.colleague, password: changedPassword });
+    globalThis.fetch = async () => new Response('{}', { status: 500 });
+    await rejected(requestRecovery(fixture.users.individual), 503);
+    const unused = await database().query('SELECT token_hash FROM recovery_tokens WHERE used_at IS NULL');
+    assert.equal(unused.rowCount, 0);
+  } finally { globalThis.fetch = originalFetch; process.env.RESEND_API_KEY = ''; process.env.EMAIL_FROM = ''; }
+});
+test('expired, consumed and arbitrary recovery tokens cannot change a password', async () => {
+  for (const state of ['expired', 'used']) {
+    const secret = token();
+    await database().query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at,used_at) VALUES($1,$2,$3,now()+$4 * interval '1 second',$5)`, [digest(secret), fixture.businesses.cedar, fixture.users.customer.id, state === 'expired' ? -60 : 600, state === 'used' ? new Date() : null]);
+    await rejected(resetPassword({ token: secret, password: fixture.password }), 400);
+  }
+  await rejected(resetPassword({ token: token(), password: fixture.password }), 400);
+});
+test('overlapping password reset and authenticated read complete without deadlock and revoke the session', async () => {
+  requireIsolatedDatabase();
+  const secret = token(), session = await login('individualTwo');
+  const controller = await database().connect();
+  const barrier = 74283209;
+  const settle = promise => promise.then(value => ({ value }), error => ({ error }));
+  const waitForBackend = async (query, blocker) => {
+    for (let attempt = 0; attempt < 500; attempt++) {
+      const found = await database().query(`SELECT pid FROM pg_stat_activity
+        WHERE datname=current_database() AND pid<>pg_backend_pid() AND state='active'
+        AND query LIKE $1 AND $2::int=ANY(pg_blocking_pids(pid))`, [query, blocker]);
+      if (found.rowCount) return found.rows[0].pid;
+      await setTimeout(10);
+    }
+    assert.fail('Controlled overlap did not reach the expected database lock barrier.');
+  };
+  let resetting, reading;
+  try {
+    await controller.query('SELECT pg_advisory_lock($1)', [barrier]);
+    const controllerPid = (await controller.query('SELECT pg_backend_pid() pid')).rows[0].pid;
+    await database().query(`CREATE FUNCTION synthetic_reset_barrier() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_advisory_xact_lock(74283209); RETURN NEW; END $$`);
+    await database().query(`CREATE TRIGGER synthetic_reset_barrier BEFORE UPDATE OF password_hash ON users
+      FOR EACH ROW EXECUTE FUNCTION synthetic_reset_barrier()`);
+    await database().query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at)
+      VALUES($1,$2,$3,now()+interval '10 minutes')`, [digest(secret), fixture.businesses.cedar, fixture.users.individualTwo.id]);
+    resetting = settle(resetPassword({ token: secret, password: fixture.password }));
+    const resetPid = await waitForBackend('UPDATE users SET password_hash=%', controllerPid);
+    reading = settle(workspaceData(session));
+    await waitForBackend('SELECT u.id,u.tenant_id,%', resetPid);
+    await controller.query('SELECT pg_advisory_unlock($1)', [barrier]);
+    const [resetResult, readResult] = await Promise.all([resetting, reading]);
+    assert.ifError(resetResult.error);
+    assert.equal(readResult.error?.status, 401, 'Overlapping read must recheck the revoked session after acquiring the user lock.');
+    await rejected(workspaceData(session), 401);
+    assert.ok((await database().query('SELECT revoked_at FROM sessions WHERE token_hash=$1', [digest(session)])).rows[0].revoked_at);
+    assert.equal((await workspaceData(await login('individualTwo'))).user.id, fixture.users.individualTwo.id);
+  } finally {
+    await controller.query('SELECT pg_advisory_unlock($1)', [barrier]);
+    await Promise.all([resetting, reading]);
+    await database().query('DROP TRIGGER IF EXISTS synthetic_reset_barrier ON users');
+    await database().query('DROP FUNCTION IF EXISTS synthetic_reset_barrier()');
+    controller.release();
+  }
+});
+test('deactivation revokes access without destroying account or conversation history', async () => {
+  await rejected(mutate(sessions.admin, 'deactivate-contact', { id: fixture.users.admin.id }), 400);
+  assert.equal((await database().query("SELECT count(*)::int count FROM users WHERE tenant_id=$1 AND role='admin' AND active", [fixture.businesses.cedar])).rows[0].count, 1);
+  await rejected(mutate(sessions.admin, 'deactivate-contact', { id: fixture.users.admin.id.toUpperCase() }), 400);
+  assert.equal((await database().query('SELECT active FROM users WHERE id=$1', [fixture.users.admin.id])).rows[0].active, true);
+  assert.equal((await workspaceData(sessions.admin)).user.id, fixture.users.admin.id);
+  await mutate(sessions.admin, 'deactivate-contact', { id: fixture.users.individual.id });
+  await rejected(workspaceData(sessions.individual), 401);
+  await rejected(login('individual'), 401);
+  assert.equal((await database().query('SELECT count(*)::int count FROM users WHERE id=$1', [fixture.users.individual.id])).rows[0].count, 1);
+  assert.ok((await workspaceData(sessions.admin, 'all')).tickets.some(row => row.requester_id === fixture.users.individual.id));
+});
+test('database-backed rate limits survive transactions and reset only after the time window', async () => {
+  const key = 'synthetic-limit-' + randomUUID();
+  await rateLimit(key, 2); await rateLimit(key, 2); await rejected(rateLimit(key, 2), 429);
+  await transaction(client => client.query('UPDATE rate_limits SET resets_at=now()-interval \'1 second\' WHERE key=$1', [digest(key)]));
+  await rateLimit(key, 2);
+});
+test('complete group, record, organization-grant and revocation matrix for reads and writes', async () => {
+  await permissionCases(fixture, sessions);
+});

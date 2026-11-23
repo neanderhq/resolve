@@ -1,8 +1,12 @@
-# Acceptance and public release
+# Resolve acceptance and public release
 
-The starter is always private. Project repositories stay private until the user
-accepts delivery. A separate explicit user authorization selects whether and when
-the accepted project becomes public. No scheduled or PR workflow performs this.
+Resolve stays private until the owner accepts delivery and separately authorizes
+any public release. No scheduled or PR workflow performs a release. Current
+phase-one acceptance, outstanding live-service checks and actual-phone steps are
+tracked in `docs/phase-one-handover.md`; all issues share `docs/bugs.csv`. A passing
+local test suite is not full product acceptance or permission to merge/publish.
+The complete supplied product requirements and current Pass/Partial/Blocked/Not run
+inventory (including excluded scope) are durable in `docs/acceptance-checklist.md`.
 
 Before public release, a maintainer must:
 
