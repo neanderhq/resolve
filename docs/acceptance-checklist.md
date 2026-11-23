@@ -2,15 +2,12 @@
 
 Source: the complete user-supplied “Pasted text.txt” attached as text in the
 2026-11-22 handoff, preserved below. It is available, not a missing dependency.
-Latest continuation (2026-11-23): implement section 2, knowledge and satisfaction,
-from committed SLA/core checkpoint `5005d01`. This supersedes the earlier scoped
-no-knowledge/no-satisfaction restrictions below. Preserve migrations/runtime/setup,
-test section 2 fully and update existing evidence. No Git mutation in this worker;
-the parent owns coherent commits, review and publication. Reporting, CSV import/
-export, departing-agent/admin recovery, ticket/file archive and backup restoration
-remain explicit backlog, not omitted or accepted. Managed preview belongs to the
-parent's managed tool; live email/scheduler, publication and actual phone remain
-separate gates. Historical instructions/evidence below do not restrict this scope.
+Latest checkpoint (2026-11-23): documentation reconciliation at confirmed source
+HEAD `ab09b96b88aa431c110df1b7de6ec01334d96204`. Reporting/imports/operations
+are implemented and locally retested as recorded below; live-service, authenticated
+preview, publication and phone acceptance remain separate gates. Earlier scoped
+instructions and evidence are historical. Preserve runtime/setup and all supplied
+requirements; this checkpoint changes only the three existing release documents.
 Earlier scoped instruction (2026-11-23): finish the saved SLA/automation checkpoint
 above `6f92405`, fix the concrete Holidays browser failure without weakening
 assertions, review related correctness, and verify locally. No knowledge-base or
@@ -43,6 +40,81 @@ dependency; **Not run** = not executed or not yet implemented. Source inspection
 is not test evidence. The historical automated permission results below apply only
 to the named GitHub revision; historical local reports do not certify changed code
 or live environments.
+
+## Final release checkpoint — 2026-11-23
+
+Source HEAD is **ab09b96** (`ab09b96b88aa431c110df1b7de6ec01334d96204`),
+confirmed with native Git. The parent reports that exact head pushed to existing
+[PR #3](https://github.com/neanderhq/resolve/pull/3), base
+`neander/solace-minted-quiver` while PR #2 remains open. The single authenticated
+CI inspection this turn found **policy/app/production all success** at
+[run 45184570248](https://github.com/neanderhq/resolve/actions/runs/45184570248).
+No duplicate PR, refresh, merge or publication. Maintainer approval was not found.
+
+R-034 and R-035 are **Fixed / focused operations retested**. Reports' decorative
+`▤` prefix is accounted for within Main navigation and `/reports` is asserted.
+Exact combobox role/name selectors handle select options; an exact textbox
+role/name handles populated CSV contents. Assertions remain intact. The focused
+journey passed Reports/CSV exports, atomic imports and sample downloads,
+departing reassignment, ticket/file archive/restore with original status and bytes,
+audit and customer/staff/cross-workspace denials. Exact successful command (exit 0):
+
+```sh
+NEANDER_TEMPLATE_IMAGE=resolve:reporting-operations-17441d4 pnpm test:production --operations-only
+```
+
+Log: `artifacts/reporting-operations-release/operations-textbox-retry.log`.
+Earlier failures remain in `fresh-image-operations.log` and
+`operations-combobox-retry.log` in that directory, plus the original navigation
+failure recorded in R-034. Existing image runs Node 24.22.3; host harness Node
+24.4.1 remains supplementary. This documentation action reruns no suites/builds.
+
+Reused operations evidence (local disposable PostgreSQL, not live staging):
+
+- `artifacts/reporting-operations-20261123/operations-phase.log`: **8/8** pass.
+  Agent sees 3 tickets/backlog 2; admin 5/backlog 3. Human-response mean is
+  90/2 = **45 wall-clock minutes**; agent resolution 120/1 = **120 minutes**,
+  admin 360/2 = **180 minutes**. Satisfaction: 3 invitations, 2 answers,
+  rating sum 6/2 = **3**, one positive answer (ratings 4–5), one reopen.
+  Fresh business-calendar SLA breaches are checked separately from pending targets.
+- Same log: **125 inserted / 128 visible tickets**, page size **25**, **6 pages**,
+  insertion **18 ms**, pagination **143 ms**; CSV **100 + 28 rows**, **25 ms**;
+  **4 concurrent writers**, **1 commit / 3 conflicts**, **19 ms**. These are
+  measured small synthetic cases, not production capacity certification.
+- `artifacts/reporting-operations-20261123/recovery-retry.log`: local Postgres
+  **17.11**, **39 tables / 54 rows**, **111419-byte dump**, protected file
+  **52 bytes**, SHA-256 `1b26097b4144ae01430d9f93e301eacc968003812cd826f407f5045f69c8ca15`.
+  Conversation/database configuration and restored access denial pass; file is
+  byte-identical. Dump/restore **518 ms**, total **3498 ms**. Original failures
+  remain in `operations-phase-initial.log` and `recovery.log`. This does not
+  verify managed-provider/PITR, offsite retention or external environment secrets.
+
+| Environment / release gate | Result and evidence |
+| --- | --- |
+| Local SLA/knowledge/operations | Pass within the recorded synthetic scope; reuse the earlier detailed logs below and operations evidence above |
+| GitHub CI at pushed head | Pass, parent single authenticated inspection, run 45184570248 |
+| Managed preview desktop | Partial: launched in Neander at http://127.0.0.1:3000/; parent fresh `preview_status` HTTP **200 PASS**, visual snapshot **Resolve sign-in PASS**, visible setup warning |
+| Preview authenticated sign-in/ticket/Reports | Blocked: `DATABASE_URL` absent in the running preview and no approved role session; public page rendering does not certify account flows |
+| Live email attachment round trip / password recovery | Blocked, not run: approved target/access not identified; owner/mail admin supplies controlled inboxes/roles and verifies sender/inbound/webhook settings |
+| Live scheduler / managed restore | Blocked, not run: inventories not exposed by available tools; scheduler owner supplies existing jobs/run evidence, database owner supplies approved backup, isolated destination with mail/jobs disabled, restore access and cost approval if applicable |
+| Published desktop / actual phone | Not run: no published URL or maintainer approval; actual phone unavailable |
+
+Read-only deployment inspection of active project `proj_57357caf9f38` found empty
+history, exact status **`No active deployment is selected.`**, no published
+URL/domain, and environment inventory `modules:[]` with no verified/candidate
+version. This cannot establish approved secrets' presence elsewhere. Owner/platform
+must reconcile the reported existing staging environment with this project or select
+the proper existing staging project, then securely connect approved environment
+and role accounts. **Do not bootstrap the existing staging database or create a
+new service.** Scheduler/restore inventory absence is a tool visibility limitation,
+not proof that jobs/backups do not exist. The earlier wallet error recovered this
+turn (skills worked); it is not a current blocker. Neander account email is unknown:
+request it privately from the account owner, never infer it from a path or Git.
+
+Exact owner phone steps, secure role access, operations samples/rules and live
+owner actions are in the current checkpoint of [handover](phase-one-handover.md).
+Overall agreed scope remains **Partial**, including broader file formats and any
+workspace controls not covered by existing evidence; no all-scope completion claim.
 
 ## Completed local knowledge/satisfaction section — 2026-11-23
 
@@ -593,19 +665,19 @@ gates. Do not mark the overall Plan or email acceptance complete.
 | ID | Acceptance requirement | Status | Evidence / remaining gate |
 | --- | --- | --- | --- |
 | P1 | Neander build/test/hosting/database; one brand/business; teams fewer than 500; no 500-ticket/customer cap | Partial | Next/Postgres/Neander recipes preserved; production platform and load not verified; latest-200 queue is not a storage cap |
-| P2 | Resolve UI, titles, mail sender/templates, reports/exports/handover | Partial | Existing UI/title and Resolve recovery/ticket mail sender/subject; reports/exports remain deferred and approved live sender required |
+| P2 | Resolve UI, titles, mail sender/templates, reports/exports/handover | Partial | Resolve UI/title/mail branding plus reports/exports exist; live verified sender and full platform acceptance remain. |
 | P3 | Authentication, password recovery, sessions | Partial | Existing server implementation; recovery transport simulation is historical, real inbox blocked |
 | P4 | Surface email/scheduler/storage/licensing/access/cost before action; no paid plan/custom domain required | Partial | Exact owners/dependencies in handover; no provisioning/spend this action; final license/platform review pending |
-| A1 | Real admin/manager/agent/customer, groups, contacts, organizations, validated CSV import | Partial | Manager schema/type/creation/profile plus existing directory; imports not implemented |
-| A2 | Backend identity/business/group/record/participant/file permissions; no domain grants | Partial | Central ticket predicate and scoped directory/lookups changed; participant/file systems not implemented |
+| A1 | Real admin/manager/agent/customer, groups, contacts, organizations, validated CSV import | Partial | Real roles/directory and admin-only validated organization/contact/staff CSV imports with samples implemented; local 8/8 operations and focused browser pass; approved live accounts remain blocked. |
+| A2 | Backend identity/business/group/record/participant/file permissions; no domain grants | Partial | Backend ticket/group/participant/protected-text-file rules exist with local and recorded CI evidence; broader file formats and managed/live acceptance remain. |
 | A3 | Own tickets, explicit person sharing and explicit organization-ticket grants only | Pass | Automated GitHub environment only: run 45050695773 at 5aebdfa57f58099659b93293cfe173efbcad58c5; app phase and full production Chromium cover explicit grants versus membership alone; no preview/live acceptance |
 | A4 | Immediate grants/membership revocation; preserve users/history; revoke sessions | Pass | Automated GitHub environment only: same revision/run; phase and full Chromium grant/revocation coverage plus reset/read overlap regression; no live-account or operational recovery certification |
 | C1 | Permission-aware help search, forms, attachments, list/detail/replies/status/reopen | Partial | Current local full Chromium covers permission-aware help/search and core portal; protected bounded text files pass worker/core checks; broader file formats and managed/live acceptance remain |
-| C2 | Unknown-sender mail triage without access to old tickets; phone/walk-up intake | Not run | Mail and contact-channel features deferred; current portal intake is ungrouped admin triage |
-| W1 | Queues/priority/assignment/category/product/tags/filters/sort/saved views/pagination/authorized bulk | Partial | Queues, group filter, priority and assignment exist; remaining controls deferred |
-| W2 | New/Open/Pending customer/Resolved/Closed; resolution details/windows; late-reply follow-ups | Partial | Migration 003 and server/UI implement five states and public resolution details; configurable manual close/reopen rules and requester-only unshared follow-ups tested locally; scheduled closure/full audit and preview/live acceptance pending |
+| C2 | Unknown-sender mail triage without access to old tickets; phone/walk-up intake | Partial | Unknown/unsafe sender triage without account creation or old-ticket grants is synthetic-tested; staff phone/walk-up intake implemented in app/tickets/new/page.tsx and lib/resolve.ts; live mail blocked. |
+| W1 | Queues/priority/assignment/category/product/tags/filters/sort/saved views/pagination/authorized bulk | Partial | Queues, classification/product/tags, filters/sorting, private saved views, pagination and authorized bulk source exist in app/page.tsx and lib/resolve.ts; prior workspace/full Chromium evidence retained, operations pagination measured above; managed/live acceptance remains. |
+| W2 | New/Open/Pending customer/Resolved/Closed; resolution details/windows; late-reply follow-ups | Partial | Five states, resolution details, configured manual close/reopen windows and requester-only unshared late follow-ups implemented and locally tested; ticket/operation audit exists; no automatic closure promised, live scheduler/preview acceptance remains. |
 | K1 | Public replies/private notes/files/mentions/canned replies/drafts/presence | Partial | Local phase/full Chromium cover public replies, private notes, mentions, personal canned replies, drafts, presence and protected bounded text files; general file formats and managed/live acceptance remain |
-| K2 | Review To/CC; authorized participant changes; no private payload/email/search/notification/export leakage | Partial | Staff review requester To and explicitly person-granted admin-approved CC; packaged worker rechecks revocation; authenticated public file links and private-file/customer HTML exclusion verified; search/notifications/exports and live mail remain pending |
+| K2 | Review To/CC; authorized participant changes; no private payload/email/search/notification/export leakage | Partial | Authorized To/CC and revoked-recipient checks, protected links, private exclusion and scoped spreadsheet-safe exports pass locally; live inbox delivery remains blocked. |
 | K3 | Concurrent edits/sends; failure/session-expiry draft retention; duplicate-send prevention | Partial | Current local phase/full Chromium pass lost save/send response, reload and session-expiry recovery with original keys, retained unsent edits, confirmed public/private draft clearing and one persisted message; worker crash/restart/replay passes; live-provider ambiguity remains unverified |
 | D1 | Compatible same-requester merge preserving messages/files/visibility/IDs/history/old-thread routing; secondary read-only | Pass | Current local phase/full Chromium preserve private merge history/files and old-thread routing, reject secondary writes and require one persisted note; managed/live acceptance separate |
 | D2 | Reject cross-business/different-requester/incompatible-access merge; related links grant nothing | Pass | Current local phase tests cover business/requester/group/organization/grant/CC incompatibilities; full Chromium keeps read-only and customer/file exclusions; no preview/live certification |
@@ -618,26 +690,26 @@ gates. Do not mark the overall Plan or email acceptance complete.
 | S3 | Routing/active-agent round robin/follow-ups/closure reminders; stale/duplicate jobs and loop prevention | Partial | Packaged local worker and concurrent/replayed Postgres cases pass; reminders are staff-only notices, not customer mail; approved live scheduler remains blocked |
 | B1 | Public/customer/staff articles; categories/owners; draft/review/publish/archive/revision restore | Pass | Local synthetic only: final 7-case Postgres and focused/full production Chromium pass audience/business HTML/RSC/category filtering, role/owner validation, immutable restore and conflicts; managed/live gates separate |
 | B2 | One scoped satisfaction invitation per eligible cycle; one rating/optional comment/replay protection | Pass | Local synthetic portal-only delivery: requester-only access, 1–5 rating/optional comment, exact/competing replay, eligibility and close/reopen two-cycle history pass Postgres and full Chromium; no invitation email claimed |
-| O1 | Backlog/aging/workload/response-resolution/SLA/reopens/satisfaction reports; counts and denominators reconciled | Not run | Reporting deferred; current queue counts share ticket authorization |
-| O2 | Authorized spreadsheet-safe CSV exports and audit history | Not run | Export/audit features deferred |
-| O3 | Departing-agent reassignment/admin recovery; archive/restore tickets/articles/files | Partial | Article archive/revision-to-draft restore passes locally; admin assignment/password recovery exist; operational recovery and ticket/file archive/restore remain deferred |
-| O4 | Backup/recovery of conversations/files/configuration | Blocked | Approved database backup/restore and storage policy needed from owners; no restore attempted |
+| O1 | Backlog/aging/workload/response-resolution/SLA/reopens/satisfaction reports; counts and denominators reconciled | Pass | Local synthetic 8/8 operations reconcile backlog/aging/workload, wall-clock response/resolution denominators, SLA, reopens and all-cycle satisfaction; current CI success recorded above; live Reports blocked. |
+| O2 | Authorized spreadsheet-safe CSV exports and audit history | Pass | Local operations integration and focused Chromium pass scoped spreadsheet-safe CSV exports, revocation and immutable administrator audit; no live acceptance. |
+| O3 | Departing-agent reassignment/admin recovery; archive/restore tickets/articles/files | Pass | Local operations plus prior knowledge evidence pass departing reassignment/session revocation, simulated existing-admin recovery and ticket/article/file restore with preserved history/status/bytes; live recovery mail remains blocked. |
+| O4 | Backup/recovery of conversations/files/configuration | Partial | Local isolated Postgres dump/restore passes 39 tables/54 rows, conversation/configuration/access denial and identical 52-byte file; managed restore target/access/approval blocked. |
 | O5 | Server validation/safe uploads/content/atomic writes/conflict-retry handling | Partial | Text-only file validation/immutable upload keys/protected downloads and atomic version/retry handling synthetic-tested; general file formats/malware and live/restore acceptance pending |
 | T1 | Synthetic real staff/customer accounts, separate organizations, second support business | Pass | Automated GitHub environment only: same revision/run; isolated Cedar/Harbor and Atlas/Beacon accounts with inside/outside manager and agent fixtures; no live role-account or device certification |
-| T2 | Portal/live email/participant/merge journeys | Partial | Portal implementation/tests exist; other journeys deferred or blocked |
-| T3 | Unauthorized notes/files/history/search/exports via UI/URLs/APIs | Partial | Current local full Chromium covers help audience/business search/detail/history HTML/RSC privacy alongside prior ticket permissions; packaged worker checks protected files; exports and broader history/live scope remain unverified |
+| T2 | Portal/live email/participant/merge journeys | Partial | Local portal/participant/merge journeys pass in prior evidence; real email attachment round trip blocked on identified target and approved access. |
+| T3 | Unauthorized notes/files/history/search/exports via UI/URLs/APIs | Partial | Local permission/knowledge/operations cases cover private notes/files/history/search and scoped exports across roles/businesses; broader formats and managed/live checks remain. |
 | T4 | Revoked sessions; different-password recovery; expired/used tokens; simultaneous edits/sends | Partial | Earlier CI evidence remains revision-specific; follow-on isolated tests cover revoked draft access and concurrent/duplicate versioned replies; recovery simulations retained; live recovery and full multi-device/provider sends unverified |
-| T5 | Provider timeouts/retries/duplicates/replay/unknown-sender/loops/unsafe files | Partial | Offline injected transport timeout/failure/retry ceiling and duplicate submission tests pass; no live-provider timeout ambiguity, authenticated callback replay, unknown sender, loop or unsafe-file certification |
-| T6 | SLA weekends/holidays/pauses/priority/reopen; report and satisfaction reconciliation | Partial | Local SLA and full Chromium pass; satisfaction tests reconcile exactly one invitation per eligible cycle, replay/close/reopen and immutable earlier answers; reporting counts/denominators remain deferred |
-| T7 | CSV bad headers/duplicates; formula-safe exports; archive/backup identical-file restoration | Not run | Import/export/storage/archive deferred |
-| T8 | Pagination/concurrency datasets and measured timings | Not run | No performance certification; per-business core-write serialization documented |
-| T9 | Neander managed preview desktop HTTP/rendered check | Not run | Parent/coordinator must use managed preview tool; no worker server started |
-| T10 | Approved published app desktop and actual phone | Not run | PR #2 correction/publication workflow is requested; approved app desktop/phone evidence is still absent; provide owner steps and secure role access with the managed URL |
-| T11 | Actual phone URL/roles/steps/screenshots if owner-run; distinguish local/simulation/preview/published/device | Partial | Handover checklist supplied; reachable managed/published URLs not supplied or verified |
-| H1 | One bug spreadsheet: steps/expected/actual/environment/version/evidence/status/fix/retest | Partial | Single docs/bugs.csv preserves historical issues and now records R-032 proxy-host redirect plus R-033 collapsed-revision harness correction with focused/full local retests; later scope/live retests remain pending |
-| H2 | Published URL/Neander email/walkthrough/secure role access/permission-state-SLA rules/import samples/provider-scheduler/recovery/evidence | Partial | Permission/core-state/setup walkthrough supplied; platform account/email/URLs not supplied; later artifacts deferred |
-| F1 | Preserve feature work/private repo/CI/maintainer review/protected main/existing records; owner approval before service/spend/access expansion | Partial | Saved branch/setup preserved; PR #2 corrected-head CI passed at the recorded revision; maintainer review remains pending; no Git publication in this delegated edit |
-| F2 | Focused PR then independent work around blockers | Partial | PR #2 exists; latest user instruction requests its correction and CI verification followed by a focused lifecycle/collaboration/application-side email PR; continuation is authorized, not completed here |
+| T5 | Provider timeouts/retries/duplicates/replay/unknown-sender/loops/unsafe files | Partial | Prior synthetic worker/inbound cases cover timeouts/retries/duplicates, authenticated replay, unknown/spoofed senders, loops and unsafe text files; live-provider ambiguity and broader file formats remain unverified. |
+| T6 | SLA weekends/holidays/pauses/priority/reopen; report and satisfaction reconciliation | Pass | Local SLA/knowledge evidence plus operations 8/8 reconcile report counts and denominators, all-cycle satisfaction and fresh SLA breach/pending behavior; live acceptance separate. |
+| T7 | CSV bad headers/duplicates; formula-safe exports; archive/backup identical-file restoration | Pass | Local imports reject bad headers/duplicates atomically; exports are formula-safe; archive and isolated backup restore retain identical file bytes; managed backup restore remains blocked under O4. |
+| T8 | Pagination/concurrency datasets and measured timings | Pass | Local measured 125 inserted/128 visible, 25/page across 6 pages (143ms), export 100+28 rows (25ms); 4 writers: 1 commit/3 conflicts (19ms). Small synthetic case only. |
+| T9 | Neander managed preview desktop HTTP/rendered check | Partial | Parent managed preview http://127.0.0.1:3000/: fresh HTTP200 and Resolve sign-in snapshot pass with setup warning; authenticated sign-in/ticket/Reports blocked by absent DATABASE_URL and approved role session. |
+| T10 | Approved published app desktop and actual phone | Not run | No active deployment/published URL or maintainer approval; actual phone unavailable. Owner/platform must identify existing staging and approved URL; no publication. |
+| T11 | Actual phone URL/roles/steps/screenshots if owner-run; distinguish local/simulation/preview/published/device | Partial | Current handover supplies exact owner phone steps/screenshots and private role procedure; eventual approved reachable URL and actual device results still required. |
+| H1 | One bug spreadsheet: steps/expected/actual/environment/version/evidence/status/fix/retest | Partial | Single bugs.csv preserves earlier failures and records R-034/R-035 fixed/retested plus current preview/project/inventory/access limitations; live/device retests pending. |
+| H2 | Published URL/Neander email/walkthrough/secure role access/permission-state-SLA rules/import samples/provider-scheduler/recovery/evidence | Partial | Existing handover now includes operations rules/samples, evidence, CI/PR, managed localhost preview and exact owner actions; no published URL/account email invented, live gates remain. |
+| F1 | Preserve feature work/private repo/CI/maintainer review/protected main/existing records; owner approval before service/spend/access expansion | Partial | Private feature work/setup preserved; PR #3 exact ab09b96 head pushed, all CI jobs success; PR #2 open, protected-main and maintainer review remain; publication not approved. |
+| F2 | Focused PR then independent work around blockers | Partial | Existing PR #3 base neander/solace-minted-quiver while PR #2 open; pushed exact head and CI checked once; no duplicate PR/refresh/merge, review pending. |
 | X1 | Excluded scope is not implemented by this patch | Pass | Source-change scope only; full excluded list retained verbatim below; not a runtime claim |
 
 ## Complete supplied requirements (verbatim)

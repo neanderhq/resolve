@@ -1,5 +1,158 @@
 # Resolve phase-one security handover
 
+## Current release handover — 2026-11-23
+
+Source HEAD confirmed by native Git: **ab09b96b88aa431c110df1b7de6ec01334d96204**.
+Existing [PR #3](https://github.com/neanderhq/resolve/pull/3) has that exact pushed
+head, base `neander/solace-minted-quiver` while PR #2 is open. Parent's single
+authenticated CI inspection found **policy/app/production success**:
+[run 45184570248](https://github.com/neanderhq/resolve/actions/runs/45184570248).
+No duplicate PR, refresh, merge or publication; maintainer approval was not found.
+Repository remains private. Older scope/backlog and pending-preview notes below
+are historical and superseded by this checkpoint where they conflict.
+
+R-034/R-035 are **fixed and focused-retested**: Reports navigation accounts for
+its decorative accessible-name prefix, and form-scoped exact combobox/textbox
+names handle select options and populated CSV text without weakening assertions.
+Passing command, exit 0:
+
+```sh
+NEANDER_TEMPLATE_IMAGE=resolve:reporting-operations-17441d4 pnpm test:production --operations-only
+```
+
+Evidence: `artifacts/reporting-operations-release/operations-textbox-retry.log`.
+Earlier navigation/select/textarea failures remain in the bug sheet and existing
+`fresh-image-operations.log` / `operations-combobox-retry.log`. The journey passes
+CSV samples/import/export, departing reassignment, ticket/file archive/restore,
+original status and file bytes, audit, and role/business isolation. No new suites,
+builds, preview lifecycle, database or Git mutations ran in this documentation action.
+All source/setup, including existing Next-generated `next-env.d.ts`, is preserved.
+
+### Available environments and exact owner actions
+
+- Managed preview launched through Neander: **http://127.0.0.1:3000/**. Parent
+  fresh `preview_status`: **HTTP200 PASS**; visual snapshot: **Resolve sign-in
+  PASS**, with visible setup warning. Authenticated sign-in/ticket/Reports is
+  **Blocked**: running preview lacks `DATABASE_URL` and an approved role session.
+  This localhost URL is local preview evidence, not a published or phone URL.
+- Active project **`proj_57357caf9f38`** read-only inspection: empty deployment
+  history, **`No active deployment is selected.`**, no published URL/domain.
+  Environment inventory **`modules:[]`**, no verified/candidate version. Approved
+  secret presence elsewhere cannot be established. Owner/platform must reconcile
+  reported existing staging with this project or select the proper existing
+  staging project, then securely connect approved environment and existing role
+  accounts, matching `APP_ORIGIN`. **Do not bootstrap existing staging or create
+  a new service.** Review backup and explicit migrations through 010 before any
+  approved migration; startup never migrates/seeds.
+- Live email attachment round trip and password recovery: **Blocked / not run**.
+  Owner/mail admin privately supplies controlled inboxes plus approved roles,
+  verifies existing sender and inbound/webhook settings (`RESEND_API_KEY`,
+  `EMAIL_FROM`, `RESEND_RECEIVING_DOMAIN`, `RESEND_INBOUND_ADDRESS`,
+  `RESEND_INBOUND_TENANT_ID`, `RESEND_WEBHOOK_SECRET`, exact `APP_ORIGIN`). Use
+  [existing provider/worker contract](live-verification-access.md). Record actual
+  incoming attachment → ticket, staff reply received, customer reply on original
+  ticket; record recovery receipt/reset with a different password, old-session
+  revocation and used/expired-token rejection. Provider acceptance is not receipt.
+  Protected outbound links are implemented; outgoing MIME attachments are not.
+- Scheduler/managed restore inventories are **not exposed by available tools**;
+  this does not prove existing jobs/backups absent. Scheduler owner identifies
+  existing jobs, image/identity/cadence and run evidence; verify routing, active
+  agent round robin, escalation, follow-up and closure-review notices. These are
+  private staff reminders, not automatic closure/customer mail. No live run yet.
+- DB owner supplies an approved backup, isolated restore destination with
+  **mail/jobs disabled**, restore access and cost approval if applicable. Verify
+  conversations/configuration/access denial and protected-file checksum/bytes
+  before enabling any integration. Managed restore has not run. No provisioning.
+- Maintainer review/publication approval is outstanding. Preserve protected-main
+  checks and PR review; no publication until approved. Published URL: **none
+  established**. Neander account email: **unknown**; request it privately from
+  the account owner, never infer it from local paths or Git identity.
+- Earlier wallet/credits failure recovered this turn (skills worked); it is a
+  historical issue, **not a current release blocker**.
+
+### Operations walkthrough and preserved local evidence
+
+Staff navigation → **Reports** (`/reports`): current authorized nonmerged,
+nonarchived tickets only; hidden records are removed before aggregates/exports.
+Backlog is New/Open/Pending customer, age buckets <1, 1–<7, 7–<30, 30+ days;
+workload is backlog by assignee. Response/resolution means use **wall-clock
+minutes**, unlike business-minute SLA targets. Response denominator is tickets
+with a marked human public reply. Resolution uses currently resolved/closed
+records with latest resolution timestamps, not per-cycle durations. Satisfaction
+counts all eligible cycles: answered/invited, rating sum/answered, ratings 4–5 /
+answered. No answers gives no mean. SLA pending targets are not passes; reopens
+use durable transition history (older missing history is not invented).
+Reports fail explicitly above **10,000 visible tickets**; CSV pages have **100**
+rows, with formula-leading cells escaped. This is not a ticket/customer storage cap.
+
+Administrator → **People & teams → Operations & audit** (`/manage/operations`):
+
+1. Download existing samples `/samples/organizations.csv`, `/samples/contacts.csv`,
+   `/samples/staff.csv`; exact headers respectively `name`,
+   `name,email,organization`, `name,email,role`. Import organizations before their
+   contacts. UTF-8, up to **100000 bytes**, **1–500 data rows per batch**; exact
+   headers, valid same-business references and unique normalized identities.
+   Invalid/duplicate rows reject the entire batch with row errors; imported users
+   have no password until approved recovery/setup, with no automatic mail.
+2. Departing staff → choose replacement belonging to all assigned groups (ungrouped
+   triage requires admin) → **Reassign and deactivate**. All assigned tickets,
+   including archived/completed, and article ownership move atomically; history is
+   retained, account disabled, memberships removed and sessions/recovery revoked.
+3. Expand ticket/file → Archive or Restore. Archiving hides the conversation
+   family from reads/search/reports/downloads/inbound and pending mail/automation;
+   restore keeps original lifecycle/grants/bytes, does not reopen or resend
+   suppressed mail. Archive is not an SLA pause. Stale versions conflict.
+   Knowledge base revision restore creates a **new draft**, published separately.
+4. Audit lists immutable same-business operation events (25 rows/section/page);
+   import audit stores counts, not credentials/upload contents. Recovery uses
+   the existing active admin's approved mail flow (30-minute token); no default
+   password or bootstrap bypass. If mail/all active admins are unavailable, owner
+   and authorized DB operator must approve a backed-up, reviewed recovery procedure
+   preserving accounts/history; no ad hoc reset is authorized by this handover.
+
+Reuse `artifacts/reporting-operations-20261123/operations-phase.log` (**8/8**)
+and earlier SLA/knowledge full-suite logs below. Reports reconcile agent **3**
+tickets/backlog **2**, admin **5**/backlog **3**, response **90/2=45 minutes**,
+resolution agent **120/1=120**, admin **360/2=180**, satisfaction **3 invitations /
+2 answers / rating sum 6 / mean 3 / 1 positive**, and **1 reopen**. Pagination:
+**125 inserted / 128 visible**, **25/page / 6 pages**, insertion **18ms**, reads
+**143ms**; CSV **100+28 rows / 25ms**; **4 writers / 1 commit / 3 conflicts / 19ms**.
+Small synthetic measurements do not establish production capacity.
+
+Local `recovery-retry.log` in the same directory: Postgres **17.11**, **39 tables /
+54 rows**, **111419-byte dump**, **52-byte protected file**, SHA-256
+`1b26097b4144ae01430d9f93e301eacc968003812cd826f407f5045f69c8ca15`,
+byte-identical restore with conversation/database configuration and restored access
+denial; dump/restore **518ms**, total **3498ms**. Keep initial `recovery.log` and
+`operations-phase-initial.log`. This is disposable local database evidence, not
+managed/PITR/offsite or external-secret restoration. Broader attachment formats,
+remaining unverified workspace controls and live/device gates remain incomplete.
+
+### Exact owner phone check after access is approved
+
+Owner/platform first provides the **eventual approved reachable HTTPS preview or
+published URL** and approved existing customer, colleague, group agent/manager,
+admin and nonmember/second-business role access through the private credential
+channel. Do not use localhost on the phone or share passwords/tokens in evidence.
+
+1. On an actual iPhone/Android, open that exact URL in Safari/Chrome. Record URL,
+   revision, device/OS/browser/version/date and whether preview or published.
+   Capture sign-in and any setup warning; sign in as approved customer.
+2. Create a uniquely named synthetic ticket, add a permitted `.txt` file, open
+   its thread, reply and reopen an eligible resolved ticket. Capture customer
+   inbox/thread with no private note; check keyboard, buttons and horizontal scroll.
+3. In a separate role session, agent opens permitted ticket, adds public reply
+   and private note, resolves; capture staff thread and **Reports** with CSV link.
+   Customer must still see only public conversation. Never attach real data.
+4. Admin grants then revokes colleague access; reload colleague's existing
+   session and capture denied view after revocation. Repeat direct ticket and
+   Reports URLs as nonmember/second-business role; capture denial without secrets.
+5. Sign out, confirm protected pages require sign-in. Send sanitized screenshots
+   (sign-in, customer inbox/thread, staff thread, Reports, grant/revoke denial,
+   narrow layout) privately with Pass/Partial/Blocked and bug/retest details.
+   Phone testing and published desktop testing are **Not run** until performed;
+   authenticated preview and live email/scheduler/restore remain separate gates.
+
 ## Section 2 knowledge and satisfaction — 2026-11-23
 
 Latest scope starts at committed `5005d01`, superseding historical no-expansion
@@ -78,7 +231,8 @@ database and synthetic-provider results, not managed preview or live acceptance.
 Test credentials remain in isolated fixtures/ignored local files; use the existing
 secure-role access procedure, never publish credentials or screenshot secrets.
 
-Remaining backlog: reporting/denominators and satisfaction reports, validated
+Historical section-2 backlog (superseded by the current checkpoint):
+reporting/denominators and satisfaction reports, validated
 staff/contact/organization CSV import and samples, safe authorized exports/audit,
 departing-agent reassignment/admin recovery, ticket/file archive/restore, approved
 backup and byte-identical file restore, operational pagination/concurrency/load,
@@ -86,7 +240,7 @@ live email/password recovery/scheduler, managed preview, approved publication an
 actual phone. Section 2 does not certify those items. No new PR/CI result or
 published URL/Neander account identity is asserted.
 
-Managed preview handoff (not started): `pnpm dev`, cwd
+Historical section-2 managed preview handoff (now launched as recorded above): `pnpm dev`, cwd
 `/Users/alireza/neander-projects/resolve-neander-worktrees/solace-minted-quiver`,
 expected local URL `http://127.0.0.1:3000`. Parent must use Neander's managed
 preview tool for desktop HTTP/rendered checks, with approved database/roles,
