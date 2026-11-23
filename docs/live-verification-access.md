@@ -5,6 +5,19 @@ actual connection string, credential, test password or inbox login belongs in
 this document, source control, screenshots or logs. A paid Neander plan or custom
 domain is not a requirement. Ask the owner before any service or cost decision.
 
+## Current approval and access status — 2026-11-23
+
+At source HEAD `ecf5620`, the user approves outgoing use of the existing project
+`RESEND_API_KEY` and `EMAIL_FROM="Resolve <no-reply@apps.neander.ai>"`, and confirms
+the sender is verified. This records authorization, not an applied or runtime-verified
+configuration. Fresh coordinating-session inspection found no active deployment,
+empty history, `modules:[]` with no verified configuration, no published HTTPS URL
+and no editable secure-panel fields. `EMAIL_FROM` was not set; `APP_ORIGIN` remains
+unchanged. Secret presence, approved database connectivity and outbound scheduling
+remain unconfirmed. Maintainer approval and real inbox/test-account access are not
+established; no publication, live send, reset or sign-in ran. See acceptance and
+R-039/R-040 for the worker and configuration blockers. Inbound remains untouched.
+
 ## Database — owner/platform action
 
 Provide the **exact two connection strings for the approved staging Neander
@@ -40,10 +53,10 @@ follow-ups; no grants, private notes or files are copied.
 
 - Name the approved provider/account and region, any free-tier limits and who
   owns its billing. No provider account will be created without authorization.
-- Supply the provider-verified sender address and approved display name:
-  `EMAIL_FROM="Resolve <approved-sender@approved-provider-or-owner-domain>"`.
-  A provider-owned supported address/domain is acceptable; do not require buying
-  a custom domain. Confirm the provider's rules permit the actual test recipients.
+- Approved sender: `EMAIL_FROM="Resolve <no-reply@apps.neander.ai>"`.
+  The user confirms sender verification; runtime configuration and provider status
+  have not been independently verified. Apply through secure settings when editable
+  and confirm the provider permits the actual test recipients; no new domain needed.
 - Recovery and ticket mail use server-only `RESEND_API_KEY` with permission to
   send from the approved sender, not account administration, contacts management
   or billing. The inbound web process also needs receiving-message/attachment
@@ -65,6 +78,38 @@ follow-ups; no grants, private notes or files are copied.
   headers/timestamps. `accepted` in the queue means only provider acceptance;
   `failed` means acceptance was not confirmed; `suppressed` means access was
   withdrawn. Offline adapters prove neither inbox receipt nor a live round trip.
+
+## Inbound proposal for client review — not configured
+
+- Receiving address: `resolve@<approved-receiving-domain>`; reply routing:
+  `reply+<48-char opaque token>@<approved-receiving-domain>`, bound to the ticket,
+  business and recipient with sender authorization. Domain ownership, supported
+  receiving/DNS/MX/routing and exact address require owner confirmation.
+  Verified outgoing `apps.neander.ai` does not authorize it as a receiving domain.
+- Webhook: `POST https://<published-host>/api/mail/resend`; subscribe to
+  `email.received`, `email.delivered`, `email.delivery_delayed`, `email.bounced`,
+  `email.complained`. The implementation verifies raw-body signatures with
+  `RESEND_WEBHOOK_SECRET`; live event schemas and provider routing remain unverified.
+  After review only, agree `RESEND_RECEIVING_DOMAIN`, `RESEND_INBOUND_ADDRESS`,
+  `RESEND_INBOUND_TENANT_ID` and webhook secret through secure settings.
+- Permissions: Resend **Sending access** is sufficient for outgoing mail;
+  receiving content/attachment retrieval requires **Full access**. The actual
+  existing key scope is unverified. Expanded access requires client review; use
+  separately scoped worker/web keys where supported. See official
+  [API key permissions](https://resend.com/docs/api-reference/api-keys/create-api-key).
+- Cost: official [Resend pricing](https://resend.com/pricing) reports receiving
+  consumes transactional quota with no separate per-message receiving fee;
+  3 inboxes included, additional inboxes $1/month on paid pay-as-you-go;
+  Pro/Scale overage $0.90/1,000 emails and Free 3,000/month. Rates and availability
+  depend on the owner's actual plan and may change. Confirm that plan, allowances,
+  retention and any scheduler cost before authorizing spend; none is approved here.
+
+The packaged ticket worker currently requires `RESEND_RECEIVING_DOMAIN`, throwing
+`Provider and receiving configuration required.` when absent, although the outbox's
+Reply-To is optional. Approved outbound-only ticket mail therefore remains blocked
+without reviewed receiving setup or a separately approved code change. Do not set
+a placeholder domain to bypass this guard. Password recovery has no inbound
+requirement. No inbound configuration or worker change is made by this proposal.
 
 ## Inbound routing and callbacks — implementation and owner gates
 

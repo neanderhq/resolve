@@ -2,7 +2,7 @@
 
 Source: the complete user-supplied “Pasted text.txt” attached as text in the
 2026-11-22 handoff, preserved below. It is available, not a missing dependency.
-Latest checkpoint (2026-11-23): documentation reconciliation at confirmed source
+Earlier checkpoint (2026-11-23): documentation reconciliation at confirmed source
 HEAD `ab09b96b88aa431c110df1b7de6ec01334d96204`. Reporting/imports/operations
 are implemented and locally retested as recorded below; live-service, authenticated
 preview, publication and phone acceptance remain separate gates. Earlier scoped
@@ -40,6 +40,45 @@ dependency; **Not run** = not executed or not yet implemented. Source inspection
 is not test evidence. The historical automated permission results below apply only
 to the named GitHub revision; historical local reports do not certify changed code
 or live environments.
+
+## Outgoing approval and live readiness — 2026-11-23
+
+Current documentation baseline: HEAD `ecf5620b73c72b41bab324c247bb4b19bc8424c8`.
+The user authorizes outgoing mail using the existing project `RESEND_API_KEY`
+and `EMAIL_FROM="Resolve <no-reply@apps.neander.ai>"`, and confirms the sender
+is verified. These are **user-confirmed authorization**, not runtime verification
+or applied settings. Sender approval does not approve `apps.neander.ai` for receiving.
+
+The coordinating session's fresh read-only inspection found empty deployment
+history and **`No active deployment is selected.`**, no published HTTPS URL,
+environment inventory `modules:[]` with no verified configuration, and no editable
+fields in the secure configuration panel. `EMAIL_FROM` was not set by this action;
+`APP_ORIGIN` is unchanged. Runtime secret presence, the approved database connection
+and the existing outbound worker schedule cannot be confirmed. Maintainer approval
+and real inbox/test-account access are not established. No publication, live email,
+password reset or sign-in with a new password ran; no live evidence was captured.
+Historical local/synthetic and revision-specific CI passes below remain valid only
+within their recorded scope, and have not been rerun.
+
+Exact outgoing-only blocker (R-039): `scripts/dispatch-mail.mjs` requires
+`RESEND_RECEIVING_DOMAIN` and otherwise throws **`Provider and receiving
+configuration required.`** The underlying outbox makes Reply-To optional, but the
+packaged worker prevents outbound-only ticket delivery without that setting.
+Password recovery needs `RESEND_API_KEY`, `EMAIL_FROM` and `APP_ORIGIN`, with no
+inbound dependency. Leave inbound untouched for client review; any worker change
+requires separate approval and is not implemented here. R-040 records the secure
+configuration UI blocker; R-003/R-004/R-007/R-036/R-037 retain live access gates.
+
+The [live access proposal](live-verification-access.md#inbound-proposal-for-client-review--not-configured)
+records the proposed receiving address, opaque reply routing, webhook/events,
+permissions and plan-dependent costs. Owner/platform must expose the approved
+existing environment and secure editing, confirm database and job/run evidence,
+and provide the published HTTPS origin after maintainer approval. Then apply the
+approved outgoing settings, verify a ticket reply and reset email in a real test
+inbox, complete a different-password reset and sign-in, and capture evidence with
+reset links and credentials hidden. The coordinator should run the current chat's
+managed-preview desktop HTTP smoke check separately; earlier preview passes do
+not establish published acceptance. No new service, spend or inbound setup here.
 
 ## Final release checkpoint — 2026-11-23
 
