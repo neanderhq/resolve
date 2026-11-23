@@ -37,7 +37,7 @@ async function until(predicate, label) {
   for (let attempt = 0; attempt < 150; attempt++) { if (await predicate()) return; await setTimeout(100); }
   assert.fail(label);
 }
-async function launch(confirm = true) {
+async function launch(confirm = true, receivingDomain = true) {
   const worker = name + '-' + workers.length;
   workers.push(worker);
   await execute('docker', ['run', '--detach', '--name', worker, '--network', network, '--add-host', 'host.docker.internal:host-gateway',
@@ -45,7 +45,7 @@ async function launch(confirm = true) {
     '-e', `DATABASE_URL=postgres://resolve_mail_worker:${workerPassword}@${db}:5432/resolve_synthetic`,
     '-e', 'APP_ORIGIN=https://resolve.example.invalid', '-e', 'RESOLVE_ISOLATED_TEST=1',
     '-e', 'RESEND_API_KEY=synthetic-worker-only', '-e', 'EMAIL_FROM=Resolve <support@example.invalid>',
-    '-e', 'RESEND_RECEIVING_DOMAIN=mail.example.invalid', '-e', `WORKER_TEST_STUB=http://host.docker.internal:${server.address().port}`,
+    ...(receivingDomain ? ['-e', 'RESEND_RECEIVING_DOMAIN=mail.example.invalid'] : []), '-e', `WORKER_TEST_STUB=http://host.docker.internal:${server.address().port}`,
     image, 'node', '--import', '/test/worker-fetch.mjs', 'scripts/dispatch-mail.mjs', ...(confirm ? ['--confirm-dispatch'] : [])]);
   return worker;
 }
@@ -94,6 +94,11 @@ try {
   const crashed = await launch();
   await until(() => held.length === 1, 'Provider request after committed lease');
   const first = attempts[0], claimed = (await database().query('SELECT * FROM mail_outbox WHERE id=$1', [first.key])).rows[0];
+  const route = (await database().query('SELECT token FROM mail_reply_routes WHERE ticket_id=$1 AND recipient_id=$2', [ticket, fixture.users.customer.id])).rows[0];
+  assert.match(route.token, /^[a-f0-9]{48}$/);
+  assert.equal(first.payload.reply_to, `reply+${route.token}@mail.example.invalid`);
+  assert.equal(claimed.payload.replyTo, first.payload.reply_to);
+  assert.deepEqual(first.payload.headers, { 'X-Resolve-Loop': 'outbound', 'Auto-Submitted': 'auto-generated' });
   assert.equal(claimed.attempts, 1); assert.ok(claimed.lease_token); assert.ok(claimed.lease_until > new Date());
   assert.equal(claimed.state, 'queued'); assert.ok(claimed.payload);
   assert.ok(first.payload.text.includes(`/api/files/${publicFile}`));
@@ -112,6 +117,24 @@ try {
   assert.equal(recovered.state, 'accepted'); assert.equal(recovered.attempts, 2); assert.deepEqual(recovered.payload, claimed.payload);
   await run(); assert.equal(attempts.length, 2, 'Duplicate scheduled job does not resend');
   console.log('PASS: packaged worker confirmation, least-privilege role, committed lease, process SIGKILL, active lease, restart, immutable payload/key and duplicate jobs.');
+  const outboundTicket = await create();
+  await reply(outboundTicket, 'Outbound-only packaged worker reply');
+  const beforeOutbound = attempts.length;
+  await finish(await launch(true, false));
+  assert.equal(attempts.length, beforeOutbound + 1);
+  const outbound = attempts[beforeOutbound];
+  assert.ok(!Object.hasOwn(outbound.payload, 'reply_to'), 'Outbound-only provider payload omits Reply-To');
+  assert.deepEqual(outbound.payload.to, [fixture.users.customer.email]);
+  assert.equal(outbound.payload.from, 'Resolve <support@example.invalid>');
+  assert.ok(outbound.payload.text.includes('Outbound-only packaged worker reply'));
+  const outboundStored = (await database().query('SELECT * FROM mail_outbox WHERE id=$1', [outbound.key])).rows[0];
+  assert.equal(outboundStored.ticket_id, outboundTicket);
+  assert.equal(outboundStored.state, 'accepted'); assert.equal(outboundStored.attempts, 1);
+  assert.ok(!Object.hasOwn(outboundStored.payload, 'replyTo'));
+  await finish(await launch(true, false));
+  await run();
+  assert.equal(attempts.length, beforeOutbound + 1, 'Duplicate jobs with or without a domain do not resend outbound-only mail');
+  console.log('PASS: packaged dispatch command without receiving domain accepts outgoing mail, omits Reply-To and does not resend.');
   const web = name + '-web'; workers.push(web);
   await execute('docker', ['run', '--detach', '--name', web, '--network', network,
     '-e', `DATABASE_URL=postgres://postgres:${password}@${db}:5432/resolve_synthetic`,
@@ -139,6 +162,7 @@ try {
   assert.equal((await download(publicFile, 'colleague')).status, 200);
   mode = 'fail-cc'; failingRecipient = fixture.users.colleague.email;
   await run(1);
+  assert.equal(attempts.findLast(attempt => attempt.payload.to[0] === fixture.users.customer.email).payload.reply_to, first.payload.reply_to, 'Configured routing reuses the original recipient token');
   const cc = (await database().query("SELECT * FROM mail_outbox WHERE ticket_id=$1 AND recipient_id=$2 AND state='failed'", [ticket, fixture.users.colleague.id])).rows[0];
   assert.ok(cc?.payload); assert.equal(cc.attempts, 1);
   const beforeRevocation = attempts.length;
