@@ -19,7 +19,8 @@ export async function answerSatisfaction(client: PoolClient, user: Actor, input:
   if (user.role !== 'customer') throw new AppError('Only the ticket requester can rate this conversation.', 403);
   if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
   const invitation = (await client.query<Invitation & { ticket_id: string }>(`SELECT s.* FROM satisfaction_invitations s JOIN tickets t ON t.tenant_id=s.tenant_id AND t.id=s.ticket_id
-    WHERE s.tenant_id=$1 AND s.id=$2 AND s.requester_id=$3 AND t.requester_id=$3 FOR UPDATE OF s`, [user.tenant_id, uuid(input.invitation_id), user.id])).rows[0];
+    WHERE s.tenant_id=$1 AND s.id=$2 AND s.requester_id=$3 AND t.requester_id=$3 AND t.archived_at IS NULL
+      AND NOT EXISTS(SELECT 1 FROM tickets parent WHERE parent.tenant_id=t.tenant_id AND parent.id=t.merged_into AND parent.archived_at IS NOT NULL) FOR UPDATE OF s`, [user.tenant_id, uuid(input.invitation_id), user.id])).rows[0];
   if (!invitation) throw new AppError('Invitation not found.', 404);
   const answer = satisfactionAnswer(input);
   if (invitation.answered_at) {

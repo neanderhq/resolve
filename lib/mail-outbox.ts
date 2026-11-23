@@ -20,7 +20,8 @@ async function lockedItem(client: PoolClient, id: string) {
     const tenant = await client.query('SELECT tenant_id FROM mail_outbox WHERE id=$1', [uuid(id)]);
     if (!tenant.rowCount) throw new AppError('Mail item not found.', 404);
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,74283201))', [tenant.rows[0].tenant_id]);
-    const result = await client.query(`SELECT o.*,u.email,u.active,u.role,t.subject,t.requester_id,m.body,m.private,
+    const result = await client.query(`SELECT o.*,u.email,u.active,u.role,t.subject,t.requester_id,m.body,m.private,t.archived_at,
+      EXISTS(SELECT 1 FROM tickets parent WHERE parent.tenant_id=t.tenant_id AND parent.id=t.merged_into AND parent.archived_at IS NOT NULL) parent_archived,
       EXISTS(SELECT 1 FROM ticket_cc cc JOIN ticket_user_grants p USING(tenant_id,ticket_id,user_id)
         WHERE cc.tenant_id=o.tenant_id AND cc.ticket_id=o.ticket_id AND cc.user_id=o.recipient_id) cc_allowed
       FROM mail_outbox o JOIN tickets t ON t.tenant_id=o.tenant_id AND t.id=o.ticket_id
@@ -29,7 +30,7 @@ async function lockedItem(client: PoolClient, id: string) {
     return result.rows[0];
 }
 function allowed(item: Record<string, unknown>) {
-  return !item.private && item.active && item.role === 'customer' && (item.requester_id === item.recipient_id || item.cc_allowed);
+  return !item.archived_at && !item.parent_archived && !item.private && item.active && item.role === 'customer' && (item.requester_id === item.recipient_id || item.cc_allowed);
 }
 export async function dispatchMail(id: string, transport: MailTransport = sendProviderMail) {
   const lease = randomUUID();
@@ -50,7 +51,7 @@ export async function dispatchMail(id: string, transport: MailTransport = sendPr
       validateOrigin(process.env.APP_ORIGIN || null);
       const files = await client.query(`SELECT a.id,a.filename FROM attachments a JOIN messages m
         ON m.tenant_id=a.tenant_id AND m.ticket_id=a.ticket_id AND m.id=a.message_id
-        WHERE a.tenant_id=$1 AND a.ticket_id=$2 AND a.message_id=$3 AND NOT m.private ORDER BY a.id`, [item.tenant_id, item.ticket_id, item.message_id]);
+        WHERE a.tenant_id=$1 AND a.ticket_id=$2 AND a.message_id=$3 AND a.archived_at IS NULL AND NOT m.private ORDER BY a.id`, [item.tenant_id, item.ticket_id, item.message_id]);
       const links = files.rows.map(file => `${file.filename}: ${process.env.APP_ORIGIN}/api/files/${file.id}`);
       const body = `${item.body}\n\nFiles and conversation (sign in required): ${process.env.APP_ORIGIN}/tickets/${item.ticket_id}${links.length ? '\n' + links.join('\n') : ''}`;
       const domain = process.env.RESEND_RECEIVING_DOMAIN;

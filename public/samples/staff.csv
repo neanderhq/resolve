@@ -1,0 +1,3 @@
+name,email,role
+Example Agent,agent-import@example.invalid,agent
+Example Manager,manager-import@example.invalid,manager

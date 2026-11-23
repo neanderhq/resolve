@@ -107,10 +107,12 @@ export async function receiveWebhook(raw: string, headers: Headers, retrieve: (i
     let ticket;
     if (route) {
       ticket = (await client.query('SELECT * FROM tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [tenant, route.ticket_id])).rows[0];
+      if (ticket?.archived_at) reason = 'Archived conversations require staff review; email does not restore them.';
       const cc = user && (await client.query('SELECT 1 FROM ticket_cc cc JOIN ticket_user_grants g USING(tenant_id,ticket_id,user_id) WHERE cc.tenant_id=$1 AND cc.ticket_id=$2 AND cc.user_id=$3', [tenant, route.ticket_id, user.id])).rowCount;
       if (!ticket || !user || route.recipient_id !== user.id || (ticket.requester_id !== user.id && !cc)) reason = 'Sender is not authorized for this reply route.';
       if (ticket?.merged_into && !reason) {
         ticket = (await client.query('SELECT * FROM tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [tenant, ticket.merged_into])).rows[0];
+        if (ticket?.archived_at) reason = 'Archived conversations require staff review; email does not restore them.';
         const primaryCc = ticket && (await client.query('SELECT 1 FROM ticket_cc cc JOIN ticket_user_grants g USING(tenant_id,ticket_id,user_id) WHERE cc.tenant_id=$1 AND cc.ticket_id=$2 AND cc.user_id=$3', [tenant, ticket.id, user.id])).rowCount;
         if (!ticket || ticket.merged_into || (ticket.requester_id !== user.id && !primaryCc)) reason = 'Sender is not authorized for the merged reply destination.';
       }

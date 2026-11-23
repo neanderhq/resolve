@@ -14,6 +14,7 @@ import { browserWorkspace } from './workspace-browser.mjs';
 import { browserCollaboration } from './collaboration-browser.mjs';
 import { browserSla } from './sla-browser.mjs';
 import { browserKnowledge } from './knowledge-browser.mjs';
+import { browserOperations } from './operations-browser.mjs';
 import project from '../project.json' with { type:'json' };
 const image=process.env.NEANDER_TEMPLATE_IMAGE||'neander-app-starter:ci';
 const name='resolve-check-'+randomUUID(),port=await freePort(),origin=`http://127.0.0.1:${port}`;
@@ -97,6 +98,9 @@ try {
   } else if(process.argv.includes('--collaboration-only')) {
     await browserCollaboration({ browser, fixture, origin });
     assert.deepEqual(errors,[]);
+  } else if(process.argv.includes('--operations-only')) {
+    await browserOperations({ browser, fixture, origin });
+    assert.deepEqual(errors,[]);
   } else if(process.argv.includes('--knowledge-only')) {
     await browserKnowledge({ browser, fixture, origin });
     assert.deepEqual(errors,[]);
@@ -175,6 +179,7 @@ try {
       await browserCollaboration({ browser, fixture, origin });
       await browserSla({ browser, fixture, origin, runJob:()=>JSON.parse(execFileSync('docker',['exec',name,'node','scripts/run-automation.mjs','--confirm-automation'],{encoding:'utf8'})) });
       await browserKnowledge({ browser, fixture, origin });
+      await browserOperations({ browser, fixture, origin });
       assert.deepEqual(errors,[]);
       console.log('PASS: built-container health/404/static assets, real Postgres sign-in/intake/replies/notes/resolve/reopen, server isolation, origin checks, session revocation, restart persistence and responsive Chromium smoke. Email delivery simulated separately; no live provider, managed preview or actual phone certified.');
     }

@@ -4,12 +4,12 @@ import { refreshSla, type PolicyRecord } from './sla.ts';
 
 export async function runAutomation(limit = 100) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error('Choose an automation batch size from 1 to 1000.');
-  const candidates = (await database().query<{ tenant_id: string; id: string }>(`SELECT tenant_id,id FROM tickets WHERE merged_into IS NULL AND status NOT IN ('closed')
+  const candidates = (await database().query<{ tenant_id: string; id: string }>(`SELECT tenant_id,id FROM tickets WHERE archived_at IS NULL AND merged_into IS NULL AND status NOT IN ('closed')
     ORDER BY COALESCE((SELECT calculated_at FROM ticket_sla WHERE tenant_id=tickets.tenant_id AND ticket_id=tickets.id),'-infinity'::timestamptz),id LIMIT $1`, [limit])).rows;
   let actions = 0;
   for (const candidate of candidates) actions += await transaction(async client => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,74283201))', [candidate.tenant_id]);
-    const ticket = (await client.query<{ id: string; status: string; priority: string; group_id: string | null; assignee_id: string | null; merged_into: string | null }>('SELECT id,status,priority,group_id,assignee_id,merged_into FROM tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [candidate.tenant_id, candidate.id])).rows[0];
+    const ticket = (await client.query<{ id: string; status: string; priority: string; group_id: string | null; assignee_id: string | null; merged_into: string | null }>('SELECT id,status,priority,group_id,assignee_id,merged_into FROM tickets WHERE tenant_id=$1 AND id=$2 AND archived_at IS NULL FOR UPDATE', [candidate.tenant_id, candidate.id])).rows[0];
     if (!ticket || ticket.merged_into || ticket.status === 'closed') return 0;
     const tenant = candidate.tenant_id;
     let state = await refreshSla(client, tenant, ticket.id);

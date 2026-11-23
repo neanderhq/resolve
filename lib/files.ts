@@ -17,7 +17,7 @@ export function validateFile(file: SafeFile) {
   return createHash('sha256').update(file.content).digest('hex');
 }
 export async function storeFile(client: PoolClient, tenant: string, ticket: string, message: string, author: string, id: string, file: SafeFile) {
-  const destination = (await client.query('SELECT merged_into FROM tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [tenant, ticket])).rows[0];
+  const destination = (await client.query('SELECT merged_into FROM tickets WHERE tenant_id=$1 AND id=$2 AND archived_at IS NULL FOR UPDATE', [tenant, ticket])).rows[0];
   if (!destination) throw new AppError('Ticket not found.', 404);
   writableTicket(destination);
   const checksum = validateFile(file);
@@ -51,7 +51,7 @@ export async function downloadFile(session: string | undefined, id: string) {
     const user = await authorized(client, session);
     const file = (await client.query(`SELECT a.*,m.private FROM attachments a JOIN messages m
       ON m.tenant_id=a.tenant_id AND m.ticket_id=a.ticket_id AND m.id=a.message_id WHERE a.tenant_id=$1 AND a.id=$2`, [user.tenant_id, uuid(id)])).rows[0];
-    if (!file || (file.private && user.role === 'customer')) throw new AppError('File not found.', 404);
+    if (!file || file.archived_at || (file.private && user.role === 'customer')) throw new AppError('File not found.', 404);
     await accessibleTicket(client, user, file.ticket_id);
     return { filename: file.filename as string, content: file.content as Buffer };
   });

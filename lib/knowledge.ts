@@ -5,6 +5,7 @@ import { transaction } from './db.ts';
 import { authorized } from './resolve.ts';
 import { AppError, text, uuid, workspace } from './security.ts';
 import { articleFields, articleVersion } from './knowledge-rules.ts';
+import { auditEvent } from './reports.ts';
 
 export type Article = { id: string; title: string; body: string; category_id: string; owner_id: string; visibility: string; status: string; version: number; updated_at: Date };
 type Revision = Article & { actor_id: string; restored_from: number | null; created_at: Date };
@@ -24,6 +25,7 @@ export async function mutateKnowledge(client: PoolClient, user: Actor, operation
   if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
   if (operation === 'knowledge-category') {
     await client.query('INSERT INTO help_categories(id,tenant_id,name) VALUES($1,$2,$3)', [randomUUID(), user.tenant_id, text(input.name, 'Category', 100)]);
+    await auditEvent(client, user, 'knowledge-category', null);
     return '/manage/knowledge';
   }
   if (!['knowledge-save', 'knowledge-restore'].includes(operation)) throw new AppError('Unknown knowledge action.', 404);
@@ -46,6 +48,7 @@ export async function mutateKnowledge(client: PoolClient, user: Actor, operation
     else await client.query('INSERT INTO help_articles(id,tenant_id,title,body,visibility,status,category_id,owner_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)', [id, user.tenant_id, fields.title, fields.body, fields.visibility, fields.status, category, owner]);
     await revision(client, user, id);
   }
+  await auditEvent(client, user, operation, id, { revision: input.revision ?? null });
   return `/manage/knowledge/${id}`;
 }
 export async function knowledgeEditorData(session: string | undefined, id?: string) {

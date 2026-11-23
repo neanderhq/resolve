@@ -10,12 +10,13 @@ import { compatibleAccess, mentionIds, writableTicket } from './collaboration.ts
 import { refreshSla, saveSlaPolicy, type PolicyRecord } from './sla.ts';
 import { mutateKnowledge } from './knowledge.ts';
 import { answerSatisfaction, inviteSatisfaction, ticketSatisfaction } from './satisfaction.ts';
+import { mutateOperations } from './operations.ts';
 
 export type Ticket = { id: string; number: string; subject: string; status: string; priority: string; requester_id: string; organization_id: string | null; group_id: string | null; assignee_id: string | null; requester: string; organization: string | null; group_name: string | null; assignee: string | null; updated_at: Date; created_at: Date; version: number; resolution_details: string; resolved_at: Date | null; closed_at: Date | null; followup_of: string | null; category: string; product: string; tags: string[]; channel: string; merged_into: string | null; support_tier: string };
 export type Message = { id: string; ticket_id: string; author_id: string; body: string; private: boolean; author: string; role: string; created_at: Date };
 export type Contact = { id: string; name: string; email: string; role: string; organization_id: string | null; organization: string | null; active: boolean };
 export type Named = { id: string; name: string };
-const visibility = `($2::text='admin'
+export const visibility = `t.archived_at IS NULL AND NOT EXISTS(SELECT 1 FROM tickets parent WHERE parent.tenant_id=t.tenant_id AND parent.id=t.merged_into AND parent.archived_at IS NOT NULL) AND ($2::text='admin'
   OR EXISTS(SELECT 1 FROM ticket_user_grants p WHERE p.tenant_id=t.tenant_id AND p.ticket_id=t.id AND p.user_id=$3)
   OR ($2::text IN ('manager','agent') AND EXISTS(SELECT 1 FROM group_members gm WHERE gm.tenant_id=t.tenant_id AND gm.group_id=t.group_id AND gm.user_id=$3))
   OR ($2::text='customer' AND (t.requester_id=$3 OR EXISTS(SELECT 1 FROM ticket_organization_grants p WHERE p.tenant_id=t.tenant_id AND p.ticket_id=t.id AND p.organization_id=$4))))`;
@@ -24,7 +25,7 @@ const ticketSelect = `SELECT t.*,u.name requester,o.name organization,g.name gro
   LEFT JOIN organizations o ON o.tenant_id=t.tenant_id AND o.id=t.organization_id
   LEFT JOIN groups g ON g.tenant_id=t.tenant_id AND g.id=t.group_id
   LEFT JOIN users a ON a.tenant_id=t.tenant_id AND a.id=t.assignee_id`;
-const scope = (user: Actor) => [user.tenant_id, user.role, user.id, user.organization_id];
+export const scope = (user: Actor) => [user.tenant_id, user.role, user.id, user.organization_id];
 
 export async function authorized(client: PoolClient, session: string | undefined, write = false) {
   if (session) await client.query(`SELECT ${write ? 'pg_advisory_xact_lock' : 'pg_advisory_xact_lock_shared'}(hashtextextended(tenant_id::text,74283201)) FROM sessions WHERE token_hash=$1`, [digest(session)]);
@@ -148,7 +149,7 @@ export async function ticketData(session: string | undefined, id: string) {
     const drafts = (await client.query<{ kind: string; body: string; version: number; base_version: number; mentions: string[] }>(`SELECT kind,body,version,base_version,CASE WHEN $4::text='customer' THEN '{}'::uuid[] ELSE mentions END mentions FROM ticket_drafts WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3 AND ($4::text<>'customer' OR kind='reply')`, [user.tenant_id, ticket.id, user.id, user.role])).rows;
     const files = (await client.query<{ id: string; message_id: string; filename: string }>(`SELECT a.id,a.message_id,a.filename FROM attachments a
       JOIN messages m ON m.tenant_id=a.tenant_id AND m.ticket_id=a.ticket_id AND m.id=a.message_id
-      WHERE a.tenant_id=$1 AND a.ticket_id=ANY($2::uuid[]) AND ($3::text<>'customer' OR NOT m.private) ORDER BY a.created_at`, [user.tenant_id, sources, user.role])).rows;
+      WHERE a.tenant_id=$1 AND a.archived_at IS NULL AND a.ticket_id=ANY($2::uuid[]) AND ($3::text<>'customer' OR NOT m.private) ORDER BY a.created_at`, [user.tenant_id, sources, user.role])).rows;
     const recipients = user.role === 'customer' ? [] : (await client.query<{ id: string; name: string; email: string; kind: string }>(`SELECT u.id,u.name,u.email,CASE WHEN u.id=t.requester_id THEN 'To' ELSE 'CC' END kind
       FROM tickets t JOIN users u ON u.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.id=$2 AND u.active AND u.role='customer'
       AND (u.id=t.requester_id OR (EXISTS(SELECT 1 FROM ticket_cc cc WHERE cc.tenant_id=t.tenant_id AND cc.ticket_id=t.id AND cc.user_id=u.id)
@@ -219,6 +220,7 @@ export async function mutate(session: string | undefined, operation: string, inp
   await rateLimit(`${operation === 'presence' ? 'presence' : 'write'}:${authenticated.tenant_id}:${authenticated.id}`, 120);
   return transaction(async client => {
     const user = await authorized(client, session, true);
+    if (operation.startsWith('ops-')) return mutateOperations(client, user, operation, input);
     if (operation.startsWith('knowledge-')) return mutateKnowledge(client, user, operation, input);
     if (operation === 'satisfaction-answer') return answerSatisfaction(client, user, input);
     if (operation === 'sla-policy') {
@@ -489,6 +491,9 @@ export async function mutate(session: string | undefined, operation: string, inp
       admin(user);
       const target = uuid(input.id);
       if (target === user.id) throw new AppError('You cannot deactivate your own account.');
+      const ownsWork = await client.query(`SELECT 1 FROM users u WHERE u.tenant_id=$1 AND u.id=$2 AND u.role<>'customer' AND
+        (EXISTS(SELECT 1 FROM tickets WHERE tenant_id=$1 AND assignee_id=$2) OR EXISTS(SELECT 1 FROM help_articles WHERE tenant_id=$1 AND owner_id=$2))`, [user.tenant_id, target]);
+      if (ownsWork.rowCount) throw new AppError('Use Operations & audit → Departing staff to reassign owned work before deactivating this account.', 409);
       const updated = await client.query('UPDATE users SET active=false WHERE tenant_id=$1 AND id=$2', [user.tenant_id, target]);
       if (!updated.rowCount) throw new AppError('Contact not found.', 404);
       await client.query('UPDATE sessions SET revoked_at=now() WHERE tenant_id=$1 AND user_id=$2', [user.tenant_id, target]);

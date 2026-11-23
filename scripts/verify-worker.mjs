@@ -70,7 +70,7 @@ try {
     GRANT USAGE ON SCHEMA public TO resolve_mail_worker;
     GRANT SELECT ON mail_outbox,tickets,messages,ticket_cc,ticket_user_grants,mail_reply_routes,mail_events TO resolve_mail_worker;
     GRANT SELECT(id,tenant_id,email,active,role) ON users TO resolve_mail_worker;
-    GRANT SELECT(id,tenant_id,ticket_id,message_id,filename) ON attachments TO resolve_mail_worker;
+    GRANT SELECT(id,tenant_id,ticket_id,message_id,filename,archived_at) ON attachments TO resolve_mail_worker;
     GRANT UPDATE ON mail_outbox TO resolve_mail_worker;
     GRANT INSERT,UPDATE ON mail_reply_routes TO resolve_mail_worker`);
   const permissions = (await database().query(`SELECT has_table_privilege('resolve_mail_worker','recovery_tokens','SELECT') recovery,
