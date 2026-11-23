@@ -1,5 +1,85 @@
 # Resolve phase-one security handover
 
+## Current local SLA checkpoint — 2026-11-23
+
+The saved SLA/automation migrations 007/008, worker/runtime changes and all other
+uncommitted work are preserved. This bounded worker changed regression coverage
+and evidence only, with no Git/PR/publication mutations. The broader user-approved
+continuation and later product sections belong to the coordinating workflow;
+older stopping notes below are historical, not a new restriction on that scope.
+
+- Merge-note assertions target persisted `article.message` records and still
+  require exactly one note. The other matching textarea was saved personal canned
+  text, not a revived sent draft (R-030). Saved canned text, private attachment
+  access, customer exclusions, read-only secondaries and duplicate checks remain.
+- Sent-draft resurrection was not reproduced (R-031). The existing composer
+  removes its tab entry before confirmed navigation; no application cleanup
+  change was necessary. Public/private account drafts, tab recovery, editor body
+  and mentions remain empty after success, away/back navigation and reload.
+  PostgreSQL separately verifies deletion after fresh reads/sign-in/replay, with
+  one message, submission and notification for each kind.
+- Lost save/send responses still recover original payloads/keys across reload
+  and session expiry. An unsent edit survives reload but cannot change an
+  unconfirmed send; explicit original-text restore and re-login safely recover
+  its result without another draft save. In-flight editing stays disabled.
+  Existing public retry checks still prove one recovered document GET/200,
+  one message/submission and one queued item per authorized To/CC recipient;
+  changed-payload key reuse is rejected. R-028's saved assignment wait passes
+  with response/navigation/UI/database assertions in the full suite.
+
+All required local commands exited **0**:
+
+```sh
+pnpm verify
+pnpm test:phase
+docker build -f .neander/Dockerfile -t resolve:sla-checkpoint-20261123 .
+NEANDER_TEMPLATE_IMAGE=resolve:sla-checkpoint-20261123 python3 scripts/test_entrypoint.py
+NEANDER_TEMPLATE_IMAGE=resolve:sla-checkpoint-20261123 pnpm test:worker
+NEANDER_TEMPLATE_IMAGE=resolve:sla-checkpoint-20261123 pnpm test:production
+```
+
+Verify passed types/lint/**29 Node tests/7 policy tests/build**; phase passed
+**29/29**, including **6 SLA/automation** cases; entrypoint passed **1/1**.
+Packaged mail-worker crash/restart/replay/revocation/protected-file checks and the
+**full default Chromium suite** passed, including the SLA journey. No focused
+flag substituted for the full run. Exact logs are under
+`artifacts/sla-checkpoint-20261123/` as `verify.log`, `phase.log`, `image-build.log`,
+`entrypoint.log`, `worker.log`, and `production.log`; `baseline-production.log`
+records the earlier passing full baseline on `resolve:sla-ui-check`.
+
+Fresh image:
+`sha256:30e5cd7e229b73a3c1f4aa969e4f55964f1edf7b06593d3123a353aae36a2c1c`.
+The application/worker run pinned Node **24.22.3** and build with pnpm **11.18.0**;
+the direct image runtime query returned `v24.22.3`. Host Node **24.4.1** /
+pnpm **11.18.0** checks are supplementary. No retry of the locked host runtime
+installation was made. Tests use disposable PostgreSQL and synthetic provider
+responses, not customer data or live inbox delivery. No new CI result is claimed.
+
+SLA rules remain those in README: target **business minutes** by priority/tier/
+group, IANA-zone calendars/holidays, pending-customer pauses, preserved elapsed
+time/breaches on changes/reopen, and first **human public** reply only. Opt-in
+automation routes active agents round robin and escalates once; follow-up and
+closure-review notices use **wall-clock minutes**, stay private and never close
+a ticket or email a customer automatically. No live scheduler was provisioned.
+
+**Next owner actions / separate acceptance gates:**
+
+- Parent: use Neander's **managed preview tool** for a desktop HTTP/rendered smoke
+  check against this chat's current app. Launch command `pnpm dev`, cwd
+  `/Users/alireza/neander-projects/resolve-neander-worktrees/solace-minted-quiver`,
+  expected local URL `http://127.0.0.1:3000`. This worker did not start a preview.
+  Platform owner supplies the approved database, explicit migrations/role access
+  and exact APP_ORIGIN; Neander supplies its real managed browser URL.
+- Parent/platform: use the approved configuration the user reports already
+  available in Neander to verify sender/inbound routing, provider/webhook secrets,
+  controlled inboxes and scheduler identity/cadence for live email/recovery/
+  automation; follow `live-verification-access.md`. This worker did not inspect
+  platform secrets or attempt live runs; local-only evidence does not establish
+  missing credentials. Do not provision or spend without approval or log secrets.
+- Maintainer/owner: later product scope, coherent commits/review/CI and authorized
+  publication remain outside this delegated operation. Published URL, Neander
+  account email and actual-phone evidence were not obtained or invented.
+
 ## Follow-on slice — 2026-11-22
 
 Current branch: `neander/lifecycle-collaboration-email`, stacked above PR #2's

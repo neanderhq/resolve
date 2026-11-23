@@ -12,7 +12,8 @@ try {
   }
   if (!ready) throw new Error('Isolated Postgres did not become ready.');
   const port = JSON.parse(execFileSync('docker', ['inspect', name], { encoding: 'utf8' }))[0].NetworkSettings.Ports['5432/tcp'][0].HostPort;
-  const result = spawnSync(process.execPath, ['--test', '--test-concurrency=1', 'tests/phase.integration.mjs'], { stdio: 'inherit', env: { ...process.env, DATABASE_URL: `postgres://postgres:${password}@127.0.0.1:${port}/resolve_synthetic`, RESOLVE_ISOLATED_TEST: '1', APP_ORIGIN: 'https://resolve.example.invalid', RESEND_API_KEY: '', EMAIL_FROM: '' } });
+  const targets = process.argv.includes('--sla-only') ? ['tests/sla.integration.mjs'] : ['tests/phase.integration.mjs', 'tests/sla.integration.mjs'];
+  const result = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...targets], { stdio: 'inherit', env: { ...process.env, DATABASE_URL: `postgres://postgres:${password}@127.0.0.1:${port}/resolve_synthetic`, RESOLVE_ISOLATED_TEST: '1', APP_ORIGIN: 'https://resolve.example.invalid', RESEND_API_KEY: '', EMAIL_FROM: '' } });
   if (result.status !== 0) process.exitCode = 1;
 } catch { console.error('Resolve phase verification could not complete. Check Docker and the test output; credentials are not logged.'); process.exitCode = 1; }
 finally {

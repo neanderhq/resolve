@@ -20,9 +20,9 @@ export async function browserWorkspace({ browser, fixture, origin }) {
   }
   async function create(channel) {
     await page.goto(origin + '/tickets/new');
-    await page.getByLabel('Customer', { exact: true }).selectOption(fixture.users.customer.id);
-    await page.getByLabel('Group', { exact: true }).selectOption(fixture.groups.cedar);
-    await page.getByLabel('Intake channel', { exact: true }).selectOption(channel);
+    await page.getByRole('combobox', { name: 'Customer', exact: true }).selectOption(fixture.users.customer.id);
+    await page.getByRole('combobox', { name: 'Group', exact: true }).selectOption(fixture.groups.cedar);
+    await page.getByRole('combobox', { name: 'Intake channel', exact: true }).selectOption(channel);
     await page.getByLabel('Subject', { exact: true }).fill(marker + ' ' + channel);
     await page.getByLabel('Category', { exact: true }).fill(marker);
     await page.getByLabel('Product', { exact: true }).fill('Portal');
@@ -42,8 +42,8 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     assert.equal(await page.locator('.ticket-row').count(), 2);
     await page.getByLabel('Product', { exact: true }).fill('Portal');
     await page.getByLabel('Tags (comma separated, matches all)', { exact: true }).fill('setup, review');
-    await page.getByLabel('Intake channel', { exact: true }).selectOption('phone');
-    await page.getByLabel('Sort by', { exact: true }).selectOption('priority_desc');
+    await page.getByRole('combobox', { name: 'Intake channel', exact: true }).selectOption('phone');
+    await page.getByRole('combobox', { name: 'Sort by', exact: true }).selectOption('priority_desc');
     await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
     await page.waitForURL(/channel=phone/);
     assert.equal(await page.locator('.ticket-row').count(), 1);
@@ -61,7 +61,7 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     await filter();
     await page.getByRole('checkbox', { name: 'Select all tickets on this page', exact: true }).check();
     await page.getByText('Update selected tickets (2)', { exact: true }).click();
-    await page.getByLabel('New priority', { exact: true }).selectOption('urgent');
+    await page.getByRole('combobox', { name: 'New priority', exact: true }).selectOption('urgent');
     await page.getByRole('button', { name: 'Apply to 2 tickets', exact: true }).click();
     await page.waitForURL(origin + '/');
     const updated = (await database().query('SELECT id,priority FROM tickets WHERE tenant_id=$1 AND id=ANY($2::uuid[])', [fixture.businesses.cedar, [phone, walkUp]])).rows;

@@ -99,6 +99,25 @@ export async function draftRecoveryCases(fixture, sessions) {
   await mutate(again, 'reply', send); await mutate(again, 'reply', send);
   assert.equal((await ticketData(again, id)).drafts.length, 0);
   assert.equal((await database().query('SELECT count(*)::int count FROM messages WHERE ticket_id=$1 AND body=$2', [id, save.body])).rows[0].count, 1);
+  for (const kind of ['reply', 'note']) {
+    const ticketId = await create(), body = `Confirmed ${kind} draft stays deleted`;
+    const saved = { ...await input(ticketId), kind, body, draft_version: '0', draft_save_id: randomUUID(), mentions: JSON.stringify([fixture.users.manager.id]) };
+    await mutate(again, 'save-draft', saved);
+    assert.equal((await ticketData(again, ticketId)).drafts[0].body, body);
+    const sent = { ...saved, submission_id: randomUUID() }, redirect = await mutate(again, kind, sent);
+    await ticketData(again, id);
+    assert.deepEqual((await ticketData(again, ticketId)).drafts, []);
+    const reloaded = await signIn({ ...fixture.users.agent, password: fixture.password });
+    assert.deepEqual((await ticketData(reloaded, ticketId)).drafts, []);
+    assert.equal(await mutate(reloaded, kind, sent), redirect);
+    assert.deepEqual((await ticketData(reloaded, ticketId)).drafts, []);
+    assert.equal((await database().query('SELECT count(*)::int count FROM ticket_drafts WHERE ticket_id=$1 AND user_id=$2 AND kind=$3', [ticketId, fixture.users.agent.id, kind])).rows[0].count, 0);
+    const messages = (await database().query('SELECT id,private FROM messages WHERE ticket_id=$1 AND body=$2', [ticketId, body])).rows;
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].private, kind === 'note');
+    assert.equal((await database().query('SELECT count(*)::int count FROM ticket_submissions WHERE ticket_id=$1 AND submission_id=$2', [ticketId, sent.submission_id])).rows[0].count, 1);
+    assert.equal((await database().query('SELECT count(*)::int count FROM staff_notifications WHERE message_id=$1', [messages[0].id])).rows[0].count, 1);
+  }
   await database().query('DELETE FROM rate_limits');
 }
 export async function mergeCases(fixture, sessions) {

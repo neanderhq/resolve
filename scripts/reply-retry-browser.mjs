@@ -69,12 +69,14 @@ export async function browserReplyRetry({ page, fixture, origin }) {
     assert.deepEqual(documents, []);
     await editor.fill(body);
     const recoveredDocument = page.waitForResponse(response => response.request().isNavigationRequest() && response.request().resourceType() === 'document' && response.request().frame() === page.mainFrame());
-    await send.click();
-    const documentResponse = await recoveredDocument;
+    const [documentResponse] = await Promise.all([
+      recoveredDocument,
+      page.waitForNavigation({ waitUntil: 'load' }),
+      send.click(),
+    ]);
     assert.equal(documentResponse.status(), 200);
     assert.equal(documentResponse.url(), origin + redirect);
     await page.locator('article.message').getByText(body, { exact: true }).waitFor();
-    await page.waitForLoadState('networkidle');
     assert.equal(recoveredRedirect, redirect);
     assert.equal(sends.length, 2);
     assert.equal(sends[1], sends[0]);

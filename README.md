@@ -113,6 +113,45 @@ payloads are not rewritten. Only validated UTF-8 `.txt` files (256 KiB each;
 five/message; 100/ticket) are supported; broader file types remain out of scope
 for this backend checkpoint, not accepted as complete product coverage.
 
+## SLA policies and local automation
+
+Review and explicitly apply additive migrations `007_sla.sql` and
+`008_automation.sql` with `pnpm db:migrate` before using this slice. Existing
+accounts, tickets and messages are retained. Administrators open **People &
+teams → SLA policies & local automation** to configure targets and calendars;
+the ticket sidebar shows clocks, due times, permanent breaches and a support-tier
+editor. No contractual targets are silently assigned: an administrator supplies
+the first-human-response and resolution targets in **business minutes**.
+
+Policies match ticket priority, support tier and group. Group-specific matches
+win, then tier, then priority; equal matches use policy-ID order. Calendars use
+IANA time zones, Sunday-first weekly windows and dated local holidays, including
+daylight-saving transitions. Waiting for the customer pauses both clocks;
+resolution/closure stops them. Reopening resumes accumulated time without
+resetting the first human public reply or recorded breaches. Private notes,
+staff-recorded intake descriptions and automatic receipts are not human replies.
+Edits and reassignment apply the newly matching policy going forward, preserving
+earlier calendar snapshots. Without a replacement match an existing clock keeps
+its last policy. Existing known human replies are retained, but elapsed time and
+historical breaches before the first policy applies are not invented. Deadline
+forecasts are bounded to ten years and the ticket warns if a target exceeds that
+forecast.
+
+Automation is opt-in per policy. It routes previously unassigned tickets once
+to enabled **agent** accounts in a configured group using a persistent round-robin
+cursor, and can raise breached tickets to a configured priority once. Follow-up
+and closure-review delays are **wall-clock minutes**, producing private staff
+notices once per pending/resolved episode, not customer emails or automatic
+closure. Concurrent/repeated runs use transactional action keys; policies and
+ticket state are rechecked after routing/escalation. No scheduler is provisioned.
+
+Run a bounded batch of up to 100 tickets against the explicitly configured local
+database using `pnpm automation:run --confirm-automation`. In the approved image,
+the equivalent command in `/app` is
+`node scripts/run-automation.mjs --confirm-automation`. The optional Compose
+`tools` profile packages the same one-shot command, without a public dispatch
+endpoint or a scheduled service. No new provider secrets are needed.
+
 ## Checks
 
 ```sh
@@ -133,6 +172,20 @@ ticket flow. `test:phase` and `test:production` create and destroy their own Doc
 Postgres test containers, with generated synthetic credentials. Neither touches
 your configured database. Production tests run temporary test servers, not a
 managed preview. See [coverage](docs/testing.md). No live mail is used in tests.
+
+For only the immediate New Ticket subject regression, run
+`NEANDER_TEMPLATE_IMAGE=resolve:phase1 pnpm test:production --ticket-creation-only`
+after building that image. This verifies the submitted subject, one create request
+and exactly one persisted ticket in isolated Postgres. Omitting the flag retains
+the full production suite and all its existing assertions.
+
+`pnpm test:sla` runs only the SLA/automation integration cases in disposable
+Postgres; `node --test tests/sla.test.mjs` runs calendar/clock unit cases. The
+default `pnpm test:phase` also includes the SLA integration cases in their own
+isolated schema. For focused Chromium journeys after building the current image,
+use `NEANDER_TEMPLATE_IMAGE=resolve:phase1 pnpm test:production --sla-only` or
+`--ticket-assignment-only` for creation plus saved-assignment checks. The default
+production run includes the SLA browser journey as well as all prior journeys.
 
 Optional local role fixtures require a separate **empty localhost database named
 `resolve_synthetic`**, its configured `DATABASE_URL`, and `RESOLVE_ISOLATED_TEST=1`.

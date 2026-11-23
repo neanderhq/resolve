@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { readFile, readdir } from 'node:fs/promises';
+import { migrate } from '../scripts/migrate.mjs';
+import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
+import { closeDatabase, database, transaction } from '../lib/db.ts';
+import { signIn } from '../lib/auth.ts';
+import { mutate as submit, slaPolicyData, ticketData } from '../lib/resolve.ts';
+import { mutate } from './ticket-actions.mjs';
+import { refreshSla } from '../lib/sla.ts';
+import { runAutomation } from '../lib/automation.ts';
+import { receiveWebhook } from '../lib/mail-inbound.ts';
+import { signEvent } from './mail-cases.mjs';
+
+let fixture, sessions;
+const policyInput = { name: 'Synthetic SLA', priority: '*', tier: '', response_minutes: '60', resolution_minutes: '120', timezone: 'UTC', weekly: JSON.stringify(Array.from({ length: 7 }, () => [[0, 1440]])), holidays: '[]' };
+before(async () => {
+  requireIsolatedDatabase();
+  await database().query('CREATE SCHEMA sla_synthetic'); await closeDatabase();
+  const url = new URL(process.env.DATABASE_URL); url.searchParams.set('options', '-csearch_path=sla_synthetic'); process.env.DATABASE_URL = url.href;
+  await migrate(); await migrate(); fixture = await fixtures(); sessions = {};
+  for (const key of ['admin', 'agent', 'manager', 'customer', 'otherAdmin', 'otherAgent']) sessions[key] = await signIn({ ...fixture.users[key], password: fixture.password });
+});
+after(closeDatabase);
+
+test('additive SLA migrations preserve existing records and known human replies without guessing old clocks', async () => {
+  await transaction(async client => {
+    await client.query('CREATE SCHEMA sla_legacy');
+    await client.query('SET LOCAL search_path TO sla_legacy');
+    const files = (await readdir(new URL('../migrations/', import.meta.url))).filter(name => name.endsWith('.sql')).sort();
+    for (const name of files.filter(name => name < '007')) await client.query(await readFile(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+    const tenant = randomUUID(), customer = randomUUID(), staff = randomUUID(), ticket = randomUUID(), intake = randomUUID();
+    await client.query("INSERT INTO businesses(id,slug,name) VALUES($1,'legacy-sla','Legacy synthetic workspace')", [tenant]);
+    await client.query("INSERT INTO users(id,tenant_id,name,email,role) VALUES($1,$3,'Customer','customer@legacy.invalid','customer'),($2,$3,'Staff','staff@legacy.invalid','admin')", [customer, staff, tenant]);
+    await client.query("INSERT INTO tickets(id,tenant_id,requester_id,subject) VALUES($1,$3,$4,'Existing customer request'),($2,$3,$4,'Staff-recorded intake')", [ticket, intake, tenant, customer]);
+    for (const [destination, author, body, privateNote, time] of [[ticket, customer, 'Existing original request', false, '2026-11-20T09:00Z'], [ticket, staff, 'Existing private note', true, '2026-11-20T09:30Z'], [ticket, staff, 'Existing human response', false, '2026-11-20T10:00Z'], [intake, staff, 'Staff-recorded description, not response', false, '2026-11-20T09:00Z']]) await client.query('INSERT INTO messages(id,tenant_id,ticket_id,author_id,body,private,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)', [randomUUID(), tenant, destination, author, body, privateNote, time]);
+    const preserved = {};
+    for (const table of ['businesses', 'users', 'tickets', 'messages']) preserved[table] = (await client.query(`SELECT * FROM ${table} ORDER BY id`)).rows;
+    for (const name of files.filter(name => name >= '007')) await client.query(await readFile(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+    for (const table of Object.keys(preserved)) {
+      const current = (await client.query(`SELECT * FROM ${table} ORDER BY id`)).rows;
+      assert.deepEqual(current.map(record => Object.fromEntries(Object.keys(preserved[table][0]).map(key => [key, record[key]]))), preserved[table]);
+    }
+    const existing = await refreshSla(client, tenant, ticket);
+    assert.equal(existing.responseAt, '2026-11-20T10:00:00.000Z'); assert.equal(existing.resolutionElapsed, 0);
+    assert.equal((await refreshSla(client, tenant, intake)).responseAt, null);
+  });
+});
+
+test('SLA policy authorization, scope selection, durable clocks and exactly-once response', async () => {
+  for (const key of ['agent', 'manager', 'customer']) {
+    await assert.rejects(submit(sessions[key], 'sla-policy', policyInput), error => error.status === 403);
+    await assert.rejects(slaPolicyData(sessions[key]), error => error.status === 403);
+  }
+  await assert.rejects(submit(sessions.admin, 'sla-policy', { ...policyInput, group_id: fixture.groups.harbor }), error => error.status === 404);
+  await assert.rejects(submit(sessions.admin, 'sla-policy', { ...policyInput, route_group_id: fixture.groups.harbor }), error => error.status === 404);
+  await submit(sessions.admin, 'sla-policy', policyInput);
+  const policy = (await slaPolicyData(sessions.admin)).policies[0];
+  assert.equal((await slaPolicyData(sessions.otherAdmin)).policies.length, 0);
+  await assert.rejects(submit(sessions.otherAdmin, 'sla-policy', { ...policyInput, id: policy.id, version: 1 }), error => error.status === 404);
+  await assert.rejects(submit(sessions.admin, 'sla-policy', { ...policyInput, id: policy.id, version: 0 }), error => error.status === 409);
+  const path = await submit(sessions.customer, 'create-ticket', { subject: 'Synthetic SLA conversation', body: 'Customer needs help' });
+  const id = path.split('/').pop(), tenant = fixture.businesses.cedar;
+  assert.equal((await ticketData(sessions.customer, id)).sla.policy.id, policy.id);
+  await assert.rejects(ticketData(sessions.otherAgent, id), error => error.status === 404);
+  await mutate(sessions.admin, 'assign', { ticket_id: id, group_id: fixture.groups.cedar, assignee_id: fixture.users.agent.id, priority: 'normal' });
+  await mutate(sessions.agent, 'note', { ticket_id: id, body: 'Private notes do not stop response clocks.' });
+  await database().query('INSERT INTO messages(id,tenant_id,ticket_id,author_id,body) VALUES($1,$2,$3,$4,$5)', [randomUUID(), tenant, id, fixture.users.agent.id, 'Synthetic automatic receipt; never marked human.']);
+  assert.equal((await ticketData(sessions.agent, id)).sla.responseAt, null);
+  await mutate(sessions.customer, 'reply', { ticket_id: id, body: 'A customer reply is not a staff response.' });
+  assert.equal((await ticketData(sessions.customer, id)).sla.responseAt, null);
+  const submission = randomUUID();
+  await mutate(sessions.agent, 'reply', { ticket_id: id, submission_id: submission, body: 'First human public response.' });
+  const first = (await ticketData(sessions.agent, id)).sla;
+  assert.ok(first.responseAt);
+  await mutate(sessions.agent, 'reply', { ticket_id: id, submission_id: submission, body: 'First human public response.' });
+  assert.equal((await ticketData(sessions.agent, id)).sla.responseAt, first.responseAt);
+  assert.equal((await database().query('SELECT count(*)::int count FROM sla_events WHERE ticket_id=$1 AND human_response', [id])).rows[0].count, 1);
+  await mutate(sessions.agent, 'status', { ticket_id: id, status: 'pending_customer' });
+  const paused = (await ticketData(sessions.agent, id)).sla;
+  const future = await transaction(client => refreshSla(client, tenant, id, Date.now() + 86400000));
+  assert.equal(future.resolutionElapsed, paused.resolutionElapsed);
+  assert.equal(future.resolutionDue, null);
+  await mutate(sessions.customer, 'reply', { ticket_id: id, body: 'Customer resumes the paused conversation.' });
+  assert.equal((await ticketData(sessions.agent, id)).sla.paused, false);
+  await mutate(sessions.agent, 'status', { ticket_id: id, status: 'resolved' });
+  const resolved = (await ticketData(sessions.agent, id)).sla;
+  await mutate(sessions.agent, 'status', { ticket_id: id, status: 'open' });
+  const reopened = (await ticketData(sessions.agent, id)).sla;
+  assert.ok(reopened.resolutionElapsed >= resolved.resolutionElapsed);
+  assert.equal(reopened.responseAt, first.responseAt);
+  await submit(sessions.admin, 'sla-policy', { ...policyInput, name: 'Tier policy', tier: 'gold', priority: 'high', response_minutes: '15' });
+  await submit(sessions.admin, 'sla-policy', { ...policyInput, name: 'Group policy', group_id: fixture.groups.cedar, response_minutes: '30' });
+  let data = await ticketData(sessions.admin, id);
+  await submit(sessions.admin, 'sla-tier', { ticket_id: id, version: data.ticket.version, support_tier: 'gold' });
+  await mutate(sessions.admin, 'assign', { ticket_id: id, group_id: fixture.groups.cedar, priority: 'high' });
+  data = await ticketData(sessions.admin, id);
+  assert.equal(data.sla.policy.name, 'Group policy');
+  assert.ok(data.sla.resolutionElapsed >= reopened.resolutionElapsed);
+  await mutate(sessions.admin, 'assign', { ticket_id: id, group_id: '', priority: 'high' });
+  assert.equal((await ticketData(sessions.admin, id)).sla.policy.name, 'Tier policy');
+  await assert.rejects(submit(sessions.customer, 'sla-tier', { ticket_id: id, version: data.ticket.version, support_tier: 'gold' }), error => error.status === 403);
+  const staffCreated = (await submit(sessions.admin, 'create-ticket', { requester_id: fixture.users.customer.id, group_id: fixture.groups.cedar, subject: 'Synthetic staff intake is not a response', body: 'Staff recording the initial customer request.' })).split('/').pop();
+  assert.equal((await ticketData(sessions.admin, staffCreated)).sla.responseAt, null);
+});
+
+test('authorized inbound mail creates SLA history, resumes pending clocks, and suppresses automatic/replayed mail', async () => {
+  const names = ['RESEND_WEBHOOK_SECRET', 'RESEND_RECEIVING_DOMAIN', 'RESEND_INBOUND_ADDRESS', 'RESEND_INBOUND_TENANT_ID'];
+  const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  process.env.RESEND_WEBHOOK_SECRET = 'whsec_' + Buffer.alloc(32, 5).toString('base64');
+  process.env.RESEND_RECEIVING_DOMAIN = 'sla.example.invalid'; process.env.RESEND_INBOUND_ADDRESS = 'support@sla.example.invalid'; process.env.RESEND_INBOUND_TENANT_ID = fixture.businesses.cedar;
+  try {
+    let incoming = { id: randomUUID(), from: fixture.users.customer.email, to: ['support@sla.example.invalid'], subject: 'Synthetic inbound SLA', text: 'Authorized inbound request', headers: {}, authentication: { dmarc: 'pass' }, files: [] };
+    const deliver = async mail => {
+      const raw = JSON.stringify({ type: 'email.received', created_at: new Date().toISOString(), data: { email_id: mail.id } });
+      const headers = signEvent(raw, process.env.RESEND_WEBHOOK_SECRET);
+      return { result: await receiveWebhook(raw, headers, async () => mail), raw, headers };
+    };
+    const created = await deliver(incoming); assert.equal(created.result, 'imported');
+    const id = (await database().query('SELECT id FROM tickets WHERE subject=$1', [incoming.subject])).rows[0].id;
+    const initial = await ticketData(sessions.admin, id); assert.ok(initial.sla.policy); assert.equal(initial.sla.responseAt, null);
+    const route = 'a'.repeat(48);
+    await database().query('INSERT INTO mail_reply_routes(tenant_id,ticket_id,recipient_id,token) VALUES($1,$2,$3,$4)', [fixture.businesses.cedar, id, fixture.users.customer.id, route]);
+    await mutate(sessions.admin, 'status', { ticket_id: id, status: 'pending_customer' });
+    incoming = { ...incoming, id: randomUUID(), to: [`reply+${route}@sla.example.invalid`], text: 'Customer inbound resumes SLA' };
+    const reply = await deliver(incoming); assert.equal(reply.result, 'imported');
+    const resumed = await ticketData(sessions.admin, id); assert.equal(resumed.sla.paused, false); assert.equal(resumed.sla.responseAt, null);
+    const count = (await database().query('SELECT count(*)::int count FROM sla_events WHERE ticket_id=$1', [id])).rows[0].count;
+    assert.equal(await receiveWebhook(reply.raw, reply.headers, async () => assert.fail('Replay must not retrieve mail')), 'duplicate');
+    assert.equal((await deliver({ ...incoming, id: randomUUID(), headers: { 'auto-submitted': 'auto-replied' } })).result, 'suppressed-automatic');
+    assert.equal((await database().query('SELECT count(*)::int count FROM sla_events WHERE ticket_id=$1', [id])).rows[0].count, count);
+    assert.equal((await deliver({ ...incoming, id: randomUUID(), from: fixture.users.otherCustomer.email })).result, 'triage');
+    assert.equal((await ticketData(sessions.admin, id)).sla.responseAt, null);
+  } finally { for (const name of names) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; } }
+});
+
+test('local automation uses active-agent round robin, raises breached priority once and keeps reminders private and episode-safe', async () => {
+  const tenant = fixture.businesses.cedar, group = fixture.groups.cedar;
+  const settings = { ...policyInput, name: 'Synthetic automation', tier: 'automation', route_group_id: group, escalation_priority: 'urgent', followup_minutes: '1', closure_reminder_minutes: '1' };
+  await submit(sessions.admin, 'sla-policy', settings);
+  await submit(sessions.admin, 'sla-policy', { ...settings, name: 'Synthetic grouped automation', group_id: group });
+  await database().query('INSERT INTO group_members(tenant_id,group_id,user_id) VALUES($1,$2,$3)', [tenant, group, fixture.users.outsideAgent.id]);
+  const inactive = randomUUID();
+  await database().query("INSERT INTO users(id,tenant_id,name,email,role,active) VALUES($1,$2,'Inactive synthetic agent','inactive-route@example.invalid','agent',false)", [inactive, tenant]);
+  await database().query('INSERT INTO group_members(tenant_id,group_id,user_id) VALUES($1,$2,$3)', [tenant, group, inactive]);
+  const ids = [];
+  for (const subject of ['Synthetic route one', 'Synthetic route two']) {
+    const id = (await submit(sessions.customer, 'create-ticket', { subject, body: 'Route this synthetic customer request' })).split('/').pop();
+    const data = await ticketData(sessions.admin, id);
+    await submit(sessions.admin, 'sla-tier', { ticket_id: id, version: data.ticket.version, support_tier: 'automation' });
+    await database().query("UPDATE sla_events SET occurred_at=occurred_at-interval '3 hours' WHERE ticket_id=$1", [id]);
+    ids.push(id);
+  }
+  await Promise.all([runAutomation(), runAutomation()]);
+  const routed = (await database().query('SELECT id,group_id,assignee_id,priority FROM tickets WHERE id=ANY($1::uuid[]) ORDER BY id', [ids])).rows;
+  assert.equal(new Set(routed.map(ticket => ticket.assignee_id)).size, 2);
+  for (const ticket of routed) { assert.equal(ticket.group_id, group); assert.equal(ticket.priority, 'urgent'); assert.ok([fixture.users.agent.id, fixture.users.outsideAgent.id].includes(ticket.assignee_id)); }
+  assert.equal((await database().query('SELECT count(*)::int count FROM automation_actions WHERE ticket_id=ANY($1::uuid[])', [ids])).rows[0].count, 4);
+  await runAutomation();
+  assert.equal((await database().query('SELECT count(*)::int count FROM automation_actions WHERE ticket_id=ANY($1::uuid[])', [ids])).rows[0].count, 4);
+  const id = ids[0];
+  await mutate(sessions.admin, 'status', { ticket_id: id, status: 'pending_customer' });
+  await database().query("UPDATE sla_events SET occurred_at=occurred_at-interval '2 minutes' WHERE id=(SELECT max(id) FROM sla_events WHERE ticket_id=$1)", [id]);
+  await Promise.all([runAutomation(), runAutomation()]);
+  assert.equal((await database().query("SELECT count(*)::int count FROM automation_actions WHERE ticket_id=$1 AND kind='followup'", [id])).rows[0].count, 1);
+  await mutate(sessions.admin, 'status', { ticket_id: id, status: 'resolved' });
+  await database().query("UPDATE sla_events SET occurred_at=occurred_at-interval '1 minute' WHERE id=(SELECT max(id) FROM sla_events WHERE ticket_id=$1)", [id]);
+  await runAutomation(); await runAutomation();
+  assert.equal((await database().query("SELECT count(*)::int count FROM automation_actions WHERE ticket_id=$1 AND kind='closure-reminder'", [id])).rows[0].count, 1);
+  assert.equal((await ticketData(sessions.customer, id)).automation.length, 0);
+  assert.ok((await ticketData(sessions.agent, id)).automation.length > 0);
+  await assert.rejects(ticketData(sessions.otherAgent, id), error => error.status === 404);
+  await mutate(sessions.admin, 'status', { ticket_id: id, status: 'open' });
+  await mutate(sessions.admin, 'status', { ticket_id: id, status: 'pending_customer' });
+  await database().query("UPDATE sla_events SET occurred_at=occurred_at-interval '2 minutes' WHERE id=(SELECT max(id) FROM sla_events WHERE ticket_id=$1)", [id]);
+  await runAutomation();
+  assert.equal((await database().query("SELECT count(*)::int count FROM automation_actions WHERE ticket_id=$1 AND kind='followup'", [id])).rows[0].count, 2);
+  await mutate(sessions.admin, 'status', { ticket_id: id, status: 'open' });
+  await runAutomation();
+  assert.equal((await database().query("SELECT count(*)::int count FROM automation_actions WHERE ticket_id=$1 AND kind='followup'", [id])).rows[0].count, 2);
+  const denied = spawnSync(process.execPath, ['scripts/run-automation.mjs'], { encoding: 'utf8' });
+  assert.equal(denied.status, 1); assert.match(denied.stderr, /Explicit --confirm-automation/);
+  const confirmed = spawnSync(process.execPath, ['scripts/run-automation.mjs', '--confirm-automation'], { encoding: 'utf8' });
+  assert.equal(confirmed.status, 0); assert.ok(JSON.parse(confirmed.stdout).processed > 0);
+});
+
+test('breaches are permanent and duplicate-safe after policy relaxation, restart and replay', async () => {
+  const path = await submit(sessions.customer, 'create-ticket', { subject: 'Synthetic overdue SLA', body: 'Customer needs help' });
+  const id = path.split('/').pop(), tenant = fixture.businesses.cedar;
+  const origin = Date.now() - 3 * 3600000;
+  await database().query('UPDATE sla_events SET occurred_at=$1 WHERE tenant_id=$2 AND ticket_id=$3', [new Date(origin), tenant, id]);
+  const breached = (await ticketData(sessions.admin, id)).sla;
+  assert.equal(breached.breaches.length, 2);
+  const policy = (await slaPolicyData(sessions.admin)).policies.find(item => item.name === policyInput.name);
+  await submit(sessions.admin, 'sla-policy', { ...policyInput, id: policy.id, version: policy.version, response_minutes: '480', resolution_minutes: '960' });
+  await mutate(sessions.admin, 'assign', { ticket_id: id, priority: 'urgent', group_id: '' });
+  await mutate(sessions.admin, 'status', { ticket_id: id, status: 'resolved' });
+  await mutate(sessions.admin, 'status', { ticket_id: id, status: 'open' });
+  await closeDatabase();
+  const replayed = (await ticketData(sessions.admin, id)).sla;
+  assert.deepEqual(replayed.breaches, breached.breaches);
+  assert.ok(replayed.resolutionElapsed >= breached.resolutionElapsed);
+  assert.equal((await database().query('SELECT count(*)::int count FROM sla_breaches WHERE ticket_id=$1', [id])).rows[0].count, 2);
+  await ticketData(sessions.admin, id);
+  assert.equal((await database().query('SELECT count(*)::int count FROM sla_breaches WHERE ticket_id=$1', [id])).rows[0].count, 2);
+});
+
+test('automation rechecks the policy after escalation instead of issuing a stale follow-up', async () => {
+  await submit(sessions.admin, 'sla-policy', { ...policyInput, name: 'Synthetic normal escalation', tier: 'stale-rules', priority: 'normal', response_minutes: '1', resolution_minutes: '2', escalation_priority: 'urgent', followup_minutes: '1' });
+  await submit(sessions.admin, 'sla-policy', { ...policyInput, name: 'Synthetic urgent policy without reminders', tier: 'stale-rules', priority: 'urgent' });
+  const id = (await submit(sessions.customer, 'create-ticket', { subject: 'Synthetic stale rule prevention', body: 'Customer request' })).split('/').pop();
+  const data = await ticketData(sessions.admin, id);
+  await submit(sessions.admin, 'sla-tier', { ticket_id: id, version: data.ticket.version, support_tier: 'stale-rules' });
+  await database().query("UPDATE sla_events SET occurred_at=occurred_at-interval '10 minutes' WHERE ticket_id=$1", [id]);
+  await mutate(sessions.admin, 'status', { ticket_id: id, status: 'pending_customer' });
+  await database().query("UPDATE sla_events SET occurred_at=occurred_at-interval '2 minutes' WHERE id=(SELECT max(id) FROM sla_events WHERE ticket_id=$1)", [id]);
+  await runAutomation(); await runAutomation();
+  assert.equal((await ticketData(sessions.admin, id)).ticket.priority, 'urgent');
+  assert.equal((await database().query("SELECT count(*)::int count FROM automation_actions WHERE ticket_id=$1 AND kind='escalation'", [id])).rows[0].count, 1);
+  assert.equal((await database().query("SELECT count(*)::int count FROM automation_actions WHERE ticket_id=$1 AND kind='followup'", [id])).rows[0].count, 0);
+});

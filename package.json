@@ -17,6 +17,8 @@
     "verify": "pnpm check && pnpm lint && pnpm test && pnpm test:policy && pnpm build",
     "test:production": "node scripts/verify-production.mjs",
     "test:phase": "node scripts/verify-phase.mjs",
+    "test:sla": "node scripts/verify-phase.mjs --sla-only",
+    "automation:run": "node --env-file-if-exists=.env.local scripts/run-automation.mjs",
     "test:worker": "node scripts/verify-worker.mjs",
     "db:migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
     "db:bootstrap": "node --env-file-if-exists=.env.local scripts/bootstrap.mjs",

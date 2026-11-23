@@ -2,7 +2,22 @@
 
 Source: the complete user-supplied “Pasted text.txt” attached as text in the
 2026-11-22 handoff, preserved below. It is available, not a missing dependency.
-Latest scoped instruction: group 1 backend/runtime only on the clean selected
+Latest continuation (2026-11-23): the user authorizes completing the remaining
+agreed scope, superseding older no-expansion/no-commit stopping notes. This
+delegated operation is bounded to the saved SLA/automation checkpoint, persisted
+merge-note assertions, sent-draft/recovery investigation and full local checks.
+The worker must preserve all saved migrations/runtime changes and leave Git/PR
+mutations, later feature sections and publication to the coordinating workflow.
+Earlier scoped instruction (2026-11-23): finish the saved SLA/automation checkpoint
+above `6f92405`, fix the concrete Holidays browser failure without weakening
+assertions, review related correctness, and verify locally. No knowledge-base or
+satisfaction expansion, runtime reinstall, commit, push or shell-started preview.
+Earlier scoped instruction (2026-11-23): diagnose and fix the immediate New Ticket
+subject-clearing report at clean PR #3 head `6f92405`; reproduce with production
+Chromium and verify immediate typing preserves the subject and creates exactly
+one ticket. Keep existing assertions and runtime/setup; no SLA work, commit,
+push or shell-started preview. The broader attached requirements remain below.
+Earlier scoped instruction: group 1 backend/runtime only on the clean selected
 PR #3 branch after `5a1ebddab567c23d12619ccceb7365d1259a26ef`: package and test
 the worker, protected incoming/outgoing files and synthetic mail robustness.
 No UI/group-2 expansion, commit, push, merge, provisioning or spend. Preserve the
@@ -25,6 +40,167 @@ dependency; **Not run** = not executed or not yet implemented. Source inspection
 is not test evidence. The historical automated permission results below apply only
 to the named GitHub revision; historical local reports do not certify changed code
 or live environments.
+
+## Completed local SLA/merge-draft checkpoint — 2026-11-23
+
+This section supersedes the earlier local-checkpoint limitations below, not the
+remaining live, managed-preview, publication or actual-phone gates. All preserved
+SLA/automation source, additive migrations 007/008, runtime packaging and setup
+remain uncommitted. This worker made no Git/PR/publication changes.
+
+R-030 is **Fixed / full local Chromium retested**. Persisted private-note checks
+use `article.message`, still requiring exactly one matching message. The second
+text match was the administrator's saved **personal canned reply** editor, not a
+restored sent draft. The baseline full run also verified the diagnostic's exact
+paragraph-plus-canned-textarea matches. The redundant whole-page match-count
+diagnostic is removed; the exact saved canned text, empty real composers,
+attachment bytes/access, customer exclusions, read-only secondary and duplicate
+checks remain. No privacy assertion was relaxed.
+
+R-031's suspected sent-draft resurrection is **Not reproduced / regression
+verified**. `app/ticket-composer.tsx` already removes its actor/ticket/kind
+sessionStorage entry before confirmed-send navigation, and the server deletes
+the matching account draft. No application cleanup change was justified.
+Chromium requires both public and private composers/mentions, account draft rows
+and tab recovery entries to be empty immediately after success and after
+away/back navigation and reload, with exactly one persisted message. The database
+regression now independently checks both kinds after further reads, fresh sign-in
+and exact submission replay, with one message/submission/notification.
+
+Recovery safeguards remain intact: a lost committed note response retains its
+original payload/key; an unsent edit survives reload and is blocked from becoming
+a different send. Explicitly restoring the original then retrying through an
+expired session and re-login replays that same payload/key without another draft
+save or duplicate message. The in-flight editor is asserted disabled. Existing
+public-reply retry assertions still require one recovered document GET/200, one
+message/submission and one queued item per authorized To/CC recipient, and reject
+changed-payload key reuse. R-028's saved assignment-wait correction also passes
+in the full suite: action response, navigation, UI and database values are checked
+instead of generic network-idle timing.
+
+Observed commands, all exit **0**, on this preserved checkpoint plus regressions:
+
+```sh
+pnpm verify
+pnpm test:phase
+docker build -f .neander/Dockerfile -t resolve:sla-checkpoint-20261123 .
+NEANDER_TEMPLATE_IMAGE=resolve:sla-checkpoint-20261123 python3 scripts/test_entrypoint.py
+NEANDER_TEMPLATE_IMAGE=resolve:sla-checkpoint-20261123 pnpm test:worker
+NEANDER_TEMPLATE_IMAGE=resolve:sla-checkpoint-20261123 pnpm test:production
+```
+
+- Verify: types, lint, **29 Node tests**, **7 policy tests**, production build.
+- Phase: **29/29** isolated PostgreSQL cases, including all **6 SLA/automation**
+  cases, original mail/permission/retry coverage and both sent-draft regressions.
+- Fresh image: `sha256:30e5cd7e229b73a3c1f4aa969e4f55964f1edf7b06593d3123a353aae36a2c1c`;
+  direct runtime query returns Node `v24.22.3`; image build uses pnpm `11.18.0`.
+- Entrypoint: **1/1**. Packaged worker: confirmation/least-privilege, crash/lease/
+  restart/duplicate jobs, immutable retry payload/key, provider-failure exit,
+  revoked-recipient suppression and protected-file HTTP bytes/privacy pass.
+- **Full default production Chromium**, without a focused-suite flag: all prior
+  creation, assignment, permissions, public retry, workspace, collaboration,
+  SLA/automation, isolation, restart and responsive journeys pass.
+
+Exact logs: `artifacts/sla-checkpoint-20261123/{verify,phase,image-build,entrypoint,worker,production}.log`.
+The earlier full baseline command using `resolve:sla-ui-check` also exited 0;
+`baseline-production.log` records it. These are local disposable-database and
+synthetic-provider results, not CI or live-service results. Host harness/checks
+use supplementary Node `24.4.1` / pnpm `11.18.0`; pinned application/worker image
+uses Node `24.22.3`. The locked host pin was not reinstalled.
+
+Parent: use Neander's managed preview tool for the current chat app's desktop
+HTTP/rendered smoke. Launch `pnpm dev` from
+`/Users/alireza/neander-projects/resolve-neander-worktrees/solace-minted-quiver`;
+expected local URL `http://127.0.0.1:3000`. No preview server was started here.
+Parent must check managed database/role access and exact APP_ORIGIN against the
+approved configuration the user reports already available in Neander; this
+worker did not inspect platform secrets and does not infer missing credentials.
+Live inbox/scheduler, approved publication and actual-phone checks remain
+separate, unverified gates. Later product sections remain with the parent.
+
+## Earlier saved SLA/automation checkpoint — 2026-11-23
+
+R-029 is **Fixed / locally retested for the production browser harness**.
+The persisted Holidays textarea contains `2099-12-25` as child text. Playwright's
+exact `getByLabel` lookup includes that text and therefore finds no match after
+reopening an existing policy. A minimal Chromium reproduction confirmed zero
+exact-label matches while the accessibility tree retained the correct textbox
+name. `inputValue()` supports textareas; it was not the cause. Both holiday
+lookups now use the exact accessible textbox role/name. The unchanged assertion
+still requires the persisted date to equal `2099-12-25`; no waits or retries were
+added and no product control was changed.
+
+Observed on the saved uncommitted checkpoint:
+
+- Focused production Chromium: immediate creation and the complete SLA journey
+  pass, including policy validation/editing, tier/group matching, packaged active-agent
+  routing/escalation/reminders, privacy, human replies, pause/resume/reopen,
+  preserved breaches, authorization and responsive policy UI.
+- `pnpm verify`: types, lint, 29 Node tests, 7 policy tests and production build pass.
+- `pnpm test:sla`: 6 isolated Postgres cases pass; `pnpm test:phase`: all 29 cases
+  pass, including SLA migrations, concurrent automation and inbound-mail safety.
+- Fresh `docker build -f .neander/Dockerfile -t resolve:sla-ui-check .` passes;
+  image `sha256:e1886a5448709b727f36a8ec353abe058fbc5f7f6b49a52248f347a03195820d`
+  reports Node `v24.22.3`. The exact focused command
+  `NEANDER_TEMPLATE_IMAGE=resolve:sla-ui-check pnpm test:production --sla-only`
+  passes again against this image. The same image passes `scripts/test_entrypoint.py`
+  and `pnpm test:worker`, including crash/restart, duplicate-job, revoked-recipient
+  and protected-file checks. The full default Chromium journey was not rerun here.
+
+Host checks use supplementary Node `24.4.1` / pnpm `11.18.0`; the application
+image uses pinned Node `24.22.3`. No host runtime installation was attempted.
+No live scheduler, customer reminder email, managed preview, actual phone or
+live email acceptance is claimed. The parent must run the managed-preview desktop
+HTTP/rendered smoke check. Knowledge base and satisfaction remain deferred.
+
+## Immediate New Ticket regression — 2026-11-23
+
+R-027 is **Fixed / locally retested for the production browser harness**.
+The unchanged `6f92405` application image reproduced the original timeout at
+`scripts/verify-production.mjs:72`, with no create POST. Instrumented Chromium
+identified the actual filled element as `name="search"`, label
+`Search subject or ticket number`, at pathname `/`, with value
+`Synthetic browser request`. The next navigation committed `/tickets/new`, where
+the real Subject was empty. Native required-field validation prevented submission.
+This was a substring-locator/navigation race, not an observed Subject reset or
+hydration failure. The installed Next guide confirms that subsequent navigations
+render Client Components from the RSC payload; the previous page can still be
+present when the click completes. No application form or runtime change was needed.
+
+The regression now targets the exact accessible textbox name `Subject` immediately
+after clicking New Ticket, without a navigation wait, sleep or retyping. It checks
+the input's actual `name`, the value immediately after typing and after filling
+the body, exactly one create POST with the original subject, a database ticket
+count increase of exactly one, and the created ticket's exact subject/requester
+and rendered heading. All 29 pre-existing production assertion lines remain.
+`--ticket-creation-only` runs this focused slice; the default still runs all the
+existing journeys/assertions. The fixture text and body are unchanged.
+
+Observed checks on this scoped change:
+
+- `pnpm verify`: passed types, lint, 18 Node tests, 7 policy tests and build.
+- `docker build -f .neander/Dockerfile -t resolve:ticket-creation-check .`:
+  passed; image `sha256:eb36e463194d4c47f69d49d457e87dd638cd93f8bc7835f5d586fa78948a305f`.
+- `NEANDER_TEMPLATE_IMAGE=resolve:ticket-creation-check pnpm test:production --ticket-creation-only`:
+  passed in real Chromium with disposable Postgres; one POST and one saved ticket.
+- `NEANDER_TEMPLATE_IMAGE=resolve:ticket-creation-check python3 scripts/test_entrypoint.py`:
+  passed; direct image runtime query returned Node `v24.22.3`.
+- The broader run using `resolve:codex-review-6f92405` passed ticket creation,
+  then failed at the unchanged `waitForLoadState('networkidle')` after Save details
+  (line 102 before the focused-mode wrapper). This is R-028, not a full-suite pass;
+  no assignment-wait assertion or application behavior was changed in this scope.
+
+Host checks/Chromium harness used Node `24.4.1` and pnpm `11.18.0`; this remains
+supplementary host evidence, not local pinned-Node acceptance. The fresh application
+image builds/runs pinned Node `24.22.3` with pnpm `11.18.0`. The known local pin
+installation lock was not retried. No setup/pin/lockfile/migration was changed.
+
+No shell-started preview, SLA work, commit, push, new CI result, live database,
+published-app or actual-phone check. Parent must use its managed preview tool for
+the current chat app's desktop HTTP/rendered smoke. Managed development launch:
+`pnpm dev`, cwd
+`/Users/alireza/neander-projects/resolve-neander-worktrees/solace-minted-quiver`,
+expected URL `http://127.0.0.1:3000` (not started or verified here).
 
 ## Corrective review checkpoint — 2026-11-22
 
@@ -347,18 +523,18 @@ gates. Do not mark the overall Plan or email acceptance complete.
 | C2 | Unknown-sender mail triage without access to old tickets; phone/walk-up intake | Not run | Mail and contact-channel features deferred; current portal intake is ungrouped admin triage |
 | W1 | Queues/priority/assignment/category/product/tags/filters/sort/saved views/pagination/authorized bulk | Partial | Queues, group filter, priority and assignment exist; remaining controls deferred |
 | W2 | New/Open/Pending customer/Resolved/Closed; resolution details/windows; late-reply follow-ups | Partial | Migration 003 and server/UI implement five states and public resolution details; configurable manual close/reopen rules and requester-only unshared follow-ups tested locally; scheduled closure/full audit and preview/live acceptance pending |
-| K1 | Public replies/private notes/files/mentions/canned replies/drafts/presence | Partial | Public replies/private notes/drafts and protected bounded text files implemented and synthetic-tested; mentions/canned replies/presence/general file formats remain deferred |
+| K1 | Public replies/private notes/files/mentions/canned replies/drafts/presence | Partial | Local phase/full Chromium cover public replies, private notes, mentions, personal canned replies, drafts, presence and protected bounded text files; general file formats and managed/live acceptance remain |
 | K2 | Review To/CC; authorized participant changes; no private payload/email/search/notification/export leakage | Partial | Staff review requester To and explicitly person-granted admin-approved CC; packaged worker rechecks revocation; authenticated public file links and private-file/customer HTML exclusion verified; search/notifications/exports and live mail remain pending |
-| K3 | Concurrent edits/sends; failure/session-expiry draft retention; duplicate-send prevention | Partial | Optimistic versions and duplicate/altered keys tested; full Chromium retains current-tab lost-response recovery; packaged worker crash/restart and duplicate processes retain payload/key with one synthetic provider delivery; reload-after-ambiguity/draft-save-response-loss/unsaved-offline and live-provider ambiguity remain limitations |
-| D1 | Compatible same-requester merge preserving messages/files/visibility/IDs/history/old-thread routing; secondary read-only | Not run | Merges not implemented |
-| D2 | Reject cross-business/different-requester/incompatible-access merge; related links grant nothing | Not run | Merge/link features deferred |
+| K3 | Concurrent edits/sends; failure/session-expiry draft retention; duplicate-send prevention | Partial | Current local phase/full Chromium pass lost save/send response, reload and session-expiry recovery with original keys, retained unsent edits, confirmed public/private draft clearing and one persisted message; worker crash/restart/replay passes; live-provider ambiguity remains unverified |
+| D1 | Compatible same-requester merge preserving messages/files/visibility/IDs/history/old-thread routing; secondary read-only | Pass | Current local phase/full Chromium preserve private merge history/files and old-thread routing, reject secondary writes and require one persisted note; managed/live acceptance separate |
+| D2 | Reject cross-business/different-requester/incompatible-access merge; related links grant nothing | Pass | Current local phase tests cover business/requester/group/organization/grant/CC incompatibilities; full Chromium keeps read-only and customer/file exclusions; no preview/live certification |
 | E1 | Real incoming mail+attachment creates ticket; agent reply in inbox; customer reply threads back; real recovery mail | Blocked | Packaged worker/inbound/text-file links synthetic-tested; exact owner/provider/staging/inbox dependencies in live-verification-access.md remain; no live email/recovery round trip |
 | E2 | Metadata/opaque routing plus authorized sender; authenticated callbacks | Partial | Fixed provider retrieval and signature/replay verification; tenant/recipient-bound opaque routes with authenticated active requester/CC and protected inbound files tested in real Postgres; live provider setup unverified |
 | E3 | Unknown senders/spoof/replay/duplicates/delay/loops/auto-replies/bounces/retry failures | Partial | Synthetic isolated triage/no identity or attachment import; spoof/replay/loop/cross-business denial; delayed/bounced/reordered events and packaged crash/restart/duplicate/revocation cases pass; live robustness and actual scheduler pending |
 | E4 | Visible delivery errors; acceptance distinct from actual receipt; exact owner setup; secrets server-side | Partial | Staff-only safe queue/error summaries distinguish acceptance/receipt; delayed events surface without resend; exact packaged command and least-privilege scheduler/settings contract documented; live provider/operational setup not provisioned |
-| S1 | First human response/resolution by priority/tier/group; hours/holidays/time zones/pauses/escalations | Not run | SLA features deferred |
-| S2 | Preserve elapsed clocks/breaches across reassignment/priority/reopen; exclude auto-receipts/private notes | Not run | SLA calculation cases deferred |
-| S3 | Routing/active-agent round robin/follow-ups/closure reminders; stale/duplicate jobs and loop prevention | Blocked | Implementation deferred; approved Neander scheduler mechanism/authentication/ownership needed before provisioning |
+| S1 | First human response/resolution by priority/tier/group; hours/holidays/time zones/pauses/escalations | Partial | Current local unit, 6 SLA/automation Postgres cases and full production Chromium pass; managed preview/live acceptance remains |
+| S2 | Preserve elapsed clocks/breaches across reassignment/priority/reopen; exclude auto-receipts/private notes | Pass | Current local calendar/clock, Postgres replay/restart and full production Chromium cases pass; not live acceptance |
+| S3 | Routing/active-agent round robin/follow-ups/closure reminders; stale/duplicate jobs and loop prevention | Partial | Packaged local worker and concurrent/replayed Postgres cases pass; reminders are staff-only notices, not customer mail; approved live scheduler remains blocked |
 | B1 | Public/customer/staff articles; categories/owners; draft/review/publish/archive/revision restore | Not run | Knowledge base deferred |
 | B2 | One scoped satisfaction invitation per eligible cycle; one rating/optional comment/replay protection | Not run | Satisfaction deferred |
 | O1 | Backlog/aging/workload/response-resolution/SLA/reopens/satisfaction reports; counts and denominators reconciled | Not run | Reporting deferred; current queue counts share ticket authorization |
@@ -371,7 +547,7 @@ gates. Do not mark the overall Plan or email acceptance complete.
 | T3 | Unauthorized notes/files/history/search/exports via UI/URLs/APIs | Partial | Same successful CI revision/run covers current notes/thread/queues/counts/directory/lookups/mutations and rendered DOM/HTML/RSC privacy; files/search/exports and full history scope remain unimplemented or unverified |
 | T4 | Revoked sessions; different-password recovery; expired/used tokens; simultaneous edits/sends | Partial | Earlier CI evidence remains revision-specific; follow-on isolated tests cover revoked draft access and concurrent/duplicate versioned replies; recovery simulations retained; live recovery and full multi-device/provider sends unverified |
 | T5 | Provider timeouts/retries/duplicates/replay/unknown-sender/loops/unsafe files | Partial | Offline injected transport timeout/failure/retry ceiling and duplicate submission tests pass; no live-provider timeout ambiguity, authenticated callback replay, unknown sender, loop or unsafe-file certification |
-| T6 | SLA weekends/holidays/pauses/priority/reopen; report and satisfaction reconciliation | Not run | Required fixtures/calculations deferred |
+| T6 | SLA weekends/holidays/pauses/priority/reopen; report and satisfaction reconciliation | Partial | Local SLA unit, Postgres and focused Chromium cases pass; reports and satisfaction reconciliation remain deferred |
 | T7 | CSV bad headers/duplicates; formula-safe exports; archive/backup identical-file restoration | Not run | Import/export/storage/archive deferred |
 | T8 | Pagination/concurrency datasets and measured timings | Not run | No performance certification; per-business core-write serialization documented |
 | T9 | Neander managed preview desktop HTTP/rendered check | Not run | Parent/coordinator must use managed preview tool; no worker server started |

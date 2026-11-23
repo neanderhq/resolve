@@ -5,6 +5,7 @@ import { boundedBody } from './http.ts';
 import { canReopen } from './lifecycle.ts';
 import { reconcileDelivery } from './mail-events.ts';
 import { AppError, digest, email, text, uuid } from './security.ts';
+import { refreshSla } from './sla.ts';
 
 export type ReceivedMail = { id: string; from: string; to: string[]; subject: string; text: string; headers: Record<string, string>; authentication: { dmarc?: string } | null; files: SafeFile[]; issue?: string };
 export function verifyWebhook(raw: string, headers: Headers, secret = process.env.RESEND_WEBHOOK_SECRET, now = Date.now()) {
@@ -130,6 +131,7 @@ export async function receiveWebhook(raw: string, headers: Headers, retrieve: (i
     const message = randomUUID();
     await client.query('INSERT INTO messages(id,tenant_id,ticket_id,author_id,body) VALUES($1,$2,$3,$4,$5)', [message, tenant, destination, user.id, text(received.text, 'Email body', 20000)]);
     for (const file of received.files) await storeFile(client, tenant, destination, message, user.id, randomUUID(), file);
+    await refreshSla(client, tenant, destination);
     return record('imported');
   });
 }

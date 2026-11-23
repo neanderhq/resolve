@@ -7,8 +7,9 @@ import { canReopen, expectedVersion, lifecycleRules, ticketStatuses } from './li
 import { enqueueReply } from './mail-outbox.ts';
 import { bulkSelection, priorities, ticketTags, workspaceFilters, type WorkspaceFilters } from './workspace.ts';
 import { compatibleAccess, mentionIds, writableTicket } from './collaboration.ts';
+import { refreshSla, saveSlaPolicy, type PolicyRecord } from './sla.ts';
 
-export type Ticket = { id: string; number: string; subject: string; status: string; priority: string; requester_id: string; organization_id: string | null; group_id: string | null; assignee_id: string | null; requester: string; organization: string | null; group_name: string | null; assignee: string | null; updated_at: Date; created_at: Date; version: number; resolution_details: string; resolved_at: Date | null; closed_at: Date | null; followup_of: string | null; category: string; product: string; tags: string[]; channel: string; merged_into: string | null };
+export type Ticket = { id: string; number: string; subject: string; status: string; priority: string; requester_id: string; organization_id: string | null; group_id: string | null; assignee_id: string | null; requester: string; organization: string | null; group_name: string | null; assignee: string | null; updated_at: Date; created_at: Date; version: number; resolution_details: string; resolved_at: Date | null; closed_at: Date | null; followup_of: string | null; category: string; product: string; tags: string[]; channel: string; merged_into: string | null; support_tier: string };
 export type Message = { id: string; ticket_id: string; author_id: string; body: string; private: boolean; author: string; role: string; created_at: Date };
 export type Contact = { id: string; name: string; email: string; role: string; organization_id: string | null; organization: string | null; active: boolean };
 export type Named = { id: string; name: string };
@@ -120,6 +121,13 @@ export async function directory(session: string | undefined) {
     return { user, contacts, organizations: organizations.rows, groups, members: members.rows };
   });
 }
+export async function slaPolicyData(session: string | undefined) {
+  return transaction(async client => {
+    const user = await authorized(client, session); admin(user);
+    const policies = (await client.query<PolicyRecord>('SELECT * FROM sla_policies WHERE tenant_id=$1 ORDER BY name,id', [user.tenant_id])).rows;
+    return { user, policies, groups: await permittedGroups(client, user) };
+  });
+}
 export async function ticketData(session: string | undefined, id: string) {
   return transaction(async client => {
     const user = await authorized(client, session), ticket = await accessibleTicket(client, user, id);
@@ -154,7 +162,9 @@ export async function ticketData(session: string | undefined, id: string) {
     const mergeChoices = !['admin', 'manager'].includes(user.role) || ticket.merged_into ? [] : (await client.query<{ id: string; number: string; subject: string; version: number }>(`SELECT t.id,t.number,t.subject,t.version FROM tickets t WHERE t.tenant_id=$1 AND ${visibility}
       AND t.id<>$5 AND t.requester_id=$6 AND t.organization_id IS NOT DISTINCT FROM $7::uuid AND t.group_id IS NOT DISTINCT FROM $8::uuid
       AND t.merged_into IS NULL ORDER BY t.updated_at DESC,t.id LIMIT 100`, [...scope(user), ticket.id, ticket.requester_id, ticket.organization_id, ticket.group_id])).rows;
-    return { user, ticket, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices };
+    const sla = await refreshSla(client, user.tenant_id, ticket.id);
+    const automation = user.role === 'customer' ? [] : (await client.query<{ id: string; kind: string; detail: string; created_at: Date }>('SELECT id,kind,detail,created_at FROM automation_actions WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY created_at,id', [user.tenant_id, ticket.id])).rows;
+    return { user, ticket, sla, automation, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices };
   });
 }
 async function customer(client: PoolClient, tenant: string, id: unknown, active = true) {
@@ -195,15 +205,29 @@ async function setAssignment(client: PoolClient, user: Actor, ticket: Ticket, in
   await client.query('UPDATE tickets SET group_id=$1,assignee_id=$2,priority=$3 WHERE tenant_id=$4 AND id=$5', [group, assignee, choice(input.priority, priorities), user.tenant_id, ticket.id]);
 }
 async function recordEvent(client: PoolClient, user: Actor, ticket: Ticket, kind: string) {
-  const current = (await client.query('SELECT status,priority,group_id,assignee_id,category,product,tags,channel,version FROM tickets WHERE tenant_id=$1 AND id=$2', [user.tenant_id, ticket.id])).rows[0];
+  const current = (await client.query('SELECT status,priority,group_id,assignee_id,category,product,tags,channel,support_tier,version FROM tickets WHERE tenant_id=$1 AND id=$2', [user.tenant_id, ticket.id])).rows[0];
   const previous = Object.fromEntries(Object.keys(current).map(key => [key, ticket[key as keyof Ticket]]));
   await client.query('INSERT INTO ticket_events(id,tenant_id,ticket_id,actor_id,kind,before_data,after_data) VALUES($1,$2,$3,$4,$5,$6,$7)', [randomUUID(), user.tenant_id, ticket.id, user.id, kind, previous, current]);
+  await refreshSla(client, user.tenant_id, ticket.id);
 }
 export async function mutate(session: string | undefined, operation: string, input: Record<string, unknown>) {
   const authenticated = await transaction(client => actor(client, session));
   await rateLimit(`${operation === 'presence' ? 'presence' : 'write'}:${authenticated.tenant_id}:${authenticated.id}`, 120);
   return transaction(async client => {
     const user = await authorized(client, session, true);
+    if (operation === 'sla-policy') {
+      admin(user);
+      await saveSlaPolicy(client, user.tenant_id, input);
+      return '/manage/sla';
+    }
+    if (operation === 'sla-tier') {
+      admin(user);
+      const ticket = await accessibleTicket(client, user, uuid(input.ticket_id), true);
+      writableTicket(ticket); expectedVersion(input.version, ticket.version);
+      await client.query('UPDATE tickets SET support_tier=$1 WHERE tenant_id=$2 AND id=$3', [text(input.support_tier ?? '', 'Tier', 80, 0), user.tenant_id, ticket.id]);
+      await recordEvent(client, user, ticket, 'sla-tier');
+      return `/tickets/${ticket.id}`;
+    }
     if (['save-canned', 'delete-canned'].includes(operation)) {
       staff(user);
       if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
@@ -317,6 +341,7 @@ export async function mutate(session: string | undefined, operation: string, inp
       if (user.role === 'customer' && (channel !== 'portal' || input.category || input.product || input.tags)) throw new AppError('Staff manage intake channels and classification.', 403);
       await client.query(`INSERT INTO tickets(id,tenant_id,requester_id,organization_id,subject,priority,group_id,channel,category,product,tags) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [id, user.tenant_id, requester.id, requester.organization_id, text(input.subject, 'Subject', 200), choice(input.priority || 'normal', priorities), group, channel, text(input.category ?? '', 'Category', 80, 0), text(input.product ?? '', 'Product', 80, 0), ticketTags(input.tags)]);
       await client.query(`INSERT INTO messages(id,tenant_id,ticket_id,author_id,body) VALUES($1,$2,$3,$4,$5)`, [randomUUID(), user.tenant_id, id, user.id, text(input.body, 'Description', 20000)]);
+      await refreshSla(client, user.tenant_id, id);
       return `/tickets/${id}`;
     }
     if (['reply', 'note', 'status', 'assign', 'classify', 'save-draft', 'participant'].includes(operation)) {
@@ -397,7 +422,8 @@ export async function mutate(session: string | undefined, operation: string, inp
           redirect = `/tickets/${destination}`;
         } else if (operation === 'note' && ticket.status === 'closed') throw new AppError('Closed conversations are read-only.');
         else if (operation === 'reply') await client.query(`UPDATE tickets SET status=CASE WHEN status IN ('new','pending_customer','resolved') THEN 'open' ELSE status END WHERE tenant_id=$1 AND id=$2`, [user.tenant_id, ticket.id]);
-        await client.query('INSERT INTO messages(id,tenant_id,ticket_id,author_id,body,private) VALUES($1,$2,$3,$4,$5,$6)', [message, user.tenant_id, destination, user.id, body, operation === 'note']);
+        await client.query('INSERT INTO messages(id,tenant_id,ticket_id,author_id,body,private,human_response) VALUES($1,$2,$3,$4,$5,$6,$7)', [message, user.tenant_id, destination, user.id, body, operation === 'note', operation === 'reply' && user.role !== 'customer']);
+        await refreshSla(client, user.tenant_id, destination);
         const mentions = mentionIds(input.mentions);
         if (mentions.length) {
           const choices = await ticketStaff(client, user, destination);

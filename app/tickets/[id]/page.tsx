@@ -11,6 +11,7 @@ import { ActionForm } from '../../forms';
 import { TicketClassification } from '../../ticket-classification';
 import { CannedReplies, MergeTicket } from '../../ticket-collaboration';
 import { TicketPresence } from '../../ticket-presence';
+import { TicketSla } from '../../ticket-sla';
 import { DateLabel, Shell, Status, handlePageError, sessionToken } from '../../ui';
 
 export default async function TicketPage({ params }: { params: Promise<{ id: string }> }) {
@@ -38,6 +39,9 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
       </div>}
       {!writable && <><TicketComposer ticketId={ticket.id} actorId={user.id} version={ticket.version} kind="reply" submissionId={randomUUID()} recoveryOnly />{staff && <TicketComposer ticketId={ticket.id} actorId={user.id} version={ticket.version} kind="note" submissionId={randomUUID()} recoveryOnly />}</>}
     </section><aside className="ticket-details">
+      <TicketSla state={data.sla} admin={user.role === 'admin'} />
+      {staff && data.automation.length > 0 && <section className="panel"><h2>Automation activity</h2>{data.automation.map(action => <p key={action.id}>{action.detail} · <DateLabel date={action.created_at} /></p>)}</section>}
+      {user.role === 'admin' && writable && <section className="panel"><h2>Support tier</h2><ActionForm operation="sla-tier">{fields}<label>Tier<input name="support_tier" maxLength={80} defaultValue={ticket.support_tier} /></label><button className="secondary">Save support tier</button></ActionForm></section>}
       <div className="panel"><h2>Classification</h2><p>Intake: {ticket.channel.replaceAll('_', '-')}</p>{staff && writable ? <ActionForm operation="classify">{fields}<TicketClassification category={ticket.category} product={ticket.product} tags={ticket.tags} /><button className="secondary">Save classification</button></ActionForm> : <p>{[ticket.category, ticket.product, ...ticket.tags.map(tag => `#${tag}`)].filter(Boolean).join(' · ') || 'Not classified yet'}</p>}</div>
       {writable && <div className="panel"><h2>Next steps</h2><ActionForm operation="status">{fields}<input type="hidden" name="status" value={completed ? 'open' : 'resolved'} />{!completed && <label>Resolution details<textarea name="resolution_details" maxLength={4000} required /></label>}<button className="primary">{completed ? '↻ Reopen ticket' : '✓ Resolve ticket'}</button></ActionForm>
         {staff && <ActionForm operation="status">{fields}<label>Lifecycle state<select name="status" defaultValue={ticket.status}>{ticketStatuses.map(status => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}</select></label><label>Resolution details<textarea name="resolution_details" maxLength={4000} defaultValue={ticket.resolution_details} /></label><p className="muted">Close and reopen windows are enforced on the server. Closing is manual; no scheduler is connected.</p><button className="secondary">Update state</button></ActionForm>}
