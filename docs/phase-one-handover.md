@@ -1,5 +1,98 @@
 # Resolve phase-one security handover
 
+## Section 2 knowledge and satisfaction — 2026-11-23
+
+Latest scope starts at committed `5005d01`, superseding historical no-expansion
+stopping notes. SLA/core/setup and migrations 001–008 are preserved. This worker
+does not commit/push/publish; the parent owns the next coherent reviewed checkpoint.
+
+Apply additive migration **009** explicitly on the approved database (backup and
+review first). Startup never migrates/seeds. No new runtime service, dependency,
+secret or Compose requirement is introduced. Migration is included by the existing
+image's migrations/lib copies. Use the existing restricted runtime identity with
+the new tables' required privileges, not DDL credentials in the web process.
+
+Walkthrough:
+1. Staff: navigation → Knowledge base → add category → New article. Choose title,
+   category, active same-business staff owner and visibility; enter plain text.
+   All staff draft/review; managers/admins publish/archive/restore. Saving a published
+   article as draft/review removes it from help until republished. No unsafe HTML
+   is interpreted. Staff knowledge access is business-wide, independent of ticket
+   group membership; it does not grant any ticket access.
+2. Anonymous: `/help` → business workspace → public help. Signed-in navigation →
+   Help centre adds published customer articles for that business; staff also see
+   published staff articles. Search literal title/body text and filter categories;
+   results are 25/page. Draft/review/archive/revisions never enter customer help,
+   category metadata, HTML or RSC responses. Unknown or forbidden article URLs 404.
+3. Revision history: expand a saved version; managers/admins restore as a new
+   draft with the old title/text/visibility/category/owner. Original snapshots are
+   database-immutable. The owner must remain active staff. Restore and saves use
+   the editor's expected version; stale writes fail with a reload message. Review
+   and publish separately. Archive is reversible via revision restore.
+4. Customer requester: after an active ticket is resolved, its signed-in detail
+   contains one satisfaction invitation for that cycle. Pick **1–5**, optional
+   **2,000-character** comment; submit. Exact normalized retries are safe; altered
+   retries are 409. Shared customers, foreign businesses and staff cannot retrieve
+   or submit answers. Feedback is not a conversation message or email payload.
+5. Reopen and resolve again: a second invitation appears, with the first answer
+   and timestamp unchanged. Repeated resolve/closing does not add invitations.
+   Eligibility requires an active customer requester and a nonmerged ticket;
+   old pre-migration resolutions are not backfilled. **Actual invitation delivery
+   is portal-only, not email**; no satisfaction mail job can duplicate delivery.
+
+Final local verification completed on 2026-11-23:
+- `pnpm verify`: types, lint, **32 Node tests**, **7 policy tests**, build pass.
+- `node scripts/verify-phase.mjs --knowledge-only`: **7/7** fresh Postgres cases
+  pass, including role gates on published edits, inactive historical-owner restore
+  rollback, close/merged/inactive eligibility, competing answers and revoked sessions.
+  Preserved earlier full `pnpm test:phase` evidence is **34/34**; unchanged core/SLA
+  cases were reused, not rerun or relabelled as a fresh 36-case full phase run.
+- Fresh **uncached** production build, entrypoint **1/1**, packaged worker,
+  focused knowledge Chromium and **full default production Chromium** all pass.
+  Full run retains prior permissions, retry, draft, attachment, merge, read-only,
+  no-duplicate, SLA, restart and responsive assertions alongside this section.
+- R-032's saved relative-303 redirect fixes help entry behind an internal proxy
+  host. R-033's browser correction expands collapsed Revision 1 before restoring,
+  including after reload; stale/conflict and successful immutable-restore assertions
+  are unchanged. Both initial failures and passing retests are retained.
+
+Exact image: `resolve:knowledge-satisfaction-20261123`,
+`sha256:025a8fb18e472eda4cd3ae64094c36c9d3458c48acc954cea9467a153695ce23`.
+It runs non-root as `node` in `/app` with directly verified Node `v24.22.3`;
+build uses pnpm `11.18.0`. Application/worker source did not change after build;
+only host-side tests and docs changed. Host checks/Chromium use supplementary
+Node `v24.4.1` / pnpm `11.18.0`, not the local pinned Node; no host runtime repair
+was attempted. No dependency audit was rerun. No new runtime/Compose requirement.
+
+Production commands use `NEANDER_TEMPLATE_IMAGE=resolve:knowledge-satisfaction-20261123`
+with `python3 scripts/test_entrypoint.py`, `pnpm test:worker`,
+`pnpm test:production --knowledge-only`, then `pnpm test:production` (no focus flag).
+Build command: `docker build --no-cache -f .neander/Dockerfile -t resolve:knowledge-satisfaction-20261123 .`.
+Evidence under `artifacts/knowledge-satisfaction-20261123/`: `verify-final.log`,
+`knowledge-phase-final.log`, preserved `phase.log`, `image-build.log`, `entrypoint.log`,
+`worker.log`, `knowledge-browser-final.log`, `production.log`, `runtime.log`.
+Initial failures: `knowledge-browser-initial.log` (proxy redirect) and
+`production-initial.log` (collapsed restore control). These are local disposable
+database and synthetic-provider results, not managed preview or live acceptance.
+
+Test credentials remain in isolated fixtures/ignored local files; use the existing
+secure-role access procedure, never publish credentials or screenshot secrets.
+
+Remaining backlog: reporting/denominators and satisfaction reports, validated
+staff/contact/organization CSV import and samples, safe authorized exports/audit,
+departing-agent reassignment/admin recovery, ticket/file archive/restore, approved
+backup and byte-identical file restore, operational pagination/concurrency/load,
+live email/password recovery/scheduler, managed preview, approved publication and
+actual phone. Section 2 does not certify those items. No new PR/CI result or
+published URL/Neander account identity is asserted.
+
+Managed preview handoff (not started): `pnpm dev`, cwd
+`/Users/alireza/neander-projects/resolve-neander-worktrees/solace-minted-quiver`,
+expected local URL `http://127.0.0.1:3000`. Parent must use Neander's managed
+preview tool for desktop HTTP/rendered checks, with approved database/roles,
+migration 009 and exact APP_ORIGIN. Capture help search/article/editor and two-cycle
+requester feedback with synthetic names, separately from container/phone evidence.
+
 ## Current local SLA checkpoint — 2026-11-23
 
 The saved SLA/automation migrations 007/008, worker/runtime changes and all other

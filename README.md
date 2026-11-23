@@ -152,6 +152,43 @@ the equivalent command in `/app` is
 `tools` profile packages the same one-shot command, without a public dispatch
 endpoint or a scheduled service. No new provider secrets are needed.
 
+## Knowledge base and satisfaction
+
+Apply additive migration `009_knowledge_satisfaction.sql` explicitly before using
+this section. No new runtime service, dependency or secret is required; the
+existing Postgres/Neander configuration and image package the migration.
+
+Staff open **Knowledge base** in navigation, add a category and create an article
+with an active staff owner. All staff can write drafts and submit review copies;
+managers/administrators publish, archive and restore. Each save creates an
+immutable revision. A stale editor or restore returns a conflict instead of
+overwriting another edit. Restore copies the selected revision to a **new draft**,
+including its visibility/category/owner; the historical version is unchanged.
+Its owner must still be active staff. Publish the restored draft separately.
+Article text and titles are rendered as escaped plain text, never HTML/Markdown.
+
+The anonymous entry is `/help`; the business help URL is `/help/<workspace>`.
+Only published articles enter search/direct help URLs: public is anonymous,
+customer is signed-in customers/staff **of that business**, staff is same-business
+staff only. A foreign or expired session has public-only access. Category lists
+contain only categories with articles visible to the reader. Search is literal,
+case-insensitive title/body matching with 25 results per page. Draft, review,
+archived and historical text stays in the staff editor, never customer payloads.
+Changing an article to draft/review/archive removes its public help version;
+there is no separately published old copy while editing.
+
+An eligible resolution is an active → resolved transition on a nonmerged ticket
+whose requester is an active customer. It creates one invitation in the requester's
+signed-in conversation, in the same transaction. Repeated resolve/close does not
+create another. Reopen then resolve creates a new cycle and keeps earlier answers.
+Pre-migration resolutions are not backfilled with invented invitations. Each
+invitation accepts one integer rating **1–5** and an optional plain-text comment
+up to **2,000 characters**. Matching normalized retries return the original result;
+changed retries conflict. Only the current original requester may read/answer,
+not shared customers or staff. Answers are separate from public messages/mail.
+**Delivery is portal-only:** no invitation email or extra outbox item is generated;
+live email delivery is not claimed. Reporting of satisfaction remains next scope.
+
 ## Checks
 
 ```sh
@@ -186,6 +223,12 @@ isolated schema. For focused Chromium journeys after building the current image,
 use `NEANDER_TEMPLATE_IMAGE=resolve:phase1 pnpm test:production --sla-only` or
 `--ticket-assignment-only` for creation plus saved-assignment checks. The default
 production run includes the SLA browser journey as well as all prior journeys.
+
+For section-2 iteration, use `node --test tests/knowledge.test.mjs`,
+`node scripts/verify-phase.mjs --knowledge-only`, and, after a fresh image build,
+`NEANDER_TEMPLATE_IMAGE=resolve:phase1 pnpm test:production --knowledge-only`.
+The default phase and production commands include these cases alongside all
+existing core, collaboration and SLA coverage; focused runs do not replace them.
 
 Optional local role fixtures require a separate **empty localhost database named
 `resolve_synthetic`**, its configured `DATABASE_URL`, and `RESOLVE_ISOLATED_TEST=1`.

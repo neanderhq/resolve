@@ -12,6 +12,7 @@ import { TicketClassification } from '../../ticket-classification';
 import { CannedReplies, MergeTicket } from '../../ticket-collaboration';
 import { TicketPresence } from '../../ticket-presence';
 import { TicketSla } from '../../ticket-sla';
+import { TicketSatisfaction } from '../../ticket-satisfaction';
 import { DateLabel, Shell, Status, handlePageError, sessionToken } from '../../ui';
 
 export default async function TicketPage({ params }: { params: Promise<{ id: string }> }) {
@@ -30,6 +31,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
     {staff && <p><Link href="/notifications">Your private mentions</Link></p>}
     {staff && writable && <TicketPresence ticketId={ticket.id} actorId={user.id} />}
     <div className="thread-layout"><section className="thread">
+      <TicketSatisfaction invitations={data.satisfaction} actorId={user.id} />
       {ticket.resolution_details && <div className="panel"><h2>Resolution details</h2><p>{ticket.resolution_details}</p></div>}
       {ticket.followup_of && <p className="notice">This is a linked follow-up. Links do not grant access to the previous conversation.</p>}
       <div className="panel messages">{messages.map(message => <article id={`message-${message.id}`} key={message.id} className={`message ${message.private ? 'private-note' : ''}`}><header><span className="avatar">{message.author.slice(0, 1)}</span><div><strong>{message.author}</strong><small>{message.private ? 'Private note · staff only' : message.role === 'customer' ? 'Customer · public reply' : 'Staff · public reply'}</small></div><DateLabel date={message.created_at} /></header>{message.ticket_id !== ticket.id && <p className="muted">Preserved from a merged conversation. <Link href={`/tickets/${message.ticket_id}`}>View original</Link></p>}<p>{message.body}</p>{files.filter(file => file.message_id === message.id).map(file => <p key={file.id}><a href={`/api/files/${file.id}`}>Download {file.filename}</a></p>)}{writable && message.ticket_id === ticket.id && message.author_id === user.id && ticket.status !== 'closed' && <FileUpload ticket={ticket.id} message={message.id} id={randomUUID()} />}</article>)}</div>

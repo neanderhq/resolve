@@ -1,4 +1,12 @@
 :root { --ink: #22372f; --muted: #748078; --green: #245b45; --line: #e4e8df; --paper: #fbfcf8; }
+.article-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
+.public-help { max-width: 1040px; margin: auto; padding: 24px; }
+.public-help > header, .public-help nav { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
+.public-help > main { padding-top: 32px; }
+.help-result { padding: 18px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.help-article h1 { overflow-wrap: anywhere; }
+.satisfaction article { padding: 16px 0; border-top: 1px solid var(--line); }
+@media(max-width:640px) { .sidebar nav[aria-label="Main navigation"] { flex-wrap: wrap; } .public-help { padding: 16px; } }
 * { box-sizing: border-box; }
 body { margin: 0; color: var(--ink); background: #f6f7f2; font: 14px Arial, Helvetica, sans-serif; -webkit-font-smoothing: antialiased; }
 a { color: inherit; text-decoration: none; }

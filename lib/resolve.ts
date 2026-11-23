@@ -8,6 +8,8 @@ import { enqueueReply } from './mail-outbox.ts';
 import { bulkSelection, priorities, ticketTags, workspaceFilters, type WorkspaceFilters } from './workspace.ts';
 import { compatibleAccess, mentionIds, writableTicket } from './collaboration.ts';
 import { refreshSla, saveSlaPolicy, type PolicyRecord } from './sla.ts';
+import { mutateKnowledge } from './knowledge.ts';
+import { answerSatisfaction, inviteSatisfaction, ticketSatisfaction } from './satisfaction.ts';
 
 export type Ticket = { id: string; number: string; subject: string; status: string; priority: string; requester_id: string; organization_id: string | null; group_id: string | null; assignee_id: string | null; requester: string; organization: string | null; group_name: string | null; assignee: string | null; updated_at: Date; created_at: Date; version: number; resolution_details: string; resolved_at: Date | null; closed_at: Date | null; followup_of: string | null; category: string; product: string; tags: string[]; channel: string; merged_into: string | null; support_tier: string };
 export type Message = { id: string; ticket_id: string; author_id: string; body: string; private: boolean; author: string; role: string; created_at: Date };
@@ -164,7 +166,8 @@ export async function ticketData(session: string | undefined, id: string) {
       AND t.merged_into IS NULL ORDER BY t.updated_at DESC,t.id LIMIT 100`, [...scope(user), ticket.id, ticket.requester_id, ticket.organization_id, ticket.group_id])).rows;
     const sla = await refreshSla(client, user.tenant_id, ticket.id);
     const automation = user.role === 'customer' ? [] : (await client.query<{ id: string; kind: string; detail: string; created_at: Date }>('SELECT id,kind,detail,created_at FROM automation_actions WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY created_at,id', [user.tenant_id, ticket.id])).rows;
-    return { user, ticket, sla, automation, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices };
+    const satisfaction = await ticketSatisfaction(client, user, ticket);
+    return { user, ticket, sla, automation, satisfaction, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices };
   });
 }
 async function customer(client: PoolClient, tenant: string, id: unknown, active = true) {
@@ -189,6 +192,7 @@ async function setStatus(client: PoolClient, user: Actor, ticket: Ticket, input:
     resolved_at=CASE WHEN $1='resolved' AND status<>'resolved' THEN now() ELSE resolved_at END,
     closed_at=CASE WHEN $1='closed' THEN now() WHEN $1 IN ('new','open','pending_customer') THEN NULL ELSE closed_at END
     WHERE tenant_id=$3 AND id=$4`, [status, resolution, user.tenant_id, ticket.id]);
+  await inviteSatisfaction(client, user.tenant_id, ticket, status);
 }
 async function setAssignment(client: PoolClient, user: Actor, ticket: Ticket, input: Record<string, unknown>) {
   const group = await reference(client, 'groups', user.tenant_id, input.group_id);
@@ -215,6 +219,8 @@ export async function mutate(session: string | undefined, operation: string, inp
   await rateLimit(`${operation === 'presence' ? 'presence' : 'write'}:${authenticated.tenant_id}:${authenticated.id}`, 120);
   return transaction(async client => {
     const user = await authorized(client, session, true);
+    if (operation.startsWith('knowledge-')) return mutateKnowledge(client, user, operation, input);
+    if (operation === 'satisfaction-answer') return answerSatisfaction(client, user, input);
     if (operation === 'sla-policy') {
       admin(user);
       await saveSlaPolicy(client, user.tenant_id, input);
