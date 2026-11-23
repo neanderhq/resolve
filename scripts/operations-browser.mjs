@@ -24,10 +24,10 @@ export async function browserOperations({ browser, fixture, origin }) {
   }
   async function importCsv(kind, csv, succeeds = true) {
     const form = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Validate and import', exact: true }) });
-    await form.getByLabel('Import type', { exact: true }).selectOption(kind);
+    await form.getByRole('combobox', { name: 'Import type', exact: true }).selectOption(kind);
     await form.getByLabel('CSV file (UTF-8, up to 100 KB)', { exact: true }).setInputFiles({ name: 'synthetic.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
     await admin.waitForFunction(value => document.querySelector('textarea[name="csv"]').value === value, csv);
-    assert.equal(await form.getByLabel('CSV contents', { exact: true }).inputValue(), csv);
+    assert.equal(await form.getByRole('textbox', { name: 'CSV contents', exact: true }).inputValue(), csv);
     const responsePromise = admin.waitForResponse(response => new URL(response.url()).pathname === '/api/actions/ops-import');
     const navigation = succeeds ? admin.waitForNavigation({ waitUntil: 'load' }) : null;
     await form.getByRole('button', { name: 'Validate and import', exact: true }).click();
@@ -40,7 +40,9 @@ export async function browserOperations({ browser, fixture, origin }) {
     const created = await action(admin, 'admin', 'create-ticket', { requester_id: fixture.users.customer.id, group_id: fixture.groups.cedar, subject: '=SUM(1,2) ' + marker, body: 'Operations browser conversation', priority: 'normal' });
     const ticketId = created.redirect.split('/').pop();
     await action(admin, 'admin', 'create-ticket', { requester_id: fixture.users.customer.id, group_id: fixture.groups.restricted, subject: 'Hidden ' + marker, body: 'Restricted report input', priority: 'normal' });
-    await agent.getByRole('link', { name: 'Reports', exact: true }).click();
+    const reportsLink = agent.getByRole('navigation', { name: 'Main navigation', exact: true }).getByRole('link', { name: /^(?:▤\s*)?Reports$/ });
+    assert.equal(await reportsLink.getAttribute('href'), '/reports');
+    await reportsLink.click();
     await agent.getByRole('heading', { name: 'Reports', exact: true }).waitFor();
     await agent.getByRole('heading', { name: 'Definitions and denominators', exact: true }).waitFor();
     const exportLinks = agent.getByRole('link', { name: /Download ticket page/ });
@@ -74,7 +76,7 @@ export async function browserOperations({ browser, fixture, origin }) {
     await action(admin, 'admin', 'assign', { ticket_id: ticketId, version: await currentVersion(), group_id: fixture.groups.cedar, assignee_id: source, priority: 'normal' });
     await admin.reload();
     const departure = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Reassign and deactivate', exact: true }) });
-    await departure.getByLabel('Departing staff', { exact: true }).selectOption(source); await departure.getByLabel('Replacement', { exact: true }).selectOption(fixture.users.manager.id);
+    await departure.getByRole('combobox', { name: 'Departing staff', exact: true }).selectOption(source); await departure.getByRole('combobox', { name: 'Replacement', exact: true }).selectOption(fixture.users.manager.id);
     await Promise.all([admin.waitForNavigation({ waitUntil: 'load' }), departure.getByRole('button', { name: 'Reassign and deactivate', exact: true }).click()]);
     assert.equal((await database().query('SELECT active FROM users WHERE id=$1', [source])).rows[0].active, false);
     assert.equal((await database().query('SELECT assignee_id FROM tickets WHERE id=$1', [ticketId])).rows[0].assignee_id, fixture.users.manager.id);
