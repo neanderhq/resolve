@@ -7,6 +7,10 @@ export function ActionForm({ operation, children, className = '' }: { operation:
     event.preventDefault();
     const input = new URLSearchParams();
     for (const [key, value] of new FormData(event.currentTarget)) input.append(key, String(value));
+    if (operation === 'login') {
+      const target = new URLSearchParams(window.location.search).get('return_to');
+      if (target && /^\/tickets\/[a-f0-9-]{36}$/.test(target)) input.set('return_to', target);
+    }
     setPending(true); setError(''); setMessage('');
     try {
       const response = await fetch(`/api/actions/${operation}`, { method: 'POST', body: input });

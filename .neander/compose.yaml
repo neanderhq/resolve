@@ -1,4 +1,11 @@
 services:
+  automation:
+    profiles: [tools]
+    build:
+      context: ..
+      dockerfile: .neander/Dockerfile
+    secrets: [neander_environment]
+    command: [node, scripts/run-automation.mjs, --confirm-automation]
   web:
     build:
       context: ..
@@ -20,6 +27,12 @@ x-neander:
     - APP_ORIGIN
     - RESEND_API_KEY
     - EMAIL_FROM
+    - RESEND_WEBHOOK_SECRET
+    - RESEND_RECEIVING_DOMAIN
+    - RESEND_INBOUND_ADDRESS
+    - RESEND_INBOUND_TENANT_ID
+    - TICKET_CLOSE_AFTER_HOURS
+    - TICKET_REOPEN_HOURS
   probes:
     - path: /api/health
       success_status_range: 2xx

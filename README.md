@@ -2,7 +2,11 @@
 
 A private, responsive support workspace. Phase one adds real accounts, a customer
 portal, staff ticket queues, public replies, private notes and resolve/reopen,
-backed by Postgres/Neon. It does not send ticket emails or implement later phases.
+backed by Postgres/Neon. The next focused slice adds lifecycle states, saved drafts,
+versioned replies and a transactional email queue. The production image includes
+a one-off Resend worker, authenticated inbound processing and protected text
+files, verified with synthetic mail and isolated Postgres, not live inboxes. See
+[live access requirements](docs/live-verification-access.md) before staging work.
 See [phase-one handover](docs/phase-one-handover.md) for role rules, acceptance
 statuses, synthetic-role setup and live-service blockers.
 
@@ -11,8 +15,8 @@ explicit per-ticket person/organization grants. Organization membership or email
 domains alone never grant ticket access. See [permissions](docs/permissions.md)
 for the conservative role matrix, ungrouped triage and non-destructive migration
 002 policy; [full acceptance](docs/acceptance-checklist.md) preserves every supplied
-requirement and exclusion. Current patch verification is deferred to a separate
-declared action; previous passing checks do not certify these changes.
+requirement and exclusion, current local verification and remaining live/preview
+gates. Earlier GitHub passes certify only their recorded revision, not later work.
 
 ## Development
 
@@ -77,6 +81,114 @@ Provider acceptance is not proof of inbox delivery; real delivery is unverified
 until the maintainer supplies approved access. Owner approval is required before
 creating a provider account, purchasing services or verifying a sender domain.
 
+### Ticket mail worker and protected files
+
+In the approved production image, working directory `/app`, run exactly:
+
+```sh
+node scripts/dispatch-mail.mjs --confirm-dispatch
+```
+
+Use an owner-approved Neander one-off container job with the same reviewed image
+digest, not a public HTTP endpoint or a second web server. Configure only that
+job's `DATABASE_URL` (dedicated restricted mail role), `APP_ORIGIN`,
+`RESEND_API_KEY`, `EMAIL_FROM` and `RESEND_RECEIVING_DOMAIN` in Neander secret
+settings. The image entrypoint loads those settings. No live job or scheduler
+has been provisioned. The scheduler owner must approve the mechanism, identity,
+costs and a once-per-minute schedule; see the exact permissions, timeouts,
+monitoring and recovery contract in [live access](docs/live-verification-access.md).
+
+One invocation processes up to 20 eligible jobs, then exits. Each delivery has a
+30-second committed lease, ten-second provider timeout, five-attempt limit and
+23-hour safe retry window. Retries retain the original outbox ID and snapshotted
+payload. Failed attempts exit nonzero; never reset IDs or retry budgets to force
+an ambiguous delivery. Accepted/delayed/bounced mail is not automatically resent.
+
+Email sends **authenticated links**, not file bytes or public/bearer URLs.
+Public files present at the first attempt get per-file links; every new payload
+also links to the signed-in conversation, including files uploaded later.
+Downloading requires a current session and current ticket/file access. Private
+notes/files never enter email or customer file lists. Previously snapshotted
+payloads are not rewritten. Only validated UTF-8 `.txt` files (256 KiB each;
+five/message; 100/ticket) are supported; broader file types remain out of scope
+for this backend checkpoint, not accepted as complete product coverage.
+
+## SLA policies and local automation
+
+Review and explicitly apply additive migrations `007_sla.sql` and
+`008_automation.sql` with `pnpm db:migrate` before using this slice. Existing
+accounts, tickets and messages are retained. Administrators open **People &
+teams → SLA policies & local automation** to configure targets and calendars;
+the ticket sidebar shows clocks, due times, permanent breaches and a support-tier
+editor. No contractual targets are silently assigned: an administrator supplies
+the first-human-response and resolution targets in **business minutes**.
+
+Policies match ticket priority, support tier and group. Group-specific matches
+win, then tier, then priority; equal matches use policy-ID order. Calendars use
+IANA time zones, Sunday-first weekly windows and dated local holidays, including
+daylight-saving transitions. Waiting for the customer pauses both clocks;
+resolution/closure stops them. Reopening resumes accumulated time without
+resetting the first human public reply or recorded breaches. Private notes,
+staff-recorded intake descriptions and automatic receipts are not human replies.
+Edits and reassignment apply the newly matching policy going forward, preserving
+earlier calendar snapshots. Without a replacement match an existing clock keeps
+its last policy. Existing known human replies are retained, but elapsed time and
+historical breaches before the first policy applies are not invented. Deadline
+forecasts are bounded to ten years and the ticket warns if a target exceeds that
+forecast.
+
+Automation is opt-in per policy. It routes previously unassigned tickets once
+to enabled **agent** accounts in a configured group using a persistent round-robin
+cursor, and can raise breached tickets to a configured priority once. Follow-up
+and closure-review delays are **wall-clock minutes**, producing private staff
+notices once per pending/resolved episode, not customer emails or automatic
+closure. Concurrent/repeated runs use transactional action keys; policies and
+ticket state are rechecked after routing/escalation. No scheduler is provisioned.
+
+Run a bounded batch of up to 100 tickets against the explicitly configured local
+database using `pnpm automation:run --confirm-automation`. In the approved image,
+the equivalent command in `/app` is
+`node scripts/run-automation.mjs --confirm-automation`. The optional Compose
+`tools` profile packages the same one-shot command, without a public dispatch
+endpoint or a scheduled service. No new provider secrets are needed.
+
+## Knowledge base and satisfaction
+
+Apply additive migration `009_knowledge_satisfaction.sql` explicitly before using
+this section. No new runtime service, dependency or secret is required; the
+existing Postgres/Neander configuration and image package the migration.
+
+Staff open **Knowledge base** in navigation, add a category and create an article
+with an active staff owner. All staff can write drafts and submit review copies;
+managers/administrators publish, archive and restore. Each save creates an
+immutable revision. A stale editor or restore returns a conflict instead of
+overwriting another edit. Restore copies the selected revision to a **new draft**,
+including its visibility/category/owner; the historical version is unchanged.
+Its owner must still be active staff. Publish the restored draft separately.
+Article text and titles are rendered as escaped plain text, never HTML/Markdown.
+
+The anonymous entry is `/help`; the business help URL is `/help/<workspace>`.
+Only published articles enter search/direct help URLs: public is anonymous,
+customer is signed-in customers/staff **of that business**, staff is same-business
+staff only. A foreign or expired session has public-only access. Category lists
+contain only categories with articles visible to the reader. Search is literal,
+case-insensitive title/body matching with 25 results per page. Draft, review,
+archived and historical text stays in the staff editor, never customer payloads.
+Changing an article to draft/review/archive removes its public help version;
+there is no separately published old copy while editing.
+
+An eligible resolution is an active → resolved transition on a nonmerged ticket
+whose requester is an active customer. It creates one invitation in the requester's
+signed-in conversation, in the same transaction. Repeated resolve/close does not
+create another. Reopen then resolve creates a new cycle and keeps earlier answers.
+Pre-migration resolutions are not backfilled with invented invitations. Each
+invitation accepts one integer rating **1–5** and an optional plain-text comment
+up to **2,000 characters**. Matching normalized retries return the original result;
+changed retries conflict. Only the current original requester may read/answer,
+not shared customers or staff. Answers are separate from public messages/mail.
+**Delivery is portal-only:** no invitation email or extra outbox item is generated;
+live email delivery is not claimed. Reporting of satisfaction remains next scope.
+
 ## Checks
 
 ```sh
@@ -86,6 +198,7 @@ pnpm audit --prod --audit-level high
 pnpm exec playwright install chromium
 docker build -f .neander/Dockerfile -t resolve:phase1 .
 NEANDER_TEMPLATE_IMAGE=resolve:phase1 python3 scripts/test_entrypoint.py
+NEANDER_TEMPLATE_IMAGE=resolve:phase1 pnpm test:worker
 NEANDER_TEMPLATE_IMAGE=resolve:phase1 pnpm test:production
 ```
 
@@ -96,6 +209,26 @@ ticket flow. `test:phase` and `test:production` create and destroy their own Doc
 Postgres test containers, with generated synthetic credentials. Neither touches
 your configured database. Production tests run temporary test servers, not a
 managed preview. See [coverage](docs/testing.md). No live mail is used in tests.
+
+For only the immediate New Ticket subject regression, run
+`NEANDER_TEMPLATE_IMAGE=resolve:phase1 pnpm test:production --ticket-creation-only`
+after building that image. This verifies the submitted subject, one create request
+and exactly one persisted ticket in isolated Postgres. Omitting the flag retains
+the full production suite and all its existing assertions.
+
+`pnpm test:sla` runs only the SLA/automation integration cases in disposable
+Postgres; `node --test tests/sla.test.mjs` runs calendar/clock unit cases. The
+default `pnpm test:phase` also includes the SLA integration cases in their own
+isolated schema. For focused Chromium journeys after building the current image,
+use `NEANDER_TEMPLATE_IMAGE=resolve:phase1 pnpm test:production --sla-only` or
+`--ticket-assignment-only` for creation plus saved-assignment checks. The default
+production run includes the SLA browser journey as well as all prior journeys.
+
+For section-2 iteration, use `node --test tests/knowledge.test.mjs`,
+`node scripts/verify-phase.mjs --knowledge-only`, and, after a fresh image build,
+`NEANDER_TEMPLATE_IMAGE=resolve:phase1 pnpm test:production --knowledge-only`.
+The default phase and production commands include these cases alongside all
+existing core, collaboration and SLA coverage; focused runs do not replace them.
 
 Optional local role fixtures require a separate **empty localhost database named
 `resolve_synthetic`**, its configured `DATABASE_URL`, and `RESOLVE_ISOLATED_TEST=1`.

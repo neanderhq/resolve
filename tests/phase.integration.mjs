@@ -8,8 +8,13 @@ import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
 import { database, transaction, closeDatabase } from '../lib/db.ts';
 import { signIn, signOut, requestRecovery, resetPassword, bootstrap, rateLimit } from '../lib/auth.ts';
 import { digest, token } from '../lib/security.ts';
-import { mutate, workspaceData, ticketData, directory } from '../lib/resolve.ts';
+import { workspaceData, ticketData, directory } from '../lib/resolve.ts';
+import { mutate } from './ticket-actions.mjs';
+import { lifecycleCases } from './lifecycle-cases.mjs';
 import { permissionCases } from './permission-cases.mjs';
+import { mailCases } from './mail-cases.mjs';
+import { workspaceCases } from './workspace-cases.mjs';
+import { collaborationCases, draftRecoveryCases, mergeCases } from './collaboration-cases.mjs';
 
 let fixture, sessions = {}, ticket;
 const rejected = (promise, status) => assert.rejects(promise, error => error.status === status);
@@ -42,7 +47,10 @@ before(async () => {
     const preserved = {};
     for (const table of preservedTables) preserved[table] = (await database().query(`SELECT * FROM ${table} ORDER BY to_jsonb(${table})::text`)).rows;
     await migrate(); await migrate();
-    for (const table of preservedTables) assert.deepEqual((await database().query(`SELECT * FROM ${table} ORDER BY to_jsonb(${table})::text`)).rows, preserved[table]);
+    for (const table of preservedTables) {
+      const records = (await database().query(`SELECT * FROM ${table} ORDER BY to_jsonb(${table})::text`)).rows;
+      assert.deepEqual(records.map(record => Object.fromEntries(Object.keys(preserved[table][0] || record).map(key => [key, record[key]]))), preserved[table]);
+    }
     assert.equal((await database().query('SELECT count(*)::int count FROM ticket_user_grants')).rows[0].count, 0);
     assert.equal((await database().query('SELECT count(*)::int count FROM ticket_organization_grants')).rows[0].count, 0);
     assert.equal((await ticketData(legacySession, legacyTicket)).ticket.id, legacyTicket);
@@ -179,7 +187,7 @@ test('unconfigured recovery fails honestly for known and unknown accounts withou
 test('recovery provider simulation uses real Postgres single-use tokens, supersedes old links, revokes sessions and handles rejection', async () => {
   process.env.RESEND_API_KEY = 'synthetic-non-live-key'; process.env.EMAIL_FROM = 'Resolve <support@example.invalid>';
   const originalFetch = globalThis.fetch, delivered = [];
-  globalThis.fetch = async (url, options) => { assert.equal(url, 'https://api.resend.com/emails'); delivered.push(JSON.parse(options.body)); return new Response('{}', { status: 200 }); };
+  globalThis.fetch = async (url, options) => { assert.equal(url, 'https://api.resend.com/emails'); delivered.push(JSON.parse(options.body)); return Response.json({ id: randomUUID() }); };
   try {
     const input = { ...fixture.users.colleague };
     await requestRecovery(input); await requestRecovery(input);
@@ -272,4 +280,23 @@ test('database-backed rate limits survive transactions and reset only after the 
 });
 test('complete group, record, organization-grant and revocation matrix for reads and writes', async () => {
   await permissionCases(fixture, sessions);
+});
+
+test('lifecycle, durable scoped drafts, duplicate/conflicting sends, participants and offline outbox', async () => {
+  await lifecycleCases(fixture, sessions);
+});
+test('secure email dispatch, authenticated intake and replay, isolated triage and protected file matrix', async () => {
+  await mailCases(fixture, sessions);
+});
+test('workspace combined filters, private saved views, real pagination and authorized atomic bulk changes', async () => {
+  await workspaceCases(fixture, sessions);
+});
+test('collaboration canned replies, scoped mentions, private notifications and expiring presence', async () => {
+  await collaborationCases(fixture, sessions);
+});
+test('collaboration durable draft saves replay across expired sessions without stale or duplicate sends', async () => {
+  await draftRecoveryCases(fixture, sessions);
+});
+test('merge preservation, read-only secondaries, incompatible access rejection and old-thread routing', async () => {
+  await mergeCases(fixture, sessions);
 });

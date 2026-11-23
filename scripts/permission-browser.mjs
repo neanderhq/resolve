@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { database } from '../lib/db.ts';
+import { requireIsolatedDatabase } from './fixtures.mjs';
 
 export function contactExposure(source, contact) {
   let decoded = source;
@@ -18,6 +21,7 @@ export function contactExposure(source, contact) {
 }
 
 export async function browserPermissions({ browser, fixture, origin, ticketUrl }) {
+  requireIsolatedDatabase();
   const contexts = [];
   const roles = {};
   let current = { role: 'setup', url: '/', status: 'not requested' };
@@ -70,6 +74,11 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
       roles[key] = { context, page: await context.newPage() };
     }
     const post = async (key, operation, form) => {
+      if (['reply', 'note', 'status', 'assign'].includes(operation)) {
+        const { database } = await import('../lib/db.ts');
+        const version = (await database().query('SELECT version FROM tickets WHERE id=$1', [form.ticket_id])).rows[0]?.version ?? 0;
+        form = { ...form, actor_id: fixture.users[key].id, version: String(version), submission_id: randomUUID(), resolution_details: 'Synthetic browser resolution.' };
+      }
       payloadEvidence = [];
       current = { role: key, url: safeUrl(origin + '/api/actions/' + operation), status: 'pending' };
       const response = await roles[key].context.request.post(origin + '/api/actions/' + operation, { headers: { origin }, form });
@@ -166,11 +175,15 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
     for (const [kind, target] of [['user', fixture.users.otherCustomer.id], ['organization', fixture.orgs.harbor]]) assert.equal((await post('admin', 'ticket-grant', { ticket_id: ticketId, kind, target_id: target })).status(), 404);
     await navigate('manager', origin + '/');
     await screenshot(roles.manager.page, 'test-results/manager-permissions-desktop.png');
-    assert.equal((await post('admin', 'deactivate-contact', { id: fixture.users.manager.id })).status(), 200);
-    for (const operation of ['reply', 'note', 'status', 'assign', 'ticket-grant', 'contact', 'organization', 'group', 'membership', 'update-contact', 'deactivate-contact', 'create-ticket']) assert.equal((await post('manager', operation, recordInput)).status(), 401);
-    for (const path of ['/', '/manage', '/tickets/new', '/tickets/' + ticketId]) {
-      await navigate('manager', origin + path);
-      assert.ok(roles.manager.page.url().includes('/login'));
+    try {
+      assert.equal((await post('admin', 'deactivate-contact', { id: fixture.users.manager.id })).status(), 200);
+      for (const operation of ['reply', 'note', 'status', 'assign', 'ticket-grant', 'contact', 'organization', 'group', 'membership', 'update-contact', 'deactivate-contact', 'create-ticket']) assert.equal((await post('manager', operation, recordInput)).status(), 401);
+      for (const path of ['/', '/manage', '/tickets/new', '/tickets/' + ticketId]) {
+        await navigate('manager', origin + path);
+        assert.ok(roles.manager.page.url().includes('/login'));
+      }
+    } finally {
+      await database().query('UPDATE users SET active=true WHERE tenant_id=$1 AND id=$2', [fixture.businesses.cedar, fixture.users.manager.id]);
     }
   } catch (error) {
     await mkdir('test-results', { recursive: true });

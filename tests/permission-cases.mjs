@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { signIn } from '../lib/auth.ts';
-import { directory, mutate, ticketData, workspaceData } from '../lib/resolve.ts';
+import { directory, ticketData, workspaceData } from '../lib/resolve.ts';
+import { mutate } from './ticket-actions.mjs';
 
 const rejected = (promise, status) => assert.rejects(promise, error => error.status === status);
 
@@ -35,10 +36,10 @@ export async function permissionCases(fixture, sessions) {
       const data = await workspaceData(sessions[key], queue);
       assert.ok(!data.tickets.some(row => row.id === restricted));
       const all = (await workspaceData(sessions[key], 'all')).tickets;
-      assert.equal(data.counts.open, all.filter(row => row.status === 'open').length);
-      assert.equal(data.counts.resolved, all.filter(row => row.status === 'resolved').length);
-      assert.equal(data.counts.mine, all.filter(row => row.status === 'open' && row.assignee_id === fixture.users[key].id).length);
-      assert.equal(data.counts.unassigned, all.filter(row => row.status === 'open' && !row.assignee_id).length);
+      assert.equal(data.counts.open, all.filter(row => ['new', 'open', 'pending_customer'].includes(row.status)).length);
+      assert.equal(data.counts.resolved, all.filter(row => ['resolved', 'closed'].includes(row.status)).length);
+      assert.equal(data.counts.mine, all.filter(row => ['new', 'open', 'pending_customer'].includes(row.status) && row.assignee_id === fixture.users[key].id).length);
+      assert.equal(data.counts.unassigned, all.filter(row => ['new', 'open', 'pending_customer'].includes(row.status) && !row.assignee_id).length);
       assert.ok(!JSON.stringify(data).includes('RESTRICTED-PRIVATE-NOTE'));
     }
     for (const operation of ['reply', 'note', 'status', 'assign']) await rejected(mutate(sessions[key], operation, recordInput), fixture.users[key].role === 'customer' && ['note', 'assign'].includes(operation) ? 403 : 404);
