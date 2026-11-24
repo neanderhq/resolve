@@ -41,6 +41,60 @@ is not test evidence. The historical automated permission results below apply on
 to the named GitHub revision; historical local reports do not certify changed code
 or live environments.
 
+## Published live setup checkpoint — 2026-11-24
+
+Latest coordinating-session evidence for the user's live setup request follows.
+This supersedes the earlier unpublished/environment-visibility observations below
+and in R-007/R-036/R-040, while preserving their history and all verbatim scope.
+This documentation-only action does not repeat live checks or change setup.
+
+| Live gate | Result and supplied evidence |
+| --- | --- |
+| Publication | **Pass:** https://resolve-ymql.apps.neander.ai; deployment `dep_e632d52e4ce9ca810a696082b883ee25` live, revision `resolve-ymql-00002-wtj`, main `06bea7e2744f2495e0b5c03832ddcf4d9fe1c106`, environment verified v2 |
+| Public HTTP/browser | **Partial:** urllib observed `/api/health` **200**, `/login` **200**, `/help/resolve` **500**. Browser displays **“We couldn’t load your workspace.”** and asks an administrator to check the connection/migrations. Descriptive evidence only; no screenshot file supplied |
+| Database and workspace identity | **Blocked:** health returns a fixed response without querying the database; it proves no database connectivity. No production query, migration, bootstrap or data mutation ran; root cause is **not established**. Missing migrations or an empty database must not be assumed |
+| Authenticated accounts/tickets | **Blocked / not run:** sign-in, ticket persistence, workspace name/slug/UUID and account counts remain unverified. The `resolve` URL segment is not workspace identity proof; `RESEND_INBOUND_TENANT_ID` is absent and was not set |
+| Recovery/outgoing mail | **Blocked / not run:** real password-reset delivery, different-password reset/sign-in, agent reply receipt in real inboxes and outbound worker checks; no live delivery or worker-running claim |
+| Inbound | **Blocked / not run:** left untouched and disabled per client instruction; provider disable state unverified. No receiving test until enabled by the client |
+
+The deployment skill confirms **presence only** of `DATABASE_URL` (Neon),
+`APP_ORIGIN`, `EMAIL_FROM`, `RESEND_API_KEY` and inbound address/domain/webhook
+settings; values are unverified and the exact configured receiving address is
+not readable. The client confirms the existing Resend key supports sending and
+receiving; this is not runtime verification. The approved outgoing sender remains
+`Resolve <no-reply@apps.neander.ai>`. Production logs report
+`runtime_status: scope_unresolved` and an empty runner fallback. Separate
+approved-workflow inspection confirms no injected database URL/Neon key or
+production mount, and no production-query/one-off tool. These are access limits,
+not a diagnosis of the workspace error. R-003 records the current blocker;
+R-007 records publication and R-020 retains the live mail gates.
+
+**Exact platform-owner blocker:** grant a secret-backed one-off on the existing
+deployment (or supply authorized Neon read-only results) to check connectivity,
+schema and role grants, `resolve_migrations` checksum/history for **001–010**,
+`businesses.id/name/slug` and account counts. Preserve existing records. If
+migrations are missing, review the missing SQL and backup first, then use the
+existing `pnpm db:migrate` command only through a **separately approved direct
+role**. No bootstrap unless emptiness is proven and the agreed workspace and
+first-administrator inputs are securely supplied. Stop at the missing access/admin
+step as the user requested. If several workspaces exist and the intended one is
+unclear, ask the user which to use; set the inbound tenant ID only from the verified
+`businesses.id` UUID after the workspace works and authenticated persistence passes.
+
+Source reply routing is `reply+<48hex opaque token>@<configured domain>`; webhook
+is https://resolve-ymql.apps.neander.ai/api/mail/resend with events
+`email.received`, `email.delivered`, `email.delivery_delayed`, `email.bounced` and
+`email.complained`. Before enabling, verify the provider receiving address,
+DNS/MX, signed webhook subscription and disable status with the client. Keep
+inbound disabled until the client enables it; only then test an incoming customer
+email with a supported attachment creating a ticket and a reply threading to that
+same ticket. No inbound setting or provider state was changed here.
+
+The coordinator should use its managed-preview tool for a desktop HTTP smoke check
+against the current chat's app; this is a separate check, not performed here.
+Visual review and final handoff remain with the user. Earlier local/CI evidence
+below retains only its recorded environment/revision scope.
+
 ## Outgoing approval and live readiness — 2026-11-23
 
 Current documentation baseline: HEAD `ecf5620b73c72b41bab324c247bb4b19bc8424c8`.
