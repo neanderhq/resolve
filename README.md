@@ -148,9 +148,16 @@ ticket state are rechecked after routing/escalation. No scheduler is provisioned
 Run a bounded batch of up to 100 tickets against the explicitly configured local
 database using `pnpm automation:run --confirm-automation`. In the approved image,
 the equivalent command in `/app` is
-`node scripts/run-automation.mjs --confirm-automation`. The optional Compose
-`tools` profile packages the same one-shot command, without a public dispatch
-endpoint or a scheduled service. No new provider secrets are needed.
+`node scripts/run-automation.mjs --confirm-automation`. Local Compose automation
+is kept in `.neander/compose.automation.yaml`, separate from the single-service
+Publish recipe. Run it explicitly with:
+
+```sh
+docker compose -f .neander/compose.yaml -f .neander/compose.automation.yaml --profile tools run --rm automation
+```
+
+This remains a one-shot command, without a public dispatch endpoint or a scheduled
+service. No new provider secrets are needed.
 
 ## Knowledge base and satisfaction
 

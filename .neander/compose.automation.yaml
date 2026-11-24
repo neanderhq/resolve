@@ -1,0 +1,8 @@
+services:
+  automation:
+    profiles: [tools]
+    build:
+      context: ..
+      dockerfile: .neander/Dockerfile
+    secrets: [neander_environment]
+    command: [node, scripts/run-automation.mjs, --confirm-automation]
