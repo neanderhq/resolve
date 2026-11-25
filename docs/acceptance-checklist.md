@@ -41,6 +41,108 @@ is not test evidence. The historical automated permission results below apply on
 to the named GitHub revision; historical local reports do not certify changed code
 or live environments.
 
+## Release-blocker evidence update — 2026-11-25
+
+Documentation-only reconciliation of supplied current-session observations and
+source inspection. This update supersedes older deployment, public-HTTP and
+preview observations where they conflict; all earlier passed evidence remains
+historical for its named revision and environment. It does not certify a repair,
+authenticated acceptance or a final handoff. No suites were rerun.
+
+| Release gate | Current evidence and remaining action |
+| --- | --- |
+| Published revision and public HTTP | **Partial:** supplied current-session verification identifies live revision `resolve-ymql-00004-lmf`, commit `06bea7e2744f2495e0b5c03832ddcf4d9fe1c106`, environment version **4**, with configured variable names observed. Fresh public requests to https://resolve-ymql.apps.neander.ai/ (`/`), `/api/health` and `/help/resolve` returned **200**. These are HTTP observations, not browser, sign-in, database identity or authenticated workflow success; configuration values are not recorded or revalidated here. |
+| R-041 inbound attachment | **Blocked:** user reports an authenticated Gmail message with a valid **44-byte `text/plain`** file reached Resend but entered Resolve triage. Reported download host is `cdn.resend.app` with a provider-prefixed path; the **actual prefix is NOT known**. Source in `lib/mail-inbound.ts` accepts only `inbound-cdn.resend.com` and exact `/{messageId}/attachments/{attachmentId}`; rejected locations set an unsafe-attachment issue, clear files and trigger triage. Existing tests use the old synthetic shape or bypass retrieval. No safe code change or regression/release retest is established. |
+| Required provider evidence and repair | **Blocked:** obtain a sanitized actual pathname template **without the signed query**, or approved secret-backed provider diagnostics. No such executor is available in this session. Do not guess the prefix or record signed URLs. Then narrowly repair validation, retain HTTPS/exact host/path checks, redirects disabled, size/type limits and protected access; add focused regression coverage, pass required checks/review, publish through Neander and verify the deployed revision. Retest a fresh email creating **one ticket** and an authorized customer downloading the **original file bytes**. |
+| Mail delivery and recurring jobs | **Partial / blocked:** user reports the published plain-text round trip passed with one queued staff reply dispatched manually; preserve that as reported historical evidence only. Automatic delivery remains unverified. No scheduler inspection/configuration tool is available; platform owner must confirm a supported recurring mechanism for the existing outbound worker and automation jobs, permissions and any cost before provisioning. Then prove inbox receipt without manual dispatch and a Gmail reply on the same ticket. |
+| Managed preview | **Blocked:** recovery returned exactly **“Preview owner is unavailable. Previous services may survive; automatic replacement is blocked.”** `http://127.0.0.1:3000` serves an unrelated Plate app and is **not a valid Resolve preview**. Platform owner must restore/select the current chat's Resolve preview; coordinator should use its managed-preview tool for a desktop HTTP smoke check and confirm Resolve before authenticated checks. No valid preview URL is available for phone acceptance yet. |
+| Workspace and secure QA access | **Unverified / blocked:** user supplied workspace `resolve` and tenant `98e8f350-b670-4e54-9f1b-7749432c46d9`; database identity has not been independently confirmed. No approved QA credentials/inbox access is available. Obtain approved staff/customer QA access privately, including a dedicated recovery account and real received-mail access; do not overwrite accounts or bootstrap. |
+| Recovery and role acceptance | **Blocked / not run:** authenticated preview/published desktop and actual Android checks await the correct preview and secure QA access. Verify real recovery mail, a different new password, new sign-in, rejection of the old password and rejection of the used reset link; complete staff/customer ticket, reply, download and cross-role denial checks. No fresh screenshots or authenticated results supplied. |
+| Managed backup and restore | **Blocked:** no backup/restore target tools or approved isolated destination is available. Database/platform owner must identify managed backup options and an approved isolated restore destination with email and jobs disabled; disclose any cost before provisioning. Historical isolated local restore passes do not establish managed restore. |
+
+Only `docs/bugs.csv` and this checklist are updated in this action. Existing source,
+setup and records are preserved. No commit, push, publication, provisioning, costs,
+configuration or data changes occurred. R-041 remains open; final handoff is not
+ready. Credentials, signed queries and reset URLs must stay out of Git, logs,
+screenshots and handoff evidence.
+
+### Actual Android checklist — owner-run, not yet executed
+
+Use published https://resolve-ymql.apps.neander.ai/ now only with approved QA
+access. Repeat on the **verified Resolve preview URL once restored**; do not use
+the Plate app at localhost as Resolve evidence. Use separate staff and customer
+sessions and dedicated QA records. Record each environment, deployed revision,
+Android/browser version and Pass/Fail with redacted screenshots.
+
+1. Sign in as the approved staff account and customer account; confirm the correct
+   workspace and usable ticket lists on the actual phone.
+2. Create one QA ticket, send staff/customer replies and download its supported
+   text attachment as the authorized customer; compare the original file bytes.
+   For R-041 acceptance after repair/release, send a fresh authenticated Gmail
+   email with the valid 44-byte text attachment and verify exactly one ticket.
+3. Confirm the customer cannot open staff-only notes/files or another customer's
+   unshared ticket/file through direct links; confirm staff access follows their
+   assigned permissions. Keep denied-content details out of screenshots.
+4. For a dedicated QA account, request recovery, receive the real email, open its
+   link and choose a different password. Verify new sign-in, old-password
+   rejection and used-link rejection. Do not capture credentials or reset URLs.
+5. Capture redacted ticket/reply/download and denial results separately for
+   preview and published; mark unavailable checks Blocked rather than Pass.
+
+## Published live setup checkpoint — 2026-11-24
+
+Latest coordinating-session evidence for the user's live setup request follows.
+This supersedes the earlier unpublished/environment-visibility observations below
+and in R-007/R-036/R-040, while preserving their history and all verbatim scope.
+This documentation-only action does not repeat live checks or change setup.
+
+| Live gate | Result and supplied evidence |
+| --- | --- |
+| Publication | **Pass:** https://resolve-ymql.apps.neander.ai; deployment `dep_e632d52e4ce9ca810a696082b883ee25` live, revision `resolve-ymql-00002-wtj`, main `06bea7e2744f2495e0b5c03832ddcf4d9fe1c106`, environment verified v2 |
+| Public HTTP/browser | **Partial:** urllib observed `/api/health` **200**, `/login` **200**, `/help/resolve` **500**. Browser displays **“We couldn’t load your workspace.”** and asks an administrator to check the connection/migrations. Descriptive evidence only; no screenshot file supplied |
+| Database and workspace identity | **Blocked:** health returns a fixed response without querying the database; it proves no database connectivity. No production query, migration, bootstrap or data mutation ran; root cause is **not established**. Missing migrations or an empty database must not be assumed |
+| Authenticated accounts/tickets | **Blocked / not run:** sign-in, ticket persistence, workspace name/slug/UUID and account counts remain unverified. The `resolve` URL segment is not workspace identity proof; `RESEND_INBOUND_TENANT_ID` is absent and was not set |
+| Recovery/outgoing mail | **Blocked / not run:** real password-reset delivery, different-password reset/sign-in, agent reply receipt in real inboxes and outbound worker checks; no live delivery or worker-running claim |
+| Inbound | **Blocked / not run:** left untouched and disabled per client instruction; provider disable state unverified. No receiving test until enabled by the client |
+
+The deployment skill confirms **presence only** of `DATABASE_URL` (Neon),
+`APP_ORIGIN`, `EMAIL_FROM`, `RESEND_API_KEY` and inbound address/domain/webhook
+settings; values are unverified and the exact configured receiving address is
+not readable. The client confirms the existing Resend key supports sending and
+receiving; this is not runtime verification. The approved outgoing sender remains
+`Resolve <no-reply@apps.neander.ai>`. Production logs report
+`runtime_status: scope_unresolved` and an empty runner fallback. Separate
+approved-workflow inspection confirms no injected database URL/Neon key or
+production mount, and no production-query/one-off tool. These are access limits,
+not a diagnosis of the workspace error. R-003 records the current blocker;
+R-007 records publication and R-020 retains the live mail gates.
+
+**Exact platform-owner blocker:** grant a secret-backed one-off on the existing
+deployment (or supply authorized Neon read-only results) to check connectivity,
+schema and role grants, `resolve_migrations` checksum/history for **001–010**,
+`businesses.id/name/slug` and account counts. Preserve existing records. If
+migrations are missing, review the missing SQL and backup first, then use the
+existing `pnpm db:migrate` command only through a **separately approved direct
+role**. No bootstrap unless emptiness is proven and the agreed workspace and
+first-administrator inputs are securely supplied. Stop at the missing access/admin
+step as the user requested. If several workspaces exist and the intended one is
+unclear, ask the user which to use; set the inbound tenant ID only from the verified
+`businesses.id` UUID after the workspace works and authenticated persistence passes.
+
+Source reply routing is `reply+<48hex opaque token>@<configured domain>`; webhook
+is https://resolve-ymql.apps.neander.ai/api/mail/resend with events
+`email.received`, `email.delivered`, `email.delivery_delayed`, `email.bounced` and
+`email.complained`. Before enabling, verify the provider receiving address,
+DNS/MX, signed webhook subscription and disable status with the client. Keep
+inbound disabled until the client enables it; only then test an incoming customer
+email with a supported attachment creating a ticket and a reply threading to that
+same ticket. No inbound setting or provider state was changed here.
+
+The coordinator should use its managed-preview tool for a desktop HTTP smoke check
+against the current chat's app; this is a separate check, not performed here.
+Visual review and final handoff remain with the user. Earlier local/CI evidence
+below retains only its recorded environment/revision scope.
+
 ## Outgoing approval and live readiness — 2026-11-23
 
 Current documentation baseline: HEAD `ecf5620b73c72b41bab324c247bb4b19bc8424c8`.
