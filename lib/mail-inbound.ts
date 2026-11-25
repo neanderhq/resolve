@@ -43,7 +43,8 @@ export async function retrieveReceived(id: string, request: typeof fetch = fetch
         if (item.content_type !== 'text/plain' || !Number.isInteger(item.size) || item.size < 1 || item.size > fileLimit) throw new AppError('Unsupported inbound attachment.', 415);
         const attachment = await providerJson(`/emails/receiving/${id}/attachments/${uuid(item.id)}`, request);
         const url = new URL(attachment.download_url);
-        if (url.protocol !== 'https:' || url.hostname !== 'inbound-cdn.resend.com' || url.port || url.username || url.password || url.pathname !== `/${id}/attachments/${item.id}`) throw new AppError('Unsupported attachment download location.', 415);
+        const trustedLocation = (url.hostname === 'cdn.resend.app' && url.pathname === `/receiving/${id}/attachments/${item.id}`) || (url.hostname === 'inbound-cdn.resend.com' && url.pathname === `/${id}/attachments/${item.id}`);
+        if (url.protocol !== 'https:' || url.port || url.username || url.password || !trustedLocation) throw new AppError('Unsupported attachment download location.', 415);
         const response = await request(url, { redirect: 'error', signal: AbortSignal.timeout(10000) });
         if (!response.ok) throw new AppError('Attachment provider is unavailable.', 503);
         const file = { filename: item.filename, type: item.content_type, content: await boundedBody(response, fileLimit) };

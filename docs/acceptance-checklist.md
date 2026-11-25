@@ -41,6 +41,28 @@ is not test evidence. The historical automated permission results below apply on
 to the named GitHub revision; historical local reports do not certify changed code
 or live environments.
 
+## R-041 attachment adapter source fix — 2026-11-25
+
+Local uncommitted fix on `neander/r041-resend-attachments`, based on locally
+recorded `origin/main` `8aa7e859c2930cdc4b0c77d94d2aef07aa072719`.
+The user confirmed the provider path. The adapter now accepts only paired
+`cdn.resend.app` + `/receiving/{messageId}/attachments/{attachmentId}` and legacy
+`inbound-cdn.resend.com` + `/{messageId}/attachments/{attachmentId}`, with matching
+validated IDs. HTTPS, no credentials/nondefault ports, redirect rejection, API
+credential isolation, ten-second timeouts, file limits and protected access remain.
+
+Local check: Node **24.22.3**, `node --test tests/mail.test.mjs`, exit **0**:
+**25 tests passed, 0 failed**. Synthetic 44-byte files match exactly for both
+shapes. Unexpected/lookalike hosts, mismatched message and attachment IDs, crossed
+host/path pairs, HTTP, credentials, nondefault ports and extra paths are rejected
+before download. No live URLs or secrets were used.
+
+Required CI owns broader suites, including `pnpm verify` and production checks;
+those were not run in this focused action. Publication and fresh live retest
+remain pending: exactly one ticket from authenticated email, identical authorized
+attachment bytes, and signed-out download denial. No commit, push or publication
+performed. Earlier acceptance evidence below remains historical.
+
 ## Outgoing approval and live readiness — 2026-11-23
 
 Current documentation baseline: HEAD `ecf5620b73c72b41bab324c247bb4b19bc8424c8`.

@@ -45,26 +45,67 @@ test('Resend adapter uses server credentials, stable key, Resolve sender and opa
     await assert.rejects(sendProviderMail(mail, async () => Response.json({})));
   } finally { process.env = saved; }
 });
-test('received-email adapter retrieves trusted auth and bounded files without forwarding credentials to CDN', async () => {
+test('received-email adapter retrieves trusted auth and bounded files without forwarding credentials to CDN', async t => {
   const saved = process.env.RESEND_API_KEY; process.env.RESEND_API_KEY = 'synthetic-only';
-  const id = randomUUID(), attachment = randomUUID();
-  const input = { id, from: 'customer@example.invalid', to: ['support@mail.example.invalid'], subject: 'Help', text: 'Plain request', headers: { 'Auto-Submitted': 'no' }, authentication: { dmarc: 'pass' }, attachments: [{ id: attachment, filename: 'log.txt', size: 3, content_type: 'text/plain' }] };
+  const id = randomUUID(), attachment = randomUUID(), otherId = randomUUID();
+  const content = Buffer.from('Synthetic attachment for R-041 verification\n');
+  assert.equal(content.length, 44);
+  const input = { id, from: 'customer@example.invalid', to: ['support@mail.example.invalid'], subject: 'Help', text: 'Plain request', headers: { 'Auto-Submitted': 'no' }, authentication: { dmarc: 'pass' }, attachments: [{ id: attachment, filename: 'log.txt', size: content.length, content_type: 'text/plain' }] };
   let location = `https://inbound-cdn.resend.com/${id}/attachments/${attachment}?signature=synthetic`;
+  let downloads = 0;
   const request = async (url, options) => {
+    assert.equal(options.redirect, 'error');
+    assert.ok(options.signal instanceof AbortSignal);
+    assert.equal(options.signal.aborted, false);
     if (String(url).startsWith('https://api.resend.com/')) {
       assert.equal(options.headers.Authorization, 'Bearer synthetic-only');
       return Response.json(String(url).endsWith(attachment) ? { download_url: location } : input);
     }
-    assert.equal(String(url), location); assert.equal(options.headers, undefined); assert.equal(options.redirect, 'error');
-    return new Response('log');
+    downloads++;
+    assert.equal(String(url), location); assert.equal(options.headers, undefined);
+    return new Response(content);
   };
   try {
-    const mail = await retrieveReceived(id, request);
-    assert.equal(mail.authentication.dmarc, 'pass'); assert.equal(mail.headers['auto-submitted'], 'no');
-    assert.equal(mail.files[0].content.toString(), 'log');
-    location = 'http://127.0.0.1/internal';
-    assert.match((await retrieveReceived(id, request)).issue, /unsafe attachment/);
-    assert.equal((await retrieveReceived(id, request)).files.length, 0);
+    for (const [name, base] of [['confirmed', `https://cdn.resend.app/receiving/${id}/attachments/${attachment}`], ['legacy', `https://inbound-cdn.resend.com/${id}/attachments/${attachment}`]]) {
+      await t.test(`${name} host/path imports identical bytes without CDN credentials`, async () => {
+        location = `${base}?signature=synthetic`;
+        const before = downloads, mail = await retrieveReceived(id, request);
+        assert.equal(downloads, before + 1);
+        assert.equal(mail.issue, undefined);
+        assert.equal(mail.authentication.dmarc, 'pass'); assert.equal(mail.headers['auto-submitted'], 'no');
+        assert.equal(mail.files.length, 1);
+        assert.deepEqual(mail.files[0].content, content);
+      });
+    }
+    const invalidLocations = [
+      ['unexpected host', `https://example.invalid/receiving/${id}/attachments/${attachment}`],
+      ['lookalike host suffix', `https://cdn.resend.app.example.invalid/receiving/${id}/attachments/${attachment}`],
+      ['lookalike host prefix', `https://fake-cdn.resend.app/receiving/${id}/attachments/${attachment}`],
+      ['lookalike legacy host', `https://inbound-cdn.resend.com.example.invalid/${id}/attachments/${attachment}`],
+      ['confirmed host with legacy path', `https://cdn.resend.app/${id}/attachments/${attachment}`],
+      ['legacy host with confirmed path', `https://inbound-cdn.resend.com/receiving/${id}/attachments/${attachment}`],
+      ['local HTTP', 'http://127.0.0.1/internal'],
+    ];
+    for (const [name, host, prefix] of [['confirmed', 'cdn.resend.app', '/receiving'], ['legacy', 'inbound-cdn.resend.com', '']]) {
+      invalidLocations.push(
+        [`${name} mismatched message ID`, `https://${host}${prefix}/${otherId}/attachments/${attachment}`],
+        [`${name} mismatched attachment ID`, `https://${host}${prefix}/${id}/attachments/${otherId}`],
+        [`${name} HTTP`, `http://${host}${prefix}/${id}/attachments/${attachment}`],
+        [`${name} credentials`, `https://synthetic:synthetic@${host}${prefix}/${id}/attachments/${attachment}`],
+        [`${name} nondefault port`, `https://${host}:444${prefix}/${id}/attachments/${attachment}`],
+        [`${name} extra path`, `https://${host}${prefix}/${id}/attachments/${attachment}/extra`],
+      );
+    }
+    for (const [name, invalidLocation] of invalidLocations) {
+      await t.test(`${name} rejected before download`, async () => {
+        location = invalidLocation;
+        const before = downloads, mail = await retrieveReceived(id, request);
+        assert.match(mail.issue, /unsafe attachment/);
+        assert.equal(mail.files.length, 0);
+        assert.equal(downloads, before);
+      });
+    }
+    location = `https://cdn.resend.app/receiving/${id}/attachments/${attachment}?signature=synthetic`;
     input.attachments[0].content_type = 'text/html';
     assert.match((await retrieveReceived(id, request)).issue, /unsafe attachment/);
     input.text = null;
