@@ -1,14 +1,22 @@
 import type { NextConfig } from "next";
+const securityPolicy = "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
 const config: NextConfig = {
   output: "standalone", outputFileTracingRoot: process.cwd(),
+  // Worker imports run outside the Next bundle; include their parser assets.
+  outputFileTracingIncludes: { '/api/files': ['./lib/file-validator.mjs', './node_modules/pdfjs-dist/**/*', './node_modules/sharp/**/*', './node_modules/@img/**/*', './node_modules/@napi-rs/**/*', './node_modules/.pnpm/@napi-rs+canvas*/node_modules/@napi-rs/**/*'], '/api/mail/resend': ['./lib/file-validator.mjs', './node_modules/pdfjs-dist/**/*', './node_modules/sharp/**/*', './node_modules/@img/**/*', './node_modules/@napi-rs/**/*', './node_modules/.pnpm/@napi-rs+canvas*/node_modules/@napi-rs/**/*'] },
   async headers() {
     return [{ source: '/:path*', headers: [
       { key: 'X-Content-Type-Options', value: 'nosniff' },
       { key: 'X-Frame-Options', value: 'DENY' },
       { key: 'Referrer-Policy', value: 'no-referrer' },
       { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
-      { key: 'Content-Security-Policy', value: "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" },
-    ] }];
+      { key: 'Content-Security-Policy', value: securityPolicy },
+    ] }, {
+      // The last matching config header wins over the global and route policies.
+      source: '/api/files/:id', headers: [
+        { key: 'Content-Security-Policy', value: `${securityPolicy}; default-src 'none'; sandbox` },
+      ],
+    }];
   },
 };
 export default config;

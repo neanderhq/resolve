@@ -1,5 +1,6 @@
 services:
   web:
+    # PDF/image parsing runs in bounded Node workers; no external service or secret.
     build:
       context: ..
       dockerfile: .neander/Dockerfile

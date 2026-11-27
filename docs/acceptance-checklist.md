@@ -1,45 +1,44 @@
 # Resolve durable acceptance checklist
 
-Source: the complete user-supplied “Pasted text.txt” attached as text in the
-2026-11-22 handoff, preserved below. It is available, not a missing dependency.
-Earlier checkpoint (2026-11-23): documentation reconciliation at confirmed source
-HEAD `ab09b96b88aa431c110df1b7de6ec01334d96204`. Reporting/imports/operations
-are implemented and locally retested as recorded below; live-service, authenticated
-preview, publication and phone acceptance remain separate gates. Earlier scoped
-instructions and evidence are historical. Preserve runtime/setup and all supplied
-requirements; this checkpoint changes only the three existing release documents.
-Earlier scoped instruction (2026-11-23): finish the saved SLA/automation checkpoint
-above `6f92405`, fix the concrete Holidays browser failure without weakening
-assertions, review related correctness, and verify locally. No knowledge-base or
-satisfaction expansion, runtime reinstall, commit, push or shell-started preview.
-Earlier scoped instruction (2026-11-23): diagnose and fix the immediate New Ticket
-subject-clearing report at clean PR #3 head `6f92405`; reproduce with production
-Chromium and verify immediate typing preserves the subject and creates exactly
-one ticket. Keep existing assertions and runtime/setup; no SLA work, commit,
-push or shell-started preview. The broader attached requirements remain below.
-Earlier scoped instruction: group 1 backend/runtime only on the clean selected
-PR #3 branch after `5a1ebddab567c23d12619ccceb7365d1259a26ef`: package and test
-the worker, protected incoming/outgoing files and synthetic mail robustness.
-No UI/group-2 expansion, commit, push, merge, provisioning or spend. Preserve the
-full verbatim scope below; remaining live dependencies do not become passes.
-Prior scoped instruction: continue PR #3 on `neander/lifecycle-collaboration-email`
-and fix lost-response retry before further email work. Preserve the original
-submission key and payload, replay before saving a deleted draft, recover the
-redirect once, reject changed-payload key reuse, and retain authorization and
-concurrency checks. Add a real Chromium lost-response regression and rerun verify,
-isolated phase tests, a fresh production image, entrypoint and full Chromium suite.
-The lifecycle/collaboration/outbound queue slice remains stacked above PR #2 at
-`15f5b3a`. No commits, pushes, publication, provisioning or real database mutations
-are authorized in this action; later publication and CI belong to the parent.
-Preserve saved setup, private visibility, existing records and approval gates for
-services, spend, expanded access and public release. The plan remains in progress.
+## Published release checkpoint — 2026-11-25
 
-Statuses: **Pass** = observed evidence for the named environment and revision;
-**Partial** = some source exists, not full acceptance; **Blocked** = named external
-dependency; **Not run** = not executed or not yet implemented. Source inspection
-is not test evidence. The historical automated permission results below apply only
-to the named GitHub revision; historical local reports do not certify changed code
-or live environments.
+Authoritative coordinating-session facts: [PR #7](https://github.com/neanderhq/resolve/pull/7)
+was squash merged normally, **no override**, with **policy/app/production success**.
+Merged and **DEPLOYED** commit `568fa8a56b39dc0b8de8e7793847a92a1fc8180e`;
+deployment `dep_f5bc2fa50c609482d075bbecb6169ced`: **live**, `deployed: true`,
+**provider verified**. These facts supersede conflicting historical notes below.
+
+Public https://resolve-ymql.apps.neander.ai/help/resolve was actually browser-rendered:
+**Resolve help**, **How can we help?**, **zero matching articles**. The old workspace
+error is no longer present; authenticated production desktop flows remain untested.
+**R-041 stays open**: fresh authenticated email → exactly one ticket, customer
+download identical to the original bytes, and signed-out denial are **not tested**.
+No secure QA/customer session or inbox access is available. Owner/mail administrator
+must privately supply those and the **exact receiving address**, which is unavailable;
+do not invent it or infer it from the public URL.
+
+Remaining blockers and owner actions:
+
+- Owner/mail administrator: provide secure QA/customer/staff sessions and controlled
+  inbox access; complete the fresh R-041 checks, scheduled staff reply received in
+  Gmail and customer reply on the same ticket. Dedicated-QA recovery must verify a
+  different password, old-password rejection, used/expired-link rejection and old-session denial.
+- Platform/scheduler and database owners: scheduled-worker and isolated backup/restore
+  execution are **unsupported in exposed deployment tools**. Supply an approved
+  execution mechanism and isolated restore target with email/jobs disabled. Costs
+  are **unknown**; obtain exact costs and approval first. No provisioning performed.
+- Platform owner: managed preview is **unconfigured**; this fresh checkout lacks
+  dependencies, environment and QA credentials. **No preview URL** is available.
+  Supply approved configuration/access; coordinator must use the managed-preview
+  tool for desktop HTTP/rendered smoke and authenticated checks.
+- Owner: repository `**/*.zip` search found **no ZIP**. **Please supply the existing
+  handover ZIP location** for the walkthrough, bug/acceptance report, sanitized
+  screenshots/logs and sample CSVs. No duplicate ZIP created; handoff is **not final**.
+
+Android steps: see the [current handover](phase-one-handover.md#android-manual-checks--not-run)
+for production and preview once access/URL are supplied. Documentation format only
+was checked here; no tests rerun, source/config changes, secrets or signed URLs,
+commit, push or new PR. Earlier evidence and full requirements remain below.
 
 ## R-041 attachment adapter source fix — 2026-11-25
 
@@ -820,3 +819,179 @@ Use feature branches and focused PRs. Preserve CI and maintainer review. Keep th
 Excluded scope: chat, AI features, voice or social integrations, multi-brand, billing and payments, refunds, CRM, SSO, ticket splitting, cross-requester merging, enterprise workflow or workforce tools, native apps, and ITSM asset, problem, or change modules.
 
 Start with the permission fixes and first product PR, then continue through the full scope. Use the acceptance checklist to track progress through delivery.
+
+
+## PDF/JPEG/PNG attachment source extension — 2026-11-27
+
+Local, uncommitted branch `neander/pdf-image-attachments`, based on `568fa8a`.
+The three pre-existing document changes are preserved. No commit, push, PR,
+publication, managed preview, scheduling or production database operation was
+performed for this extension. The published revision recorded above does **not**
+contain this extension; R-041 remains open for fresh live evidence.
+
+Portal and authenticated inbound mail now share server-side TXT/PDF/JPEG/PNG
+validation. PDF.js parses all pages/operators/text; Sharp fully decodes images.
+Filename, MIME and parsed format must match. Truncation, bad PNG CRCs, broken PDF
+cross-references, unsupported formats and inbound byte-size mismatches are rejected.
+Original bytes, 256 KiB, five/message and 100/ticket limits, current ticket/private
+note access, download disposition/security headers and the two R041 provider
+host/path pairs are retained. Additive migration `011_attachment_formats.sql`
+changes only the content-type allowlist; applied migrations are unchanged.
+
+Parser limits: two simultaneous workers/process, five seconds, 96 MiB V8 old heap
+plus 16 MiB young heap/4 MiB stack, four-million-pixel images, 100 PDF pages.
+Encrypted/unreadable/repaired PDFs and animated PNG are unsupported. These are
+structural/content checks, not an antivirus certification. Parser/native assets
+are included in standalone output; local packaged PDF parser smoke passed.
+
+Prior verification handoff reports passing `pnpm verify`, production audit, fresh
+Docker build, entrypoint, worker, 27 mail cases and 44 database/phase cases.
+Final image `resolve:attachments`:
+`sha256:d13787a427f19c1b15fd182b41038e4b940e9faa801ea19801c6f7143e4ad584`
+(Linux ARM64, Node 24.22.3, Next.js 16.4.6). Logs:
+`/var/folders/h2/9fy_skg53nzg98f8qlcjhyjw0000gn/T/resolve-attachment-check-aht4ci4x`.
+These checks were not rerun during the selector-only correction.
+
+Full production Chromium and focused `--attachments-only` both failed on stale
+locators, also with pinned Node 24.22.3: operations expected “Attach a text file
+to this message”; attachment upload expected the exact link “sample.txt” while
+its accessible name is “Download sample.txt”. Selectors now match the UI summary,
+“Upload file” button and “Attachment” field; the shared download selector uses
+“Download” plus the filename for TXT/PDF/JPEG/PNG and public/private uploads.
+Existing byte, header, rejection, count and permission assertions are preserved.
+Source inspection found no other obsolete attachment UI selectors in scripts/tests.
+The subsequent full production Chromium rerun with Node 24.22.3 and the existing
+`resolve:attachments` image passed operations and all earlier journeys, then failed
+on the first customer TXT download at the required `sandbox` assertion. The actual
+CSP was `frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'`:
+the global config header replaced the route's `default-src 'none'; sandbox` policy.
+The verification log is `/tmp/resolve-attachments-production-selector-retest.log`;
+the prior executor reported exit 1 (the exact command was not retained).
+PDF/JPEG/PNG and the remaining attachment checks were not reached.
+
+The narrow config correction adds a later `/api/files/:id` CSP rule combining all
+four global directives with `default-src 'none'; sandbox`. Other global headers
+still apply. The route retains attachment disposition, private/no-store caching,
+content type, nosniff and current download authorization; no inline viewing is added.
+The shared browser download check retains every existing assertion and now requires
+all six exact CSP directives for every tested format and public/private download.
+Subsequent verification supplied by the prior executor passed `pnpm verify`
+(57 Node tests, nine policy checks, lint, types and build) and rebuilt the image as
+`sha256:c54437d70a7dac311bc8cb432d267c43395fb343523c30f39e923ab49e180727`.
+Full Chromium passed earlier journeys and TXT download headers/access, then failed
+the next binary upload with 415. Logs: `/tmp/resolve-csp-final-verify.log`,
+`/tmp/resolve-csp-final-build.log`, `/tmp/resolve-csp-final-production.log`.
+
+### Packaged PDF worker correction and focused retest — 2026-11-27
+
+Reproduced the 415 against that actual image with the focused production journey
+(`/tmp/resolve-binary-repro.log`, exit 1). A raw worker using the packaged
+`/app/lib/file-validator.mjs`, empty environment and the existing heap limits
+accepted the same synthetic PDF. The web build instead launched a Turbopack
+worker chunk. Diagnostic instrumentation only in a disposable container exposed
+`TypeError: {(intermediate value)(intermediate value)}.resolve is not a function`.
+Turbopack replaced `import.meta` with an object lacking `resolve`, breaking the
+font-package resolution before document parsing. This was a bundling defect,
+not malformed fixture content, missing native assets, permissions or resource limits.
+
+`lib/files.ts` now obtains Node's Worker through an ignored native dynamic import,
+so Next preserves the packaged worker source and its native PDF.js module/asset
+resolution. The fresh compiled server was inspected to confirm the native import
+and `/app/lib/file-validator.mjs` worker path. No validation rule, deadline, heap,
+concurrency, pixel/page, upload-count or byte limit was relaxed. No new runtime
+requirement or secret was added.
+
+Browser upload failures now identify MIME format, byte count and expected/actual
+HTTP status without dumping response contents. After public formats/rejections
+passed, the journey exposed a separate test setup defect: its direct private-note
+POST lacked the existing required submission/version fields. The test now creates
+the note through the normal UI form; application permissions remain unchanged.
+
+Fresh image `resolve:attachments`:
+`sha256:d200a53daa32d8ff8de245d04ae1909100e79f30689aabf94b52f2641ec29852`
+(Linux ARM64, Node 24.22.3). Docker build passed, log
+`/tmp/resolve-binary-fixed-build.log`. Focused production Chromium passed, exit 0,
+log `/tmp/resolve-binary-fixed-focused.log`: customer and private-note uploads for
+TXT/PDF/JPEG/PNG; exact original download bytes; MIME/disposition/nosniff/no-store;
+all six CSP directives including sandbox/default-src none; malformed/truncated,
+mismatched and unsupported file rejection; signed-out/foreign/private-note denials;
+four public stored files and no private-note leakage. `pnpm verify` passed again
+on Node 24.22.3 (57 Node tests, nine policy tests, lint, types, production build),
+log `/tmp/resolve-binary-fixed-verify.log`. `pnpm test:phase` passed 44/44
+isolated database cases, including authenticated synthetic inbound import for each
+format, one created ticket, identical downloaded bytes, count limits and access
+denials; log `/tmp/resolve-binary-fixed-phase.log`. The latest checks explicitly
+prepend the pinned Node installation to `PATH` before invoking pnpm's JS entrypoint;
+`mise exec -- pnpm` alone used host Node 24.4.1 for the initial failing reproduction.
+The final checks and final image use Node 24.22.3.
+
+No publication or fresh live format evidence is claimed. R-041 remains OPEN.
+Earlier successful unrelated full-suite journeys are reused; the full production
+suite was not repeated after this focused parser correction. Parent/client team
+must collect fresh deployed portal/email/download evidence through the normal
+release workflow. Managed preview and scheduling stay with the client. Parent
+should use its managed-preview tool for a desktop HTTP smoke against this chat's
+current app. No preview was started here. The generated `next-env.d.ts` difference
+only points to production-generated types after builds and is retained.
+
+Recorded check commands (historical and current; latest results above):
+`pnpm verify`; `pnpm test:phase`; `pnpm audit --prod --audit-level high`;
+`docker build -f .neander/Dockerfile -t resolve:attachments .`;
+`NEANDER_TEMPLATE_IMAGE=resolve:attachments python3 scripts/test_entrypoint.py`;
+`NEANDER_TEMPLATE_IMAGE=resolve:attachments pnpm test:worker`;
+`NEANDER_TEMPLATE_IMAGE=resolve:attachments pnpm test:production --attachments-only`;
+`NEANDER_TEMPLATE_IMAGE=resolve:attachments pnpm test:production`.
+
+Preview is deferred to the client's team. Launch cwd:
+`/Users/alireza/neander-projects/resolve-neander-worktrees/resolve-r041-published`;
+command `mise exec -- pnpm dev`; URL `http://127.0.0.1:3000` with approved isolated
+configuration. Parent should use its managed-preview tool for the desktop HTTP
+smoke against this chat's app; no managed-preview result is claimed here.
+
+### Fresh full verification of preserved upload fix — 2026-11-27
+
+Inspected every changed/untracked file, including parser, binary fixtures, tests,
+generated `next-env.d.ts` and earlier setup/release documents. The native Worker
+correction above was already present and is retained without another code rewrite.
+This checkpoint changes only acceptance/bug evidence. Earlier release/setup work
+is preserved. The earlier post-fix full-suite gap is now closed locally.
+
+All final checks exited **0** on Node **24.22.3**, pnpm **11.18.0**:
+`pnpm verify` (57 Node tests, nine policy checks, types, lint and build);
+`pnpm test:phase` (44/44 isolated database cases, including all four inbound formats,
+exact bytes, five/message and 100/ticket limits and additive migration preservation);
+`pnpm audit --prod --audit-level high` (no known vulnerabilities);
+`docker build --no-cache -f .neander/Dockerfile -t resolve:attachments-resume-20261127 .`;
+and, with `NEANDER_TEMPLATE_IMAGE=resolve:attachments-resume-20261127`,
+`python3 scripts/test_entrypoint.py` (1/1), `pnpm test:worker` and the **full**
+`pnpm test:production` Chromium suite, including attachments and all prior journeys.
+No earlier image's results are reused for these final outcomes.
+
+Fresh Linux ARM64 image:
+`sha256:6ff6047e23e0e137129cd23703d730aaf1655d602cd9e356828d80d9fd70e15e`.
+Image inspection confirmed Node 24.22.3, non-root UID 1000, the compiled native
+`node:worker_threads` import and runtime parser path. Packaged files/parser/inbound
+source and migration hashes match this working tree. Full Chromium verified public
+and private TXT/PDF/JPEG/PNG uploads, original download bytes, all six CSP directives
+and other download headers, malformed/mismatched/unsupported rejection and
+signed-out/foreign/private-note denial. Parser, size/count and access rules remain
+unchanged. R-041's original 44-byte paired-provider-host unit regressions also pass.
+
+Sanitized logs, exact command/exit metadata, source manifest and image inspection
+are retained locally in ignored `test-results/attachment-verification/`.
+The pre-evidence source manifest SHA-256 is
+`f4c63dff209a45aa287327203cb0384991f0a75fa213420f1aefede72ea6dc9c`;
+only these two evidence documents changed afterward. Final `verify-final.log`,
+`phase-pinned.log`, `audit-pinned.log`, `build.log`, `entrypoint.log`, `worker.log`
+and `production.log` are authoritative for this run. Initial launcher-based checks
+are superseded: mise's pnpm launcher selected host Node 24.4.1. Final runs invoke
+pnpm's JS entrypoint with pinned Node; a temporary local wrapper also pins nested
+pnpm calls inside `verify`. `nested-runtime-final.log` confirms Node 24.22.3.
+
+No local attachment blocker remains. **R-041 stays OPEN** for fresh deployed email
+→ exactly one ticket → identical authorized customer download → signed-out denial.
+That still requires controlled inbox/session access and the exact receiving address.
+The coordinating team should use its managed-preview tool for a desktop HTTP smoke
+against this chat's current app; no preview lifecycle was run here. Migration 011
+still needs explicit application through the approved release workflow. No commit,
+push, PR, publication, scheduling or production data/settings mutation occurred.

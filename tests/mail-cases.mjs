@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
-import { database } from '../lib/db.ts';
+import { database, transaction } from '../lib/db.ts';
+import { readFile } from 'node:fs/promises';
 import { uploadFile, downloadFile } from '../lib/files.ts';
 import { receiveWebhook } from '../lib/mail-inbound.ts';
 import { dispatchMail } from '../lib/mail-outbox.ts';
 import { signIn, signOut } from '../lib/auth.ts';
 import { ticketData, mutate as submit } from '../lib/resolve.ts';
 import { mutate } from './ticket-actions.mjs';
+import { attachmentFixtures } from './attachment-fixtures.mjs';
 
 const rejected = (promise, status) => assert.rejects(promise, error => error.status === status);
 export function signEvent(raw, key, id = 'msg_' + randomUUID()) {
@@ -27,6 +29,12 @@ export async function mailCases(fixture, sessions) {
     const publicFile = await uploadFile(sessions.agent, upload);
     assert.equal(await uploadFile(sessions.agent, upload), publicFile);
     await rejected(uploadFile(sessions.agent, { ...upload, file: { ...file, content: Buffer.from('Changed') } }), 409);
+    await transaction(async client => {
+      const before = (await client.query('SELECT * FROM attachments ORDER BY id')).rows;
+      await client.query("ALTER TABLE attachments DROP CONSTRAINT attachments_content_type_check; ALTER TABLE attachments ADD CONSTRAINT attachments_content_type_check CHECK (content_type='text/plain')");
+      await client.query(await readFile(new URL('../migrations/011_attachment_formats.sql', import.meta.url), 'utf8'));
+      assert.deepEqual((await client.query('SELECT * FROM attachments ORDER BY id')).rows, before);
+    });
     const privateFile = await uploadFile(sessions.agent, { ticket: id, message: note.id, id: randomUUID(), file: { ...file, filename: 'private-log.txt' } });
     assert.deepEqual((await downloadFile(sessions.customer, publicFile)).content, file.content);
     for (const key of ['colleague', 'otherOrg', 'otherCustomer', 'otherAgent', 'outsideAgent', 'outsideManager']) for (const attachment of [publicFile, privateFile]) await rejected(downloadFile(sessions[key], attachment), 404);
@@ -121,6 +129,45 @@ export async function mailCases(fixture, sessions) {
     const freshFile = (await ticketData(sessions.customer, fresh.id)).files[0];
     assert.deepEqual((await downloadFile(sessions.customer, freshFile.id)).content, file.content);
     await rejected(downloadFile(sessions.otherCustomer, freshFile.id), 404);
+    for (const original of attachmentFixtures) {
+      const formatTicket = (await mutate(sessions.customer, 'create-ticket', { subject: `Format ${original.filename}`, body: 'Customer file regression' })).split('/').pop();
+      const customerMessage = (await ticketData(sessions.customer, formatTicket)).messages[0];
+      const attachment = await uploadFile(sessions.customer, { ticket: formatTicket, message: customerMessage.id, id: randomUUID(), file: original });
+      const storedFile = await downloadFile(sessions.customer, attachment);
+      assert.deepEqual(storedFile.content, original.content); assert.equal(storedFile.type, original.type);
+      await rejected(downloadFile(undefined, attachment), 401);
+      await rejected(downloadFile(sessions.otherCustomer, attachment), 404);
+      await rejected(uploadFile(sessions.customer, { ticket: formatTicket, message: customerMessage.id, id: randomUUID(), file: { ...original, type: 'application/octet-stream' } }), 415);
+      // Separate staff note: customers cannot discover or download its file.
+      await mutate(sessions.admin, 'note', { ticket_id: formatTicket, body: 'Private format file' });
+      const privateMessage = (await ticketData(sessions.admin, formatTicket)).messages.find(message => message.private);
+      const privateAttachment = await uploadFile(sessions.admin, { ticket: formatTicket, message: privateMessage.id, id: randomUUID(), file: original });
+      assert.deepEqual((await downloadFile(sessions.admin, privateAttachment)).content, original.content);
+      await rejected(downloadFile(sessions.customer, privateAttachment), 404);
+      assert.ok(!(await ticketData(sessions.customer, formatTicket)).files.some(file => file.id === privateAttachment));
+      const before = (await database().query('SELECT count(*)::int count FROM tickets')).rows[0].count;
+      assert.equal((await deliver({ to: [process.env.RESEND_INBOUND_ADDRESS], files: [original], subject: `Inbound ${original.filename}` })).result, 'imported');
+      assert.equal((await database().query('SELECT count(*)::int count FROM tickets')).rows[0].count, before + 1);
+      const imported = (await database().query('SELECT id FROM tickets WHERE subject=$1', [`Inbound ${original.filename}`])).rows[0];
+      const importedFile = (await ticketData(sessions.customer, imported.id)).files[0];
+      assert.deepEqual((await downloadFile(sessions.customer, importedFile.id)).content, original.content);
+      await rejected(downloadFile(sessions.otherCustomer, importedFile.id), 404);
+    }
+    const countTicket = (await mutate(sessions.customer, 'create-ticket', { subject: 'Attachment ticket cap', body: 'Ticket cap regression' })).split('/').pop();
+    const capMessage = (await ticketData(sessions.customer, countTicket)).messages[0].id;
+    // Isolated fixture: 99 originals across twenty messages, each within its cap.
+    await database().query(`WITH seeded AS (
+      INSERT INTO messages(id,tenant_id,ticket_id,author_id,body)
+      SELECT gen_random_uuid(),$1,$2,$3,'Cap fixture' FROM generate_series(1,20) RETURNING id
+    ), numbered AS (SELECT id,row_number() OVER () n FROM seeded)
+    INSERT INTO attachments(id,tenant_id,ticket_id,message_id,author_id,filename,content_type,content,checksum)
+      SELECT gen_random_uuid(),$1,$2,numbered.id,$3,a.filename,a.content_type,a.content,a.checksum
+      FROM numbered CROSS JOIN generate_series(1,5) i CROSS JOIN attachments a
+      WHERE a.id=$4 AND (numbered.n < 20 OR i < 5)`, [tenant, countTicket, fixture.users.customer.id, publicFile]);
+    const lastFile = await uploadFile(sessions.customer, { ticket: countTicket, message: capMessage, id: randomUUID(), file });
+    assert.deepEqual((await downloadFile(sessions.customer, lastFile)).content, file.content);
+    await rejected(uploadFile(sessions.customer, { ticket: countTicket, message: capMessage, id: randomUUID(), file: attachmentFixtures[1] }), 409);
+    assert.equal((await database().query('SELECT count(*)::int count FROM attachments WHERE ticket_id=$1', [countTicket])).rows[0].count, 100);
     await database().query('UPDATE users SET active=false WHERE id=$1', [fixture.users.customer.id]);
     await rejected(downloadFile(sessions.customer, publicFile), 401);
     assert.equal((await deliver({ to: [mails[0].replyTo] })).result, 'triage');
