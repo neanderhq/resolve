@@ -4,7 +4,7 @@ A private, responsive support workspace. Phase one adds real accounts, a custome
 portal, staff ticket queues, public replies, private notes and resolve/reopen,
 backed by Postgres/Neon. The next focused slice adds lifecycle states, saved drafts,
 versioned replies and a transactional email queue. The production image includes
-a one-off Resend worker, authenticated inbound processing and protected text
+a one-off Resend worker, authenticated inbound processing and protected
 files, verified with synthetic mail and isolated Postgres, not live inboxes. See
 [live access requirements](docs/live-verification-access.md) before staging work.
 See [phase-one handover](docs/phase-one-handover.md) for role rules, acceptance
@@ -109,9 +109,19 @@ Public files present at the first attempt get per-file links; every new payload
 also links to the signed-in conversation, including files uploaded later.
 Downloading requires a current session and current ticket/file access. Private
 notes/files never enter email or customer file lists. Previously snapshotted
-payloads are not rewritten. Only validated UTF-8 `.txt` files (256 KiB each;
-five/message; 100/ticket) are supported; broader file types remain out of scope
-for this backend checkpoint, not accepted as complete product coverage.
+payloads are not rewritten. Validated UTF-8 TXT, PDF, JPEG and PNG files are supported (256 KiB each;
+five/message; 100/ticket). Apply additive migration `011_attachment_formats.sql`
+explicitly with `pnpm db:migrate` before enabling the new formats; existing bytes
+and relations are retained. PDF.js parses every page and Sharp fully decodes images
+on the server; extensions, MIME declarations and contents must agree. Malformed,
+truncated, encrypted/unreadable PDFs and unsupported formats are rejected. Parsing
+uses at most two isolated workers per process, a five-second deadline and a 96 MiB
+V8 old-generation limit per worker; images are limited to four million pixels and
+PDFs to 100 pages. PNG CRCs and final chunks are checked; animated PNG is unsupported.
+Original bytes are stored without conversion and always served as protected downloads.
+No new runtime service or secret is needed; parser/native assets are packaged in the
+standalone build. Local evidence and remaining publication gates are recorded in
+[acceptance](docs/acceptance-checklist.md).
 
 ## SLA policies and local automation
 
@@ -216,6 +226,10 @@ ticket flow. `test:phase` and `test:production` create and destroy their own Doc
 Postgres test containers, with generated synthetic credentials. Neither touches
 your configured database. Production tests run temporary test servers, not a
 managed preview. See [coverage](docs/testing.md). No live mail is used in tests.
+
+For focused attachment Chromium regression after building the current image, run
+`NEANDER_TEMPLATE_IMAGE=resolve:phase1 pnpm test:production --attachments-only`.
+The default production run also includes this journey.
 
 For only the immediate New Ticket subject regression, run
 `NEANDER_TEMPLATE_IMAGE=resolve:phase1 pnpm test:production --ticket-creation-only`

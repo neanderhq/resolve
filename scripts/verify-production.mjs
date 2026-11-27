@@ -14,6 +14,7 @@ import { browserWorkspace } from './workspace-browser.mjs';
 import { browserCollaboration } from './collaboration-browser.mjs';
 import { browserSla } from './sla-browser.mjs';
 import { browserKnowledge } from './knowledge-browser.mjs';
+import { browserAttachments } from './attachment-browser.mjs';
 import { browserOperations } from './operations-browser.mjs';
 import project from '../project.json' with { type:'json' };
 const image=process.env.NEANDER_TEMPLATE_IMAGE||'neander-app-starter:ci';
@@ -94,6 +95,9 @@ try {
   await page.getByRole('heading',{name:'Synthetic browser request',exact:true}).waitFor();
   console.log('PASS: immediate New Ticket subject preserved through submission; exactly one create POST and one persisted customer ticket.');
   if(process.argv.includes('--ticket-creation-only')) {
+    assert.deepEqual(errors,[]);
+  } else if(process.argv.includes('--attachments-only')) {
+    await browserAttachments({ browser, fixture, origin });
     assert.deepEqual(errors,[]);
   } else if(process.argv.includes('--collaboration-only')) {
     await browserCollaboration({ browser, fixture, origin });
@@ -180,6 +184,7 @@ try {
       await browserSla({ browser, fixture, origin, runJob:()=>JSON.parse(execFileSync('docker',['exec',name,'node','scripts/run-automation.mjs','--confirm-automation'],{encoding:'utf8'})) });
       await browserKnowledge({ browser, fixture, origin });
       await browserOperations({ browser, fixture, origin });
+      await browserAttachments({ browser, fixture, origin });
       assert.deepEqual(errors,[]);
       console.log('PASS: built-container health/404/static assets, real Postgres sign-in/intake/replies/notes/resolve/reopen, server isolation, origin checks, session revocation, restart persistence and responsive Chromium smoke. Email delivery simulated separately; no live provider, managed preview or actual phone certified.');
     }

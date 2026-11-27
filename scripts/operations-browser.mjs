@@ -81,11 +81,11 @@ export async function browserOperations({ browser, fixture, origin }) {
     assert.equal((await database().query('SELECT active FROM users WHERE id=$1', [source])).rows[0].active, false);
     assert.equal((await database().query('SELECT assignee_id FROM tickets WHERE id=$1', [ticketId])).rows[0].assignee_id, fixture.users.manager.id);
     await admin.goto(origin + created.redirect);
-    const upload = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Upload text file', exact: true }) }).first();
-    await admin.getByText('Attach a text file to this message', { exact: true }).first().click();
-    await upload.getByLabel('Text attachment', { exact: true }).setInputFiles({ name: 'operations.txt', mimeType: 'text/plain', buffer: Buffer.from('Protected browser archive bytes\n') });
+    const upload = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Upload file', exact: true }) }).first();
+    await admin.getByText('Attach a file to this message', { exact: true }).first().click();
+    await upload.getByLabel('Attachment', { exact: true }).setInputFiles({ name: 'operations.txt', mimeType: 'text/plain', buffer: Buffer.from('Protected browser archive bytes\n') });
     const uploadResponse = admin.waitForResponse(response => new URL(response.url()).pathname === '/api/files' && response.request().method() === 'POST');
-    await upload.getByRole('button', { name: 'Upload text file', exact: true }).click(); const uploaded = await uploadResponse; assert.equal(uploaded.status(), 200); const fileId = (await uploaded.json()).id;
+    await upload.getByRole('button', { name: 'Upload file', exact: true }).click(); const uploaded = await uploadResponse; assert.equal(uploaded.status(), 200); const fileId = (await uploaded.json()).id;
     await action(admin, 'admin', 'status', { ticket_id: ticketId, version: await currentVersion(), status: 'resolved', resolution_details: 'Archived without reopening' });
     await admin.goto(origin + '/manage/operations');
     const fileDetails = admin.locator('details').filter({ has: admin.locator(`input[name="id"][value="${fileId}"]`) });

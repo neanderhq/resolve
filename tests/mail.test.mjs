@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { crc32 } from 'node:zlib';
 import { validateFile, fileLimit } from '../lib/files.ts';
 import { verifyWebhook, retrieveReceived } from '../lib/mail-inbound.ts';
+import { attachmentFixtures } from './attachment-fixtures.mjs';
 import { sendProviderMail } from '../lib/mail-provider.ts';
 
 const secret = 'whsec_' + Buffer.alloc(32, 7).toString('base64');
@@ -20,11 +22,11 @@ test('Svix contract checks raw bytes, timestamp, version, signature and secret',
   assert.throws(() => verifyWebhook(raw, headers, secret), error => error.status === 401);
   assert.throws(() => verifyWebhook(raw, headers, 'whsec_short'), error => error.status === 503);
 });
-test('bounded UTF-8 text files reject unsafe names, bytes, types, active markup and controls', () => {
+test('bounded UTF-8 text files reject unsafe names, bytes, types, active markup and controls', async () => {
   const safe = { filename: 'support-log.txt', type: 'text/plain', content: Buffer.from('Support log\nUser verified ✓\n') };
-  assert.equal(validateFile(safe).length, 64);
-  validateFile({ ...safe, content: Buffer.alloc(fileLimit, 65) });
-  for (const patch of [{ filename: '../private.txt' }, { filename: 'evil.html' }, { filename: 'bad\r\nheader.txt' }, { type: 'text/html' }, { content: Buffer.alloc(0) }, { content: Buffer.alloc(fileLimit + 1) }, { content: Buffer.from([0xff, 0xfe]) }, { content: Buffer.from('binary\0content') }, { content: Buffer.from('<script>alert(1)</script>') }, { content: Buffer.from('#!/bin/sh\nrm') }, { content: Buffer.from('MZ\x01exe') }, { content: Buffer.from('EICAR-STANDARD-ANTIVIRUS-TEST-FILE') }]) assert.throws(() => validateFile({ ...safe, ...patch }));
+  assert.equal((await validateFile(safe)).length, 64);
+  await validateFile({ ...safe, content: Buffer.alloc(fileLimit, 65) });
+  for (const patch of [{ filename: '../private.txt' }, { filename: 'evil.html' }, { filename: 'bad\r\nheader.txt' }, { type: 'text/html' }, { content: Buffer.alloc(0) }, { content: Buffer.alloc(fileLimit + 1) }, { content: Buffer.from([0xff, 0xfe]) }, { content: Buffer.from('binary\0content') }, { content: Buffer.from('<script>alert(1)</script>') }, { content: Buffer.from('#!/bin/sh\nrm') }, { content: Buffer.from('MZ\x01exe') }, { content: Buffer.from('EICAR-STANDARD-ANTIVIRUS-TEST-FILE') }]) await assert.rejects(validateFile({ ...safe, ...patch }));
 });
 test('Resend adapter uses server credentials, stable key, Resolve sender and opaque Reply-To', async () => {
   const saved = { ...process.env };
@@ -110,5 +112,48 @@ test('received-email adapter retrieves trusted auth and bounded files without fo
     assert.match((await retrieveReceived(id, request)).issue, /unsafe attachment/);
     input.text = null;
     assert.match((await retrieveReceived(id, request)).issue, /Plain-text body missing/);
+  } finally { if (saved === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = saved; }
+});
+
+test('PDF and images require full structural decoding; preserve originals and reject mismatches/truncation', async () => {
+  for (const file of attachmentFixtures) {
+    const original = Buffer.from(file.content);
+    assert.equal((await validateFile(file)).length, 64);
+    assert.deepEqual(file.content, original);
+    if (file.type === 'text/plain') continue;
+    for (const content of [file.content.subarray(0, 8), file.content.subarray(0, -12), Buffer.concat([file.content, Buffer.from('garbage')]), Buffer.from('not a document')]) await assert.rejects(validateFile({ ...file, content }), error => error.status === 415);
+    for (const other of attachmentFixtures.filter(other => other.type !== file.type)) await assert.rejects(validateFile({ ...file, content: other.content }), error => error.status === 415);
+    await assert.rejects(validateFile({ ...file, type: 'application/octet-stream' }), error => error.status === 415);
+  }
+  const png = attachmentFixtures[3], corrupted = Buffer.from(png.content); corrupted[45] ^= 1;
+  await assert.rejects(validateFile({ ...png, content: corrupted }), error => error.status === 415);
+  const oversized = Buffer.from(png.content);
+  oversized.writeUInt32BE(4000001, 16); oversized.writeUInt32BE(1, 20);
+  oversized.writeUInt32BE(crc32(oversized.subarray(12, 29)), 29);
+  await assert.rejects(validateFile({ ...png, content: oversized }), error => error.status === 415);
+  const pdf = attachmentFixtures[1];
+  await assert.rejects(validateFile({ ...pdf, content: Buffer.from(pdf.content.toString().replace('startxref\n', 'startxref\n9')) }), error => error.status === 415);
+  for (const [filename, type] of [['evil.svg', 'image/svg+xml'], ['image.gif', 'image/gif'], ['archive.zip', 'application/zip']]) await assert.rejects(validateFile({ filename, type, content: png.content }), error => error.status === 415);
+});
+
+test('inbound adapter imports each format exactly and quarantines mismatched, malformed or unsupported files', async () => {
+  const saved = process.env.RESEND_API_KEY; process.env.RESEND_API_KEY = 'synthetic-only';
+  try {
+    for (const file of attachmentFixtures) {
+      const id = randomUUID(), attachment = randomUUID();
+      const item = { id: attachment, filename: file.filename, content_type: file.type, size: file.content.length };
+      let bytes = file.content;
+      const request = async url => String(url).startsWith('https://cdn.resend.app/') ? new Response(bytes) : Response.json(String(url).endsWith(attachment) ? { download_url: `https://cdn.resend.app/receiving/${id}/attachments/${attachment}` } : { id, from: 'customer@example.invalid', to: ['support@example.invalid'], text: 'A request', attachments: [item] });
+      const imported = await retrieveReceived(id, request);
+      assert.equal(imported.issue, undefined); assert.deepEqual(imported.files[0].content, file.content);
+      for (const bad of [...(file.type === 'text/plain' ? [] : [Buffer.from('unsupported')]), attachmentFixtures.find(other => other.type !== file.type).content]) {
+        bytes = bad; item.size = bytes.length;
+        const mail = await retrieveReceived(id, request); assert.equal(mail.files.length, 0); assert.match(mail.issue, /unsafe attachment/);
+      }
+      bytes = file.content; item.size = bytes.length + 1;
+      assert.match((await retrieveReceived(id, request)).issue, /unsafe attachment/);
+      item.size = bytes.length; item.content_type = 'image/gif';
+      assert.match((await retrieveReceived(id, request)).issue, /unsafe attachment/);
+    }
   } finally { if (saved === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = saved; }
 });

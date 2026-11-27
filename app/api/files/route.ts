@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
     const form = await new Request('http://localhost', { method: 'POST', headers: { 'content-type': contentType }, body: new Uint8Array(bytes) }).formData();
     for (const key of form.keys()) if (!['file', 'ticket', 'message', 'id'].includes(key) || form.getAll(key).length !== 1) throw new AppError('Invalid upload form.');
     const file = form.get('file');
-    if (!(file instanceof File)) throw new AppError('Choose a text file.');
+    if (!(file instanceof File)) throw new AppError('Choose a file.');
     const id = await uploadFile(session, { ticket: String(form.get('ticket')), message: String(form.get('message')), id: String(form.get('id')), file: { filename: file.name, type: file.type, content: Buffer.from(await file.arrayBuffer()) } });
     return Response.json({ id }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) { return requestError(error); }

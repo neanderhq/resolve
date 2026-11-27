@@ -1,5 +1,56 @@
 # Resolve phase-one security handover
 
+## Published release checkpoint — 2026-11-25
+
+Authoritative coordinating-session facts: [PR #7](https://github.com/neanderhq/resolve/pull/7)
+was squash merged normally, **no override**, with **policy/app/production success**.
+Merged and **DEPLOYED** commit `568fa8a56b39dc0b8de8e7793847a92a1fc8180e`;
+deployment `dep_f5bc2fa50c609482d075bbecb6169ced`: **live**, `deployed: true`,
+**provider verified**. These facts supersede conflicting historical notes below.
+
+Public https://resolve-ymql.apps.neander.ai/help/resolve was actually browser-rendered:
+**Resolve help**, **How can we help?**, **zero matching articles**. The old workspace
+error is no longer present; authenticated production desktop flows remain untested.
+**R-041 stays open**: fresh authenticated email → exactly one ticket, customer
+download identical to the original bytes, and signed-out denial are **not tested**.
+No secure QA/customer session or inbox access is available. Owner/mail administrator
+must privately supply those and the **exact receiving address**, which is unavailable;
+do not invent it or infer it from the public URL.
+
+Remaining blockers and owner actions:
+
+- Owner/mail administrator: provide secure QA/customer/staff sessions and controlled
+  inbox access; complete the fresh R-041 checks, scheduled staff reply received in
+  Gmail and customer reply on the same ticket. Dedicated-QA recovery must verify a
+  different password, old-password rejection, used/expired-link rejection and old-session denial.
+- Platform/scheduler and database owners: scheduled-worker and isolated backup/restore
+  execution are **unsupported in exposed deployment tools**. Supply an approved
+  execution mechanism and isolated restore target with email/jobs disabled. Costs
+  are **unknown**; obtain exact costs and approval first. No provisioning performed.
+- Platform owner: managed preview is **unconfigured**; this fresh checkout lacks
+  dependencies, environment and QA credentials. **No preview URL** is available.
+  Supply approved configuration/access; coordinator must use the managed-preview
+  tool for desktop HTTP/rendered smoke and authenticated checks.
+- Owner: repository `**/*.zip` search found **no ZIP**. **Please supply the existing
+  handover ZIP location** for the walkthrough, bug/acceptance report, sanitized
+  screenshots/logs and sample CSVs. No duplicate ZIP created; handoff is **not final**.
+
+### Android manual checks — not run
+
+1. Open production **https://resolve-ymql.apps.neander.ai** in Android Chrome;
+   visit `/help/resolve`, check heading/search/layout and record device, OS/browser,
+   date and revision. Once secure roles are supplied, sign in as customer, create
+   a unique QA ticket with a small `.txt` file, reply and check keyboard/scrolling.
+2. In a separate staff session, reply, add a private note and resolve. Customer
+   must see only public content and reopen an eligible ticket. Compare downloaded
+   file bytes to the original; sign out and confirm protected download denial.
+3. Repeat at the exact managed-preview URL **once supplied**, never phone localhost.
+   Record preview/production separately; share sanitized evidence privately. The
+   email, scheduler, recovery and restore gates above require separate evidence.
+
+Documentation only: no tests rerun, source/config changes, secrets or signed URLs,
+commit, push or new PR. Validation covers documentation format only.
+
 ## Current release handover — 2026-11-23
 
 Source HEAD confirmed by native Git: **ab09b96b88aa431c110df1b7de6ec01334d96204**.
