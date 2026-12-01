@@ -30,7 +30,7 @@ export async function browserSla({ browser, fixture, origin, runJob }) {
     for (const member of [fixture.users.agent.id, fixture.users.manager.id, extraAgent, inactive]) await database().query('INSERT INTO group_members(tenant_id,group_id,user_id) VALUES($1,$2,$3)', [tenant, group, member]);
     const admin = await login('admin'), customer = await login('customer'), foreign = await login('otherAdmin');
     await admin.goto(origin + '/manage');
-    await admin.getByRole('link', { name: 'SLA policies & local automation', exact: true }).click();
+    await admin.getByRole('link', { name: 'SLA policies & scheduled checks', exact: true }).click();
     await admin.getByRole('heading', { name: 'SLA policies', exact: true }).waitFor();
     const newPolicy = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Create SLA policy', exact: true }) });
     const configure = async (name, scopedGroup = '') => {
