@@ -1,0 +1,34 @@
+contract_version: 1
+id: resolve
+title: Resolve
+description: |
+  **Give every support conversation a clear next step.**
+
+  Resolve brings a shared inbox, customer portal, private staff notes and protected file attachments into one support workspace. Organize group queues, publish help articles, define service targets and review operational reports.
+
+  Start with a fictional support team, customer organizations, six useful conversations and synthetic PDF/image attachments. PostgreSQL migrations and generated sample credentials initialize a fresh project. Optional email and reliable scheduling require your own configuration; no provider account or live customer data is included.
+category: Customer Support
+best_for: Support teams managing customer conversations and a shared knowledge base
+features:
+  - Scoped support queues with customer, agent, manager and administrator roles
+  - Public replies, private notes and protected TXT/PDF/image attachments
+  - Customer portal and published knowledge articles
+  - Service targets, local automation and operational reporting
+  - PostgreSQL persistence with isolated backup/restore verification
+included:
+  - Resolve application with responsive support workspace
+  - PostgreSQL migrations and custom session authentication
+  - Fictional companies, people, tickets, articles and attachment bytes
+  - Local setup and optional provider configuration documentation
+thumbnail: .neander/thumbnail.png
+screenshots:
+  - .neander/screenshots/conversation.png
+  - .neander/screenshots/knowledge.png
+  - .neander/screenshots/reports.png
+commands:
+  install: [pnpm, install, --frozen-lockfile, --ignore-scripts]
+  check: [pnpm, run, check]
+  test: [pnpm, run, test]
+  verify: [pnpm, run, test:template]
+seed:
+  command: [pnpm, run, db:seed:template]

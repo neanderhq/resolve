@@ -14,3 +14,6 @@
 playwright-report/
 test-results/
 artifacts/
+
+.neander_tmp/
+.venv/

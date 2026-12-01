@@ -1,7 +1,7 @@
 ## Change
-Describe the resulting behavior and relevant context.
 
-## Validation
-List the checks run and any limitations.
+Describe the behavior and reason.
 
-Maintainer review and passing CI are required before merge.
+## Verification
+
+Record checks, browser/runtime evidence and limitations.

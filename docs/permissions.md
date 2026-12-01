@@ -1,6 +1,6 @@
 # Core ticket access policy
 
-2026-11-22 security patch. Implementation is pending separate verification.
+Core support access rules. The PostgreSQL and built-image suites exercise these boundaries.
 Every role is restricted to its authenticated business; IDs, submitted business
 IDs, email domains, assignments and related organization fields cannot override it.
 
@@ -20,8 +20,7 @@ IDs, email domains, assignments and related organization fields cannot override 
 
 Managers are genuine authenticated accounts, selectable at creation and displayed
 as Support manager. They deliberately have no business-wide or permission-management
-privileges. Their core-ticket permissions currently match an agent's. Later
-manager-specific operational features are not part of this patch. Existing roles
+privileges. Their core-ticket permissions currently match an agent's. Knowledge publishing and other operational actions enforce their own manager/admin roles. Existing roles
 are not promoted or converted. Role conversion remains out of scope.
 
 ## Explicit sharing
@@ -50,9 +49,9 @@ queue rows, counts and requester/organization lookup scope. Directory and assign
 choices are independently scoped; changing a form or guessing a same-business ID
 cannot enlarge access. The origin-checked HTTP mutation route delegates to these
 same functions; pages do not constitute the security boundary. Customer message
-queries exclude private notes before rendering. There are no file, search, export,
-participant or history endpoints in the current implementation; those later
-features must apply this policy before introduction.
+queries exclude private notes before rendering. Files, scoped reporting/exports,
+participants and history apply server-side business and ticket authorization too.
+Protected file downloads recheck current session and ticket/file access.
 
 Each operation reloads the session, active user, role, memberships and grants from
 Postgres; permissions are not cached in cookies. Transaction-scoped business
@@ -62,7 +61,7 @@ an already logged-in browser). A request authorized before revocation may finish
 first; data already delivered cannot be recalled. Session/user row locks also
 coordinate account deactivation with authentication. This conservative small-team
 implementation serializes writes per business; production concurrency/timing
-acceptance is still Not run. Direct SQL access is trusted administration and must
+has not been certified by the local correctness suites. Direct SQL access is trusted administration and must
 not be exposed to users; the application does not use database row-level security.
 
 ## Explicit, non-destructive migration
@@ -70,7 +69,7 @@ not be exposed to users; the application does not use database row-level securit
 Review `migrations/002_ticket_permissions.sql`, back up the database, pause traffic
 for coordinated migration plus application deployment, and run `pnpm db:migrate`
 with a DDL-capable direct connection through approved secret configuration. This
-worker has not run that command or connected to a real database.
+command must use the intended database; local checks use disposable databases only.
 
 Migration 001 is unchanged. Migration 002 expands the role check and adds two
 business-scoped grant tables with composite foreign keys and creation attribution.

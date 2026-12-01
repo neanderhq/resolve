@@ -15,13 +15,20 @@ x-neander:
   ingress:
     service: web
     port: 8080
-    root_probe: /
+    root_probe: /api/health
+  migration: nextjs-drizzle
   environment:
     - service: web
       name: DATABASE_URL
       required: true
       source: provisioned
       provider: Neon
+    - service: web
+      name: DEMO_PASSWORD
+      required: true
+      source: generated
+      provider: null
+      generator: opaque-random
     - service: web
       name: APP_ORIGIN
       required: true
