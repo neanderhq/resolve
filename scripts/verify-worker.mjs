@@ -102,6 +102,9 @@ try {
   assert.equal(claimed.attempts, 1); assert.ok(claimed.lease_token); assert.ok(claimed.lease_until > new Date());
   assert.equal(claimed.state, 'queued'); assert.ok(claimed.payload);
   assert.ok(first.payload.text.includes(`/api/files/${publicFile}`));
+  assert.equal(claimed.payload.html, first.payload.html);
+  assert.ok(first.payload.html.includes('Immutable public worker reply'));
+  assert.ok(first.payload.html.includes(`/api/files/${publicFile}`));
   assert.ok(!first.body.includes(privateFile) && !first.body.includes('PRIVATE') && !first.body.includes('private-worker.txt'));
   execFileSync('docker', ['kill', '--signal', 'KILL', crashed], { stdio: 'pipe' });
   await finish(crashed, 137); held.splice(0).forEach(response => response.destroy());

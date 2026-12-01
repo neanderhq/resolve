@@ -6,6 +6,7 @@ import { validateFile, fileLimit } from '../lib/files.ts';
 import { verifyWebhook, retrieveReceived } from '../lib/mail-inbound.ts';
 import { attachmentFixtures } from './attachment-fixtures.mjs';
 import { sendProviderMail } from '../lib/mail-provider.ts';
+import { passwordResetMail, ticketReplyMail } from '../lib/mail-template.ts';
 
 const secret = 'whsec_' + Buffer.alloc(32, 7).toString('base64');
 export function signedHeaders(raw, id = 'msg_' + randomUUID(), timestamp = String(Math.floor(Date.now() / 1000)), key = secret) {
@@ -41,10 +42,45 @@ test('Resend adapter uses server credentials, stable key, Resolve sender and opa
       const body = JSON.parse(options.body);
       assert.equal(body.from, 'Resolve <support@example.invalid>'); assert.equal(body.reply_to, mail.replyTo);
       assert.equal(body.text, 'Public only'); assert.ok(!body.cc); assert.ok(!body.attachments);
+      assert.ok(!Object.hasOwn(body, 'html'), 'Previously snapshotted text-only payload remains text-only');
       return Response.json({ id: randomUUID() });
     });
     await assert.rejects(sendProviderMail(mail, async () => Response.json({}, { status: 429 })));
     await assert.rejects(sendProviderMail(mail, async () => Response.json({})));
+  } finally { process.env = saved; }
+});
+test('new Resolve email payloads retain plain text and include escaped HTML with the same action URLs', async () => {
+  const saved = { ...process.env };
+  process.env.RESEND_API_KEY = 'synthetic-only';
+  process.env.EMAIL_FROM = 'support@example.invalid';
+  try {
+    const resetUrl = 'https://resolve.example.invalid/reset#token=fictional';
+    const conversation = 'https://resolve.example.invalid/tickets/fictional';
+    const attachment = 'https://resolve.example.invalid/api/files/fictional';
+    const workspace = 'w'.repeat(63);
+    const reply = 'Hi Avery,\n\nCafé & Tokyo <review>.\n\n  Jordan';
+    const reset = passwordResetMail(workspace, resetUrl);
+    const ticket = ticketReplyMail('R&D <review>', reply, conversation, [{ name: 'Notes.txt', url: attachment }]);
+    assert.equal(reset.text, 'A password reset was requested for your Resolve account in ' + workspace +
+      '. This link expires in 30 minutes and can be used once.\n\n' + resetUrl + '\n\nIf you did not request this, ignore this email.');
+    assert.equal(ticket.text, reply + '\n\nFiles and conversation (sign in required): ' + conversation + '\nNotes.txt: ' + attachment);
+    assert.ok(ticket.html.includes('Café &amp; Tokyo &lt;review&gt;.<br><br>  Jordan'));
+    assert.ok(ticket.html.includes('R&amp;D &lt;review&gt;'));
+    assert.ok(!ticket.html.includes('<review>'));
+    for (const [mail, urls] of [[reset, [resetUrl]], [ticket, [conversation, attachment]]]) {
+      await sendProviderMail({ ...mail, to: 'customer@example.invalid', idempotencyKey: randomUUID(), signal: AbortSignal.timeout(1000) }, async (_url, options) => {
+        const payload = JSON.parse(options.body);
+        assert.deepEqual(payload.to, ['customer@example.invalid']);
+        assert.equal(payload.subject, mail.subject);
+        assert.equal(payload.text, mail.text);
+        assert.equal(payload.html, mail.html);
+        for (const url of urls) {
+          assert.ok(payload.text.includes(url));
+          assert.ok(payload.html.includes('href="' + url + '"'));
+        }
+        return Response.json({ id: randomUUID() });
+      });
+    }
   } finally { process.env = saved; }
 });
 test('received-email adapter retrieves trusted auth and bounded files without forwarding credentials to CDN', async t => {
