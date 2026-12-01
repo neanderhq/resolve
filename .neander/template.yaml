@@ -6,7 +6,7 @@ description: |
 
   Resolve brings a shared inbox, customer portal, private staff notes and protected file attachments into one support workspace. Organize group queues, publish help articles, define service targets and review operational reports.
 
-  Start with a fictional support team, customer organizations, six useful conversations and synthetic PDF/image attachments. PostgreSQL migrations and generated sample credentials initialize a fresh project. Optional email and reliable scheduling require your own configuration; no provider account or live customer data is included.
+  Start with a fictional support team, customer organizations, six useful conversations and synthetic PDF/image attachments. PostgreSQL migrations and generated sample credentials initialize a fresh project. First-admin setup supports empty workspaces. Neander can run scheduled service checks. Optional email requires configuration. No live customer data is included.
 category: Customer Support
 best_for: Support teams managing customer conversations and a shared knowledge base
 features:
@@ -22,6 +22,7 @@ included:
   - Local setup and optional provider configuration documentation
 thumbnail: .neander/thumbnail.png
 screenshots:
+  - .neander/screenshots/setup.png
   - .neander/screenshots/conversation.png
   - .neander/screenshots/knowledge.png
   - .neander/screenshots/reports.png

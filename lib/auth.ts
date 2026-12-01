@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { transaction } from './db.ts';
+import { database, transaction } from './db.ts';
 import { AppError, digest, email, hashPassword, password, text, token, verifyPassword, workspace } from './security.ts';
 import { sendProviderMail } from './mail-provider.ts';
 
@@ -25,6 +25,11 @@ export async function actor(client: PoolClient, session: string | undefined): Pr
   if (!activeSession.rowCount) throw new AppError('Your session has ended. Please sign in again.', 401);
   return result.rows[0];
 }
+export async function startSession(client: PoolClient, tenant: string, user: string) {
+  const session = token();
+  await client.query("INSERT INTO sessions(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+interval '7 days')", [digest(session), tenant, user]);
+  return session;
+}
 export const staff = (user: Actor) => { if (user.role === 'customer') throw new AppError('Staff access required.', 403); };
 export const admin = (user: Actor) => { if (user.role !== 'admin') throw new AppError('Administrator access required.', 403); };
 export async function signIn(input: Record<string, unknown>) {
@@ -37,9 +42,7 @@ export async function signIn(input: Record<string, unknown>) {
     const result = await client.query(`SELECT u.* FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 FOR UPDATE OF u`, [slug, address]);
     const user = result.rows[0];
     if (!await verifyPassword(secret, user?.password_hash ?? null) || !user?.active) throw new AppError('Workspace, email or password is incorrect.', 401);
-    const session = token();
-    await client.query(`INSERT INTO sessions(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+interval '7 days')`, [digest(session), user.tenant_id, user.id]);
-    return session;
+    return startSession(client, user.tenant_id, user.id);
   });
 }
 export async function signOut(session: string | undefined) {
@@ -86,7 +89,7 @@ export async function resetPassword(input: Record<string, unknown>) {
     await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [tenant, user]);
   });
 }
-export async function bootstrap(input: Record<string, unknown>) {
+export async function bootstrap(input: Record<string, unknown>, authenticate = false) {
   const slug = workspace(input.workspace), name = text(input.business, 'Business name'), address = email(input.email), person = text(input.name, 'Your name');
   const hashed = await hashPassword(password(input.password));
   return transaction(async client => {
@@ -95,6 +98,32 @@ export async function bootstrap(input: Record<string, unknown>) {
     if (existing.rowCount) throw new AppError('Bootstrap is disabled because this database already contains a business. Existing accounts are preserved.', 409);
     const tenant = randomUUID();
     await client.query('INSERT INTO businesses(id,slug,name) VALUES($1,$2,$3)', [tenant, slug, name]);
-    await client.query(`INSERT INTO users(id,tenant_id,email,name,role,password_hash) VALUES($1,$2,$3,$4,'admin',$5)`, [randomUUID(), tenant, address, person, hashed]);
+    const user = randomUUID();
+    await client.query(`INSERT INTO users(id,tenant_id,email,name,role,password_hash) VALUES($1,$2,$3,$4,'admin',$5)`, [user, tenant, address, person, hashed]);
+    return authenticate ? startSession(client, tenant, user) : undefined;
   });
+}
+
+function setupKey() {
+  const value = process.env.RESOLVE_SETUP_KEY;
+  return value && value.length >= 32 && value.length <= 128 ? value : null;
+}
+
+export async function firstSetupAvailable() {
+  if (!setupKey() || !process.env.DATABASE_URL) return false;
+  const result = await database().query('SELECT 1 FROM businesses LIMIT 1');
+  return !result.rowCount;
+}
+
+export async function completeFirstSetup(input: Record<string, unknown>) {
+  await rateLimit('setup:global', 10);
+  const expected = setupKey();
+  const provided = input.setup_key;
+  if (!expected) throw new AppError('Ask your project owner to configure the Resolve setup key.', 503);
+  if (typeof provided !== 'string' || provided.length > 128 ||
+      !timingSafeEqual(Buffer.from(digest(provided), 'hex'), Buffer.from(digest(expected), 'hex'))) {
+    throw new AppError('Enter the setup key assigned by your project owner.', 403);
+  }
+  // The existing bootstrap transaction owns the single-business creation guard.
+  return bootstrap(input, true);
 }

@@ -38,7 +38,9 @@ pnpm dev
 
 Open http://127.0.0.1:3000. Workspace **juniper-support** has admin@example.invalid (administrator), manager@example.invalid, agent@example.invalid and alex@example.invalid / jordan@example.invalid / bailey@example.invalid (customers). They use your generated DEMO_PASSWORD. The .invalid addresses do not receive mail. Replace fictional accounts and rotate credentials before accepting real customer data. Rerunning initialization preserves all edited records and password hashes; it refuses an unrelated populated database.
 
-For a clean workspace without fictional fixtures, skip the template seed and use `pnpm db:bootstrap` with BOOTSTRAP_WORKSPACE, BOOTSTRAP_BUSINESS, BOOTSTRAP_NAME and BOOTSTRAP_EMAIL; pipe the initial password on standard input. Bootstrap refuses an existing business database. Never use test fixtures or bootstrap to overwrite existing accounts.
+For an empty installation, configure a private 32–128 character RESOLVE_SETUP_KEY through the project owner’s runtime settings. Open Resolve and select **Set up Resolve**. This creates the first administrator once. In **People & teams**, add a staff or customer record with no initial password, then create a setup link on the person’s record. Share the link, workspace ID and recipient email through a private channel. The link expires after 30 minutes, and issuing a replacement invalidates the previous one.
+
+For scripted initialization without fictional fixtures, use `pnpm db:bootstrap` with BOOTSTRAP_WORKSPACE, BOOTSTRAP_BUSINESS, BOOTSTRAP_NAME and BOOTSTRAP_EMAIL; pipe the initial password on standard input. Bootstrap refuses an existing business database. Never use test fixtures or bootstrap to overwrite existing accounts.
 
 ## Production and migrations
 
@@ -61,5 +63,7 @@ node scripts/verify-recovery.mjs --confirm-isolated
 ```
 
 The integration and recovery suites own disposable loopback PostgreSQL containers. Production checks install Chromium with `pnpm exec playwright install --with-deps chromium` first. Template smoke (`pnpm test:template`) takes NEANDER_TEMPLATE_IMAGE, NEANDER_TEMPLATE_TEST_DATABASE_URL and DEMO_PASSWORD after migrations/seeding; it tests the actual image over HTTPS, roles, attachments and persistent edits. Public CI runs the app, native image/browser tests, all-severity dependency/image audits and dependency review without cloud keys. The private Neander publisher verifies approved main revisions, publishes immutable images and registers metadata; public PRs cannot publish releases.
+
+An administrator can enable Neander’s five-minute SLA routing, escalation and reminder checks under **People & teams → SLA policies & scheduled checks**. Outbound dispatch and inbound mail still use the existing optional mail setup.
 
 See [security](SECURITY.md), [limitations](docs/limitations.md), [permissions](docs/permissions.md), [operations](docs/operations.md) and [verification coverage](docs/testing.md). MIT licensed; starter provenance remains in docs/starter-provenance.json.

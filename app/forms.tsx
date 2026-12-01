@@ -23,12 +23,45 @@ export function ActionForm({ operation, children, className = '' }: { operation:
   }
   return <form onSubmit={submit} className={className} aria-busy={pending}><fieldset disabled={pending}>{children}</fieldset><div aria-live="polite">{pending && <p className="muted">Saving…</p>}{error && <p className="notice error" role="alert">{error}</p>}{message && <p className="notice success">{message}</p>}</div></form>;
 }
-export function ResetForm() {
+export function ResetForm({ invitation = false }: { invitation?: boolean }) {
   const secret = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const incoming = new URLSearchParams(window.location.hash.slice(1)).get('token');
     if (secret.current && incoming) secret.current.value = incoming;
-    window.history.replaceState(null, '', '/reset');
-  }, []);
+    window.history.replaceState(null, '', invitation ? '/accept' : '/reset');
+  }, [invitation]);
   return <ActionForm operation="reset"><input type="hidden" name="token" ref={secret} /><label>New password<input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label><p className="muted">At least 12 characters. All existing sessions will be signed out.</p><button className="primary">Set new password</button></ActionForm>;
+}
+
+export function InviteForm({ userId }: { userId: string }) {
+  const [link, setLink] = useState(''), [notice, setNotice] = useState(''), [error, setError] = useState(''), [pending, setPending] = useState(false);
+
+  async function issue() {
+    setPending(true); setError(''); setNotice(''); setLink('');
+    try {
+      const response = await fetch('/api/actions/invite', {
+        method: 'POST', body: new URLSearchParams({ user_id: userId }),
+      });
+      const result = await response.json();
+      if (!response.ok) return setError(result.error || 'Could not create the setup link.');
+      setLink(new URL(result.invitation, window.location.origin).href);
+    } catch { setError('Could not reach Resolve. Try again.'); }
+    finally { setPending(false); }
+  }
+
+  async function copy() {
+    try { await navigator.clipboard.writeText(link); setNotice('Setup link copied. Send it privately to the intended recipient.'); }
+    catch { setNotice('Copy the setup link from the field. Send it privately to the intended recipient.'); }
+  }
+
+  return <section>
+    <p className="muted">For a person without a password, create a one-use link and share it privately with their workspace ID and email address.</p>
+    <button type="button" className="secondary" onClick={issue} disabled={pending}>Create setup link</button>
+    {link && <>
+      <label>Private setup link<input value={link} readOnly type="password" /></label>
+      <button type="button" className="secondary" onClick={copy}>Copy setup link</button>
+    </>}
+    {notice && <p role="status" className="notice success">{notice}</p>}
+    {error && <p role="alert" className="notice error">{error}</p>}
+  </section>;
 }

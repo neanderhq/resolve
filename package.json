@@ -29,6 +29,7 @@
     "test:template": "node scripts/verify-template.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-scheduler": "3.1175.0",
     "@napi-rs/canvas": "^1.2.1",
     "next": "16.4.6",
     "pdfjs-dist": "^6.5.438",

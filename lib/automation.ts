@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { database, transaction } from './db.ts';
 import { refreshSla, type PolicyRecord } from './sla.ts';
 
-export async function runAutomation(limit = 100) {
+export async function runAutomation(limit = 100, tenantId: string | null = null) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error('Choose an automation batch size from 1 to 1000.');
-  const candidates = (await database().query<{ tenant_id: string; id: string }>(`SELECT tenant_id,id FROM tickets WHERE archived_at IS NULL AND merged_into IS NULL AND status NOT IN ('closed')
-    ORDER BY COALESCE((SELECT calculated_at FROM ticket_sla WHERE tenant_id=tickets.tenant_id AND ticket_id=tickets.id),'-infinity'::timestamptz),id LIMIT $1`, [limit])).rows;
+  const candidates = (await database().query<{ tenant_id: string; id: string }>(`SELECT tenant_id,id FROM tickets WHERE archived_at IS NULL AND merged_into IS NULL AND status NOT IN ('closed') AND ($2::uuid IS NULL OR tenant_id=$2)
+    ORDER BY COALESCE((SELECT calculated_at FROM ticket_sla WHERE tenant_id=tickets.tenant_id AND ticket_id=tickets.id),'-infinity'::timestamptz),id LIMIT $1`, [limit, tenantId])).rows;
   let actions = 0;
   for (const candidate of candidates) actions += await transaction(async client => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,74283201))', [candidate.tenant_id]);
