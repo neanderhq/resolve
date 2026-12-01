@@ -1,0 +1,11 @@
+services:
+  database:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: resolve
+      POSTGRES_PASSWORD: resolve_local_only
+      POSTGRES_DB: resolve
+    ports: ["127.0.0.1:5439:5432"]
+    volumes: ["resolve_data:/var/lib/postgresql/data"]
+volumes:
+  resolve_data:

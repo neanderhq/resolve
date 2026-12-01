@@ -8,13 +8,13 @@
   },
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
-    "build": "next build && node .neander/prepare-standalone.mjs",
+    "build": "pnpm db:publish:check && next build && node .neander/prepare-standalone.mjs",
     "start": "node .next/standalone/server.js",
     "check": "tsc --noEmit",
     "lint": "eslint .",
     "test": "node --test tests/*.test.mjs",
-    "test:policy": "python3 -m unittest discover -s tests -p \"test_*.py\"",
-    "verify": "pnpm check && pnpm lint && pnpm test && pnpm test:policy && pnpm build",
+    "test:policy": "python3 scripts/check_repository.py",
+    "verify": "pnpm db:publish:check && pnpm check && pnpm lint && pnpm test && pnpm test:policy && pnpm build",
     "test:production": "node scripts/verify-production.mjs",
     "test:phase": "node scripts/verify-phase.mjs",
     "test:sla": "node scripts/verify-phase.mjs --sla-only",
@@ -22,7 +22,11 @@
     "test:worker": "node scripts/verify-worker.mjs",
     "db:migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
     "db:bootstrap": "node --env-file-if-exists=.env.local scripts/bootstrap.mjs",
-    "db:fixtures": "node scripts/seed-fixtures.mjs --confirm-isolated"
+    "db:fixtures": "node scripts/seed-fixtures.mjs --confirm-isolated",
+    "db:publish:generate": "node scripts/generate-publish-migrations.mjs",
+    "db:publish:check": "node scripts/generate-publish-migrations.mjs --check",
+    "db:seed:template": "node --env-file-if-exists=.env.local scripts/seed-template.mjs",
+    "test:template": "node scripts/verify-template.mjs"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",
@@ -39,9 +43,11 @@
     "@types/pg": "^8.23.1",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.7",
+    "drizzle-orm": "0.45.4",
     "eslint": "10.15.0",
     "eslint-config-next": "16.4.6",
     "typescript": "6.0.3"
   },
-  "type": "module"
+  "type": "module",
+  "license": "MIT"
 }

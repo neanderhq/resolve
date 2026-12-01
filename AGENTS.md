@@ -1,11 +1,9 @@
 # Development guidance
 
-- Read README.md for the pinned runtime, setup and check commands.
-- Use feature branches and PRs. Keep required CI and branch protections intact; do not add automatic review assignments or required approvals.
-- Run `pnpm verify` and relevant production checks for code changes.
-- Before Next.js changes, read the installed `node_modules/next/dist/docs/` guide.
-- Keep secrets in ignored local environment files, never in source or logs.
-- Update `.neander/compose.yaml` with any new runtime requirements; keep migrations
-  explicit and use isolated test data when persistence is added.
-- Publish approved source through Neander without bypassing protected-main rules.
-- Keep the repository private until its owner authorizes release after acceptance.
+- Read README.md for runtime, local setup and verification commands.
+- Preserve PostgreSQL, custom session/role controls and bounded PDF/image workers.
+- Raw migrations in migrations/ are authoritative. Regenerate the Publish adapter with pnpm db:publish:generate after adding a migration; never edit generated SQL or an applied migration.
+- Read installed Next.js documentation before framework changes.
+- Run pnpm verify plus relevant PostgreSQL, built-image, attachment and recovery checks.
+- Use feature branches and required CI/security checks; no CODEOWNERS, automatic review requests or human approval gates.
+- Never commit credentials, live customer data, local reports or provider keys.

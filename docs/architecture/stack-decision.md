@@ -2,7 +2,9 @@
 
 Next.js App Router, React and TypeScript retain standalone Linux production output.
 Runtime and original package versions remain pinned in mise.toml and the lockfile.
-The Postgres `pg` driver is the only added runtime dependency. There is no external
+The app uses pg for PostgreSQL, PDF.js for PDFs and native canvas/Sharp for bounded
+file validation. Drizzle is a development-only migration adapter dependency, not
+an application ORM. There is no external
 font, image, analytics, client-side secret or browser database dependency.
 
 `lib/db.ts` owns a bounded Postgres pool and transactions. `lib/auth.ts` owns
@@ -26,5 +28,7 @@ See `docs/permissions.md` for the conservative role and migration policy.
 Postgres/Neon use the server-only DATABASE_URL. Explicit migration/bootstrap tools
 also ship in the production image. They are never executed automatically. Live
 mail recovery uses Resend only if configured; tests substitute the transport,
-not the recovery logic or database. Later-phase two-way mail, protected attachment
-storage, scheduled jobs, reporting and backup/restore remain separate work.
+not the recovery logic or database. Ticket mail, protected byte-preserving attachments, knowledge and reporting are
+implemented. Mail/automation are explicit one-shot commands needing an owner-run
+scheduler for reliable recurring work. Backup/restore verification runs only
+against disposable local PostgreSQL; no managed backup service is provisioned.

@@ -19,7 +19,8 @@ try {
   execFileSync('docker', ['run', '--detach', '--name', name, '-e', `POSTGRES_PASSWORD=${secret}`, '-e', 'POSTGRES_DB=resolve_synthetic', '--publish', '127.0.0.1::5432', 'postgres:17-alpine'], { stdio: 'pipe' });
   let ready = false;
   for (let attempt = 0; attempt < 60; attempt++) {
-    if (spawnSync('docker', ['exec', name, 'pg_isready', '-U', 'postgres', '-d', 'resolve_synthetic'], { stdio: 'pipe' }).status === 0) { ready = true; break; }
+    // The init-only Unix socket can be ready before the TCP server used below.
+    if (spawnSync('docker', ['exec', name, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'resolve_synthetic'], { stdio: 'pipe' }).status === 0) { ready = true; break; }
     await setTimeout(500);
   }
   if (!ready) throw new Error('Disposable local Postgres was not ready.');
