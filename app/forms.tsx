@@ -1,5 +1,9 @@
 'use client';
-import { useState, useEffect, useRef, type FormEvent, type ReactNode } from 'react';
+import { Copy } from 'lucide-react';
+import { useState, useEffect, useId, useRef, type FormEvent, type ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 
 export function ActionForm({ operation, children, className = '' }: { operation: string; children: ReactNode; className?: string }) {
   const [pending, setPending] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
@@ -30,11 +34,20 @@ export function ResetForm({ invitation = false }: { invitation?: boolean }) {
     if (secret.current && incoming) secret.current.value = incoming;
     window.history.replaceState(null, '', invitation ? '/accept' : '/reset');
   }, [invitation]);
-  return <ActionForm operation="reset"><input type="hidden" name="token" ref={secret} /><label>New password<input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label><p className="muted">At least 12 characters. All existing sessions will be signed out.</p><button className="primary">Set new password</button></ActionForm>;
+  return <ActionForm operation="reset">
+    <input type="hidden" name="token" ref={secret} />
+    <div className="account-field">
+      <Label htmlFor="reset-password">New password</Label>
+      <Input id="reset-password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="password-requirements" required />
+    </div>
+    <p className="muted" id="password-requirements">At least 12 characters. All existing sessions will be signed out.</p>
+    <Button type="submit" className="min-h-11 px-5">Set new password</Button>
+  </ActionForm>;
 }
 
 export function InviteForm({ userId }: { userId: string }) {
   const [link, setLink] = useState(''), [notice, setNotice] = useState(''), [error, setError] = useState(''), [pending, setPending] = useState(false);
+  const linkField = useId();
 
   async function issue() {
     setPending(true); setError(''); setNotice(''); setLink('');
@@ -54,12 +67,15 @@ export function InviteForm({ userId }: { userId: string }) {
     catch { setNotice('Copy the setup link from the field. Send it privately to the intended recipient.'); }
   }
 
-  return <section>
+  return <section className="foundation-account">
     <p className="muted">For a person without a password, create a one-use link and share it privately with their workspace ID and email address.</p>
-    <button type="button" className="secondary" onClick={issue} disabled={pending}>Create setup link</button>
+    <Button type="button" variant="secondary" className="min-h-11 px-5" onClick={issue} disabled={pending}>Create setup link</Button>
     {link && <>
-      <label>Private setup link<input value={link} readOnly type="password" /></label>
-      <button type="button" className="secondary" onClick={copy}>Copy setup link</button>
+      <div className="account-field">
+        <Label htmlFor={linkField}>Private setup link</Label>
+        <Input id={linkField} value={link} readOnly type="password" />
+      </div>
+      <Button type="button" variant="secondary" className="min-h-11 px-5" onClick={copy}><Copy aria-hidden="true" /> Copy setup link</Button>
     </>}
     {notice && <p role="status" className="notice success">{notice}</p>}
     {error && <p role="alert" className="notice error">{error}</p>}
