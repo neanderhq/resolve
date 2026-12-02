@@ -1,6 +1,3 @@
-import { Sha256 } from '@aws-crypto/sha256-js';
-import { defaultProvider } from '@aws-sdk/credential-provider-node';
-import { SignatureV4 } from '@smithy/signature-v4';
 import { boundedBody } from './http.ts';
 
 export type ManagedMailRequest = { to: string; subject: string; text: string; html?: string; reply_to?: string };
@@ -13,7 +10,8 @@ export function managedMailAvailable() {
 
 export class ManagedMailConflict extends Error {}
 
-const credentials = defaultProvider();
+type CredentialProvider = ReturnType<typeof import('@aws-sdk/credential-provider-node').defaultProvider>;
+let credentials: CredentialProvider | undefined;
 
 async function signedRequest(path: string, query: Record<string,string>, body?: string, key?: string) {
   const url = new URL(process.env.NEANDER_EMAIL_API_URL!);
@@ -24,6 +22,14 @@ async function signedRequest(path: string, query: Record<string,string>, body?: 
   url.pathname = url.pathname.replace(/\/$/, '') + path;
   for (const [name,value] of Object.entries(query)) url.searchParams.set(name,value);
   const method = body === undefined ? 'GET' : 'POST';
+  // The standalone image also copies historical CLI modules outside the Next
+  // bundle. Only an actual managed request needs the bundled AWS packages.
+  const [{ defaultProvider }, { SignatureV4 }, { Sha256 }] = await Promise.all([
+    import('@aws-sdk/credential-provider-node'),
+    import('@smithy/signature-v4'),
+    import('@aws-crypto/sha256-js'),
+  ]);
+  credentials ??= defaultProvider();
   const signer = new SignatureV4({ credentials, service: 'execute-api', region: process.env.AWS_REGION!, sha256: Sha256 });
   const request = await signer.sign({
     method, protocol: url.protocol, hostname: url.hostname, port: url.port ? Number(url.port) : undefined,
