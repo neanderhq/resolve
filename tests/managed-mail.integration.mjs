@@ -278,7 +278,7 @@ test('signed inbox advances empty pages, enforces route scope and sender authori
     text: 'Persisted native plain-text reply', sender_authenticated: true, text_truncated: false, headers: {}, ...overrides,
   });
   page = [
-    message('0001'),
+    message('0001', { text: 'Persisted\0native plain-text reply' }),
     message('0002', { sender_authenticated: false, text: 'Unverified body' }),
     message('0003', { from: people.users.colleague.email, text: 'Another recipient' }),
     message('0004', { headers: { 'Auto-Submitted': 'auto-replied' }, text: 'Automatic reply' }),
@@ -294,7 +294,7 @@ test('signed inbox advances empty pages, enforces route scope and sender authori
   await closeDatabase();
   const saved = await ticketData(uses.customer, activeTicket);
   assert.equal(saved.ticket.id, legacyTicket);
-  assert.equal(saved.messages.filter(item => item.body === page[0].text).length, 1);
+  assert.equal(saved.messages.filter(item => item.body === 'Persisted\uFFFDnative plain-text reply').length, 1);
   assert.ok(!saved.messages.some(item => page.slice(1).some(mail => mail.text === item.body)));
   assert.equal(saved.files.length, 1);
   await assert.rejects(ticketData(uses.otherCustomer, activeTicket), { status: 404 });

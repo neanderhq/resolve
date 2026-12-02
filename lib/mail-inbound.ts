@@ -107,6 +107,8 @@ export async function receiveManagedText(client: PoolClient, tenant: string, int
       throw new AppError('Invalid managed inbox message.',503);
     }
     const [local,domain] = email(intake).split('@');
+    // A valid provider envelope must contain addresses that Postgres can store.
+    if (message.from.includes('\0') || message.to.some((address:string) => address.includes('\0'))) return 'rejected-address';
     const to = message.to.map((address:string)=>email(address));
     const suffixes = to.filter(address=>address.startsWith(local+'+')&&address.endsWith('@'+domain));
     const alias = suffixes.length===1 ? suffixes[0].slice(local.length+1).split('@')[0] : '';
@@ -130,7 +132,9 @@ export async function receiveManagedText(client: PoolClient, tenant: string, int
     }
     const id = 'ses:'+message.receipt_id;
     const received = {
-      id, from:message.from, to, subject:message.subject.slice(0,200), text:message.text.slice(0,20000), headers, files:[],
+      id, from:message.from, to, headers, files:[],
+      subject:message.subject.slice(0,200).replaceAll('\0', '\uFFFD'),
+      text:message.text.slice(0,20000).replaceAll('\0', '\uFFFD'),
       authentication:{dmarc:message.sender_authenticated ? 'pass' : 'fail'},
       issue:message.text_truncated || !message.text.trim() || message.text.length>20000
         ? 'Plain-text body missing or exceeds 20000 characters. Manual review required.' : undefined,
