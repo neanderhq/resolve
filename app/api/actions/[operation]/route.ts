@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
-import { mutate } from '../../../../lib/resolve.ts';
+import { completeFirstSetup, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
+import { issueInvitation, mutate, slaPolicyData } from '../../../../lib/resolve.ts';
+import { enableManagedAutomation } from '../../../../lib/managed-automation.ts';
 import { AppError, cookieOptions, SESSION_COOKIE, validateOrigin } from '../../../../lib/security.ts';
 
 export const runtime = 'nodejs';
@@ -31,6 +32,16 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
     if (operation === 'login') {
       newSession = await signIn(input);
       if (typeof input.return_to === 'string' && /^\/tickets\/[a-f0-9-]{36}$/.test(input.return_to)) redirect = input.return_to;
+    }
+    else if (operation === 'setup') { newSession = await completeFirstSetup(input); }
+    else if (operation === 'invite') {
+      const invitation = await issueInvitation(session, input);
+      return NextResponse.json({ invitation }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+    else if (operation === 'enable-schedule') {
+      const { user } = await slaPolicyData(session);
+      await enableManagedAutomation(user.tenant_id);
+      return NextResponse.json({ message: 'Scheduled SLA checks enabled. Neander runs them every five minutes.' }, { headers: { 'Cache-Control': 'no-store' } });
     }
     else if (operation === 'logout') { await signOut(session); redirect = '/login'; }
     else if (operation === 'recover') { await requestRecovery(input); return NextResponse.json({ message: 'If an active account matches, a recovery email has been requested. Check your inbox; delivery depends on your mail provider.' }, { headers: { 'Cache-Control': 'no-store' } }); }
