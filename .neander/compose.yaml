@@ -14,7 +14,7 @@ secrets:
 x-neander:
   contract_version: 2
   managed_services:
-    web: [scheduling]
+    web: [scheduling, email]
   functions:
     automation:
       source: lambda
@@ -66,32 +66,17 @@ x-neander:
       binding: function_arn
       resource: automation
     - service: web
-      name: RESEND_API_KEY
-      required: false
-      source: user
-      provider: null
+      name: NEANDER_EMAIL_API_URL
+      required: true
+      source: provisioned
+      provider: SES
     - service: web
-      name: EMAIL_FROM
-      required: false
-      source: user
-      provider: null
+      name: NEANDER_EMAIL_INBOUND_ADDRESS
+      required: true
+      source: provisioned
+      provider: SES
     - service: web
-      name: RESEND_WEBHOOK_SECRET
-      required: false
-      source: user
-      provider: null
-    - service: web
-      name: RESEND_RECEIVING_DOMAIN
-      required: false
-      source: user
-      provider: null
-    - service: web
-      name: RESEND_INBOUND_ADDRESS
-      required: false
-      source: user
-      provider: null
-    - service: web
-      name: RESEND_INBOUND_TENANT_ID
+      name: RESOLVE_INBOUND_WORKSPACE
       required: false
       source: user
       provider: null

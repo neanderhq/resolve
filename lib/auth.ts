@@ -4,6 +4,8 @@ import { database, transaction } from './db.ts';
 import { AppError, digest, email, hashPassword, password, text, token, verifyPassword, workspace } from './security.ts';
 import { sendProviderMail } from './mail-provider.ts';
 import { passwordResetMail } from './mail-template.ts';
+import { managedMailAvailable } from './managed-email-api.ts';
+import { dispatchManagedRecovery, saveManagedMail } from './managed-mail-jobs.ts';
 
 export type Actor = { id: string; tenant_id: string; organization_id: string | null; name: string; email: string; role: 'admin' | 'manager' | 'agent' | 'customer'; business_name: string; slug: string };
 export async function rateLimit(key: string, limit: number, minutes = 15) {
@@ -49,24 +51,35 @@ export async function signIn(input: Record<string, unknown>) {
 export async function signOut(session: string | undefined) {
   if (session) await transaction(client => client.query('UPDATE sessions SET revoked_at=now() WHERE token_hash=$1', [digest(session)]));
 }
-export function mailConfigured() { return Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM && process.env.APP_ORIGIN); }
+export function mailConfigured() {
+  const historicalFixture = process.env.RESOLVE_ISOLATED_TEST === '1' && process.env.RESEND_API_KEY && process.env.EMAIL_FROM;
+  return Boolean(process.env.APP_ORIGIN && (managedMailAvailable() || historicalFixture));
+}
 export async function requestRecovery(input: Record<string, unknown>) {
   const slug = workspace(input.workspace), address = email(input.email);
   await rateLimit('recovery:global', 100);
   await rateLimit(`recovery:${slug}:${address}`, 3);
   if (!mailConfigured()) throw new AppError('Password recovery email is unavailable. Ask your administrator to configure the mail provider.', 503);
   const secret = token();
+  const key = 'recovery-'+digest(secret);
+  const body = passwordResetMail(slug, `${process.env.APP_ORIGIN}/reset#token=${secret}`);
+  const managed = managedMailAvailable();
   const recipient = await transaction(async client => {
     const result = await client.query(`SELECT u.id,u.tenant_id FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 AND u.active FOR UPDATE OF u`, [slug, address]);
     if (!result.rowCount) return null;
     const user = result.rows[0];
     await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [user.tenant_id, user.id]);
     await client.query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+interval '30 minutes')`, [digest(secret), user.tenant_id, user.id]);
+    if (managed) await saveManagedMail(client,key,user.tenant_id,{recovery:digest(secret)},{to:address,...body});
     return user;
   });
   if (!recipient) return;
+  if (managed) {
+    await dispatchManagedRecovery(key,recipient.tenant_id);
+    return;
+  }
   try {
-    await sendProviderMail({ to: address, ...passwordResetMail(slug, `${process.env.APP_ORIGIN}/reset#token=${secret}`), idempotencyKey: `recovery-${digest(secret)}`, signal: AbortSignal.timeout(10000) });
+    await sendProviderMail({ to: address, ...body, idempotencyKey: key, signal: AbortSignal.timeout(10000) });
   } catch {
     await transaction(client => client.query('UPDATE recovery_tokens SET used_at=now() WHERE token_hash=$1', [digest(secret)]));
     throw new AppError('The email provider did not accept the recovery email. Please contact your administrator.', 503);

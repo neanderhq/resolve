@@ -11,5 +11,5 @@ export async function reconcileDelivery(client: PoolClient, provider: string) {
       WHEN EXISTS(SELECT 1 FROM mail_events e WHERE e.provider_id=o.provider_id AND e.type='email.delivered') THEN NULL
       WHEN EXISTS(SELECT 1 FROM mail_events e WHERE e.provider_id=o.provider_id AND e.type='email.delivery_delayed')
       THEN 'Provider reported delayed delivery. Await delivery events; no automatic resend.' ELSE o.error END
-    WHERE o.provider_id=$1 AND o.state IN ('accepted','delivered','bounced','complained')`, [provider]);
+    WHERE NOT o.managed AND o.provider_id=$1 AND o.state IN ('accepted','delivered','bounced','complained')`, [provider]);
 }

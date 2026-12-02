@@ -1,4 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import type { PoolClient } from 'pg';
 import { database, transaction } from './db.ts';
 import { type SafeFile, fileLimit, storeFile, validateFile } from './files.ts';
 import { boundedBody } from './http.ts';
@@ -90,19 +91,66 @@ export async function receiveWebhook(raw: string, headers: Headers, retrieve: (i
     const domain = process.env.RESEND_RECEIVING_DOMAIN?.toLowerCase(), intake = process.env.RESEND_INBOUND_ADDRESS?.toLowerCase();
     if (!domain || !intake || email(intake).split('@')[1] !== domain) throw new AppError('Inbound routing is not configured.', 503);
     if (received.id !== provider) throw new AppError('Provider message identifier mismatch.', 503);
+    const to = received.to.map(address => email(address));
+    const routes = to.filter(address => address.endsWith('@'+domain) && address.startsWith('reply+'));
+    const alias = routes.length === 1 ? /^reply\+([a-f0-9]{48})@/.exec(routes[0])?.[1] : undefined;
+    return importReceived(client,tenant,provider,received,routes.length,alias,to.includes(intake),false);
+  });
+}
+
+export async function receiveManagedText(client: PoolClient, tenant: string, intake: string, raw: unknown) {
+    const message = raw as Record<string,unknown> | null;
+    if (!message || typeof message.receipt_id !== 'string' || !/^[a-z0-9]{16,128}$/.test(message.receipt_id) ||
+        typeof message.from !== 'string' || typeof message.text !== 'string' || typeof message.subject !== 'string' ||
+        typeof message.text_truncated !== 'boolean' || typeof message.sender_authenticated !== 'boolean' ||
+        !Array.isArray(message.to) || !message.to.every(address => typeof address === 'string')) {
+      throw new AppError('Invalid managed inbox message.',503);
+    }
+    const [local,domain] = email(intake).split('@');
+    const to = message.to.map((address:string)=>email(address));
+    const suffixes = to.filter(address=>address.startsWith(local+'+')&&address.endsWith('@'+domain));
+    const alias = suffixes.length===1 ? suffixes[0].slice(local.length+1).split('@')[0] : '';
+    const safeAlias = /^[a-f0-9]{24}$/.test(alias) ? alias : undefined;
+    const direct = to.includes(intake);
+    if (safeAlias) {
+      const {rows:[owner]} = await client.query('SELECT tenant_id FROM mail_reply_routes WHERE managed_alias=$1',[safeAlias]);
+      if (owner && owner.tenant_id!==tenant) return 'ignored-scope';
+    }
+    if (!safeAlias || direct) {
+      const workspace = process.env.RESOLVE_INBOUND_WORKSPACE;
+      const { rows: businesses } = workspace
+        ? await client.query('SELECT id FROM businesses WHERE slug=$1', [workspace])
+        : await client.query('SELECT id FROM businesses LIMIT 2');
+      if (businesses.length !== 1 || businesses[0].id !== tenant) return 'ignored-scope';
+    }
+    const headers: Record<string,string> = {};
+    for (const [name, value] of Object.entries(message.headers ?? {})) {
+      const field = name.toLowerCase();
+      if ((field === 'auto-submitted' || field === 'precedence') && typeof value === 'string') headers[field] = value;
+    }
+    const id = 'ses:'+message.receipt_id;
+    const received = {
+      id, from:message.from, to, subject:message.subject.slice(0,200), text:message.text.slice(0,20000), headers, files:[],
+      authentication:{dmarc:message.sender_authenticated ? 'pass' : 'fail'},
+      issue:message.text_truncated || !message.text.trim() || message.text.length>20000
+        ? 'Plain-text body missing or exceeds 20000 characters. Manual review required.' : undefined,
+    };
+    return importReceived(client,tenant,id,received,suffixes.length + (direct && suffixes.length ? 1 : 0),safeAlias,direct,true);
+}
+
+async function importReceived(client: PoolClient, tenant: string, provider: string, received: ReceivedMail,
+  routes: number, alias: string | undefined, addressedToIntake: boolean, managed: boolean) {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,74283201))', [tenant]);
     if ((await client.query('SELECT 1 FROM mail_received WHERE provider_id=$1', [provider])).rowCount) return 'duplicate';
-    const to = received.to.map(address => email(address));
-    const routes = to.filter(address => address.endsWith(`@${domain}`) && address.startsWith('reply+'));
-    let route;
-    if (routes.length === 1 && /^reply\+[a-f0-9]{48}@/.test(routes[0])) {
-      route = (await client.query('SELECT * FROM mail_reply_routes WHERE tenant_id=$1 AND token=$2', [tenant, routes[0].slice(6).split('@')[0]])).rows[0];
-    }
+    const route = routes===1 && alias && (await client.query(managed
+      ? 'SELECT * FROM mail_reply_routes WHERE tenant_id=$1 AND managed_alias=$2'
+      : 'SELECT * FROM mail_reply_routes WHERE tenant_id=$1 AND token=$2',[tenant,alias])).rows[0];
     const record = async (outcome: string) => { await client.query('INSERT INTO mail_received(provider_id,tenant_id,outcome) VALUES($1,$2,$3)', [provider, tenant, outcome]); return outcome; };
-    if (routes.length && (!route || routes.length !== 1)) return record('rejected-route');
-    if (!route && !to.includes(intake)) return record('rejected-recipient');
+    if (routes && (!route || routes !== 1)) return record('rejected-route');
+    if (!route && !addressedToIntake) return record('rejected-recipient');
     const sender = email(received.from);
-    const blocked = (received.headers['auto-submitted'] && received.headers['auto-submitted'].toLowerCase() !== 'no') || /bulk|junk|list/i.test(received.headers.precedence || '') || received.headers['x-resolve-loop'] || received.headers['x-auto-response-suppress'] || received.headers['return-path'] === '<>' || /multipart\/report/i.test(received.headers['content-type'] || '') || /^(mailer-daemon|postmaster)@/i.test(sender) || sender === process.env.EMAIL_FROM?.toLowerCase();
+    const configuredSender = managed ? process.env.NEANDER_EMAIL_FROM : process.env.EMAIL_FROM;
+    const blocked = (received.headers['auto-submitted'] && received.headers['auto-submitted'].toLowerCase() !== 'no') || /bulk|junk|list/i.test(received.headers.precedence || '') || received.headers['x-resolve-loop'] || received.headers['x-auto-response-suppress'] || received.headers['return-path'] === '<>' || /multipart\/report/i.test(received.headers['content-type'] || '') || /^(mailer-daemon|postmaster)@/i.test(sender) || sender === configuredSender?.toLowerCase();
     if (blocked) return record('suppressed-automatic');
     const user = (await client.query("SELECT * FROM users WHERE tenant_id=$1 AND email=$2 AND active AND role='customer'", [tenant, sender])).rows[0];
     let reason = received.issue || (received.authentication?.dmarc !== 'pass' ? 'Sender authentication not confirmed.' : !user ? 'Unknown or inactive sender; identity not verified.' : '');
@@ -130,12 +178,11 @@ export async function receiveWebhook(raw: string, headers: Headers, retrieve: (i
     }
     if (!destination) {
       destination = randomUUID();
-      await client.query("INSERT INTO tickets(id,tenant_id,requester_id,organization_id,subject,followup_of,channel) VALUES($1,$2,$3,$4,$5,$6,'email')", [destination, tenant, user.id, user.organization_id, text(received.subject || '(No subject)', 'Subject', 200), ticket?.id || null]);
+      await client.query("INSERT INTO tickets(id,tenant_id,requester_id,organization_id,subject,followup_of,channel) VALUES($1,$2,$3,$4,$5,$6,'email')", [destination, tenant, user.id, user.organization_id, text(received.subject.trim() || '(No subject)', 'Subject', 200), ticket?.id || null]);
     } else await client.query("UPDATE tickets SET status='open',closed_at=NULL WHERE tenant_id=$1 AND id=$2", [tenant, destination]);
     const message = randomUUID();
     await client.query('INSERT INTO messages(id,tenant_id,ticket_id,author_id,body) VALUES($1,$2,$3,$4,$5)', [message, tenant, destination, user.id, text(received.text, 'Email body', 20000)]);
     for (const file of received.files) await storeFile(client, tenant, destination, message, user.id, randomUUID(), file);
     await refreshSla(client, tenant, destination);
     return record('imported');
-  });
 }

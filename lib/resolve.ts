@@ -155,7 +155,9 @@ export async function ticketData(session: string | undefined, id: string) {
       FROM tickets t JOIN users u ON u.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.id=$2 AND u.active AND u.role='customer'
       AND (u.id=t.requester_id OR (EXISTS(SELECT 1 FROM ticket_cc cc WHERE cc.tenant_id=t.tenant_id AND cc.ticket_id=t.id AND cc.user_id=u.id)
         AND EXISTS(SELECT 1 FROM ticket_user_grants p WHERE p.tenant_id=t.tenant_id AND p.ticket_id=t.id AND p.user_id=u.id))) ORDER BY kind DESC,u.name`, [user.tenant_id, ticket.id])).rows;
-    const deliveries = user.role === 'customer' ? [] : (await client.query<{ state: string; error: string | null }>('SELECT state,error FROM mail_outbox WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY created_at DESC LIMIT 20', [user.tenant_id, ticket.id])).rows;
+    const deliveries = user.role === 'customer' ? [] : (await client.query<{ state: string; error: string | null; managed_status: string | null }>(`SELECT o.state,o.error,CASE WHEN j.error_code='request_conflict' THEN 'conflict' ELSE j.status END AS managed_status FROM mail_outbox o
+      LEFT JOIN managed_mail_jobs j ON j.outbox_id=o.id AND j.tenant_id=o.tenant_id
+      WHERE o.tenant_id=$1 AND o.ticket_id=$2 ORDER BY o.created_at DESC LIMIT 20`, [user.tenant_id, ticket.id])).rows;
     const ccChoices = user.role !== 'admin' ? [] : (await client.query<Named>(`SELECT u.id,u.name FROM users u WHERE u.tenant_id=$1 AND u.role='customer' AND u.id<>$3
       AND (EXISTS(SELECT 1 FROM ticket_user_grants p WHERE p.tenant_id=u.tenant_id AND p.ticket_id=$2 AND p.user_id=u.id)
         OR EXISTS(SELECT 1 FROM ticket_cc cc WHERE cc.tenant_id=u.tenant_id AND cc.ticket_id=$2 AND cc.user_id=u.id)) ORDER BY u.name`, [user.tenant_id, ticket.id, ticket.requester_id])).rows;
