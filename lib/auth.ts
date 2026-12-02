@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { database, transaction } from './db.ts';
 import { AppError, digest, email, hashPassword, password, text, token, verifyPassword, workspace } from './security.ts';
 import { sendProviderMail } from './mail-provider.ts';
+import { passwordResetMail } from './mail-template.ts';
 
 export type Actor = { id: string; tenant_id: string; organization_id: string | null; name: string; email: string; role: 'admin' | 'manager' | 'agent' | 'customer'; business_name: string; slug: string };
 export async function rateLimit(key: string, limit: number, minutes = 15) {
@@ -65,7 +66,7 @@ export async function requestRecovery(input: Record<string, unknown>) {
   });
   if (!recipient) return;
   try {
-    await sendProviderMail({ to: address, subject: 'Reset your Resolve password', text: `A password reset was requested for your Resolve account in ${slug}. This link expires in 30 minutes and can be used once.\n\n${process.env.APP_ORIGIN}/reset#token=${secret}\n\nIf you did not request this, ignore this email.`, idempotencyKey: `recovery-${digest(secret)}`, signal: AbortSignal.timeout(10000) });
+    await sendProviderMail({ to: address, ...passwordResetMail(slug, `${process.env.APP_ORIGIN}/reset#token=${secret}`), idempotencyKey: `recovery-${digest(secret)}`, signal: AbortSignal.timeout(10000) });
   } catch {
     await transaction(client => client.query('UPDATE recovery_tokens SET used_at=now() WHERE token_hash=$1', [digest(secret)]));
     throw new AppError('The email provider did not accept the recovery email. Please contact your administrator.', 503);
