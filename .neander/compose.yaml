@@ -28,6 +28,7 @@ x-neander:
     service: web
     port: 8080
     root_probe: /api/health
+    startup_probe: /ready
   migration: nextjs-drizzle
   environment:
     - service: web
