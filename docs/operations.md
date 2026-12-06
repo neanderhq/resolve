@@ -1,35 +1,59 @@
 # Operating Resolve
 
-### Recovery email
+## Managed ticket and recovery email
 
-Set server-only `RESEND_API_KEY` and a verified `EMAIL_FROM` in addition to
-`APP_ORIGIN`. Creating an account does not send mail. Without a provider,
-password recovery returns an honest unavailable error, not a fake success.
-Provider acceptance is not proof of inbox delivery; real delivery is unverified
-until the maintainer supplies approved access. Configure your own provider account and verified domain before enabling delivery.
+Resolve uses the Neander email binding and the existing managed schedule. Publish
+requires a provisioned `NEANDER_EMAIL_API_URL` and published inbox address.
+Resolve uses the runtime's default AWS credentials in `AWS_REGION`. A preview can
+exercise outbound receipts if the email foundation is enabled. Incoming mail
+requires a published inbox and an active SES receipt rule.
 
-### Ticket mail worker and protected files
+Apply additive migration `012_managed_email.sql` before starting the new application.
+It preserves existing ticket conversations, files, delivery records, pending and
+unconfirmed direct sends, and historical reply routes. Resolve leaves those sends
+and their stored envelopes in the original outbox. Managed processing never
+submits them. New managed replies can reuse the same ticket and recipient through
+a separate inbox alias. Links addressed to a historical provider domain still
+require that domain and route.
 
-In the approved production image, working directory `/app`, run exactly:
+An administrator enables scheduled checks in **People & teams → SLA policies &
+local automation**. Each invocation processes a bounded batch of outgoing mail
+and one inbox page for that business. The poll saves its cursor transactionally
+even when the page is empty. It starts again when the cursor reaches the end.
+Resolve checks business, sender authentication, recipient and ticket access
+before appending an inbound reply. A bare inbox address creates new requests
+in the only business on a single-business install. On a multi-business install,
+set the optional `RESOLVE_INBOUND_WORKSPACE` to the workspace ID for new inbox
+requests. Ticket-specific reply aliases keep their original business routing. Unknown or unauthenticated senders
+reaching a known route go to staff triage. Duplicate receipts are ignored.
 
-```sh
-node scripts/dispatch-mail.mjs --confirm-dispatch
-```
+Ticket replies and password-reset requests use an immutable envelope and one
+idempotency key per logical message. Resolve encrypts the retry envelope with the
+generated runtime secret and clears it once a receipt is acknowledged, access is
+withdrawn, or the local submission window closes. Preserve the generated
+`RESOLVE_AUTOMATION_KEY` across runtime restarts. An unconfirmed attempt may be
+replayed with the same key and exact envelope. Once Neander acknowledges a
+receipt, Resolve only reads that key. When access changes Resolve can observe a
+saved receipt. Neander may already have the original envelope and can still send
+it. A key conflict requires staff review.
 
-Use an owner-approved Neander one-off container job with the same reviewed image
-digest, not a public HTTP endpoint or a second web server. Configure only that
-job's `DATABASE_URL` (dedicated restricted mail role), `APP_ORIGIN`,
-`RESEND_API_KEY`, `EMAIL_FROM` and `RESEND_RECEIVING_DOMAIN` in Neander secret
-settings. The image entrypoint loads those settings. No live job or scheduler
-has been provisioned. The scheduler owner must approve the mechanism, identity,
-costs and a once-per-minute schedule; see the exact permissions, timeouts,
-monitoring and recovery contract in the limitations guide.
+The queue distinguishes an unconfirmed request from a saved queued job,
+provider acceptance, uncertainty, rejection and expiry. Provider acceptance
+only confirms SES accepted a submission. After two minutes without confirmation,
+Neander may make one more submission. Two accepted submissions can produce two
+copies. Dashboard indicators carry no guarantee of inbox delivery. Recovery
+links still expire after 30 minutes and remain single use. Recovery requests use
+a generic acknowledgement for matching and nonmatching accounts.
 
-One invocation processes up to 20 eligible jobs, then exits. Each delivery has a
-30-second committed lease, ten-second provider timeout, five-attempt limit and
-23-hour safe retry window. Retries retain the original outbox ID and snapshotted
-payload. Failed attempts exit nonzero; never reset IDs or retry budgets to force
-an ambiguous delivery. Accepted/delayed/bounced mail is not automatically resent.
+The published inbox supplies plain text and limited headers. The managed email
+API has no inbound attachment bytes or attachment inventory, and no application
+feed for delivered, delayed, bounced or complained events. Its receipts expire
+from the inbox after 14 days. Some historical automatic-reply signals, including
+an application loop header, are absent from the managed contract. Resolve checks
+the signals that are supplied, including `Auto-Submitted` and `Precedence`.
+The historical worker, webhook and file import remain covered by isolated tests.
+
+### Protected files
 
 Email sends **authenticated links**, not file bytes or public/bearer URLs.
 Public files present at the first attempt get per-file links; every new payload
@@ -79,8 +103,8 @@ to enabled **agent** accounts in a configured group using a persistent round-rob
 cursor, and can raise breached tickets to a configured priority once. Follow-up
 and closure-review delays are **wall-clock minutes**, producing private staff
 notices once per pending/resolved episode, not customer emails or automatic
-closure. Concurrent/repeated runs use transactional action keys; policies and
-ticket state are rechecked after routing/escalation. No scheduler is provisioned.
+closure. Concurrent or repeated runs use transactional action keys. Resolve
+rechecks policies and ticket state after routing and escalation.
 
 Run a bounded batch of up to 100 tickets against the explicitly configured local
 database using `pnpm automation:run --confirm-automation`. In the approved image,
@@ -93,8 +117,8 @@ Publish recipe. Run it explicitly with:
 docker compose -f .neander/compose.yaml -f .neander/compose.automation.yaml --profile tools run --rm automation
 ```
 
-This remains a one-shot command, without a public dispatch endpoint or a scheduled
-service. No new provider secrets are needed.
+This local command runs a single SLA batch. The managed schedule calls the
+workspace-signed HTTPS endpoint described above.
 
 ## Knowledge base and satisfaction
 

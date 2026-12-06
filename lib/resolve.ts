@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { actor, admin, staff, rateLimit, type Actor } from './auth.ts';
 import { transaction } from './db.ts';
-import { AppError, choice, digest, email, hashPassword, password, text, uuid } from './security.ts';
+import { AppError, choice, digest, email, hashPassword, password, text, token, uuid } from './security.ts';
 import { canReopen, expectedVersion, lifecycleRules, ticketStatuses } from './lifecycle.ts';
 import { enqueueReply } from './mail-outbox.ts';
 import { bulkSelection, priorities, ticketTags, workspaceFilters, type WorkspaceFilters } from './workspace.ts';
@@ -14,7 +14,7 @@ import { mutateOperations } from './operations.ts';
 
 export type Ticket = { id: string; number: string; subject: string; status: string; priority: string; requester_id: string; organization_id: string | null; group_id: string | null; assignee_id: string | null; requester: string; organization: string | null; group_name: string | null; assignee: string | null; updated_at: Date; created_at: Date; version: number; resolution_details: string; resolved_at: Date | null; closed_at: Date | null; followup_of: string | null; category: string; product: string; tags: string[]; channel: string; merged_into: string | null; support_tier: string };
 export type Message = { id: string; ticket_id: string; author_id: string; body: string; private: boolean; author: string; role: string; created_at: Date };
-export type Contact = { id: string; name: string; email: string; role: string; organization_id: string | null; organization: string | null; active: boolean };
+export type Contact = { id: string; name: string; email: string; role: string; organization_id: string | null; organization: string | null; active: boolean; can_invite: boolean };
 export type Named = { id: string; name: string };
 export const visibility = `t.archived_at IS NULL AND NOT EXISTS(SELECT 1 FROM tickets parent WHERE parent.tenant_id=t.tenant_id AND parent.id=t.merged_into AND parent.archived_at IS NOT NULL) AND ($2::text='admin'
   OR EXISTS(SELECT 1 FROM ticket_user_grants p WHERE p.tenant_id=t.tenant_id AND p.ticket_id=t.id AND p.user_id=$3)
@@ -41,7 +41,8 @@ async function permittedGroup(client: PoolClient, user: Actor, id: unknown) {
   return group;
 }
 async function visibleContacts(client: PoolClient, user: Actor) {
-  return (await client.query<Contact>(`SELECT u.id,u.name,u.email,u.role,u.active,u.organization_id,o.name organization FROM users u
+  return (await client.query<Contact>(`SELECT u.id,u.name,u.email,u.role,u.active,u.organization_id,o.name organization,
+    ($2::text='admin' AND u.active AND u.password_hash IS NULL) can_invite FROM users u
     LEFT JOIN organizations o ON o.id=u.organization_id AND o.tenant_id=u.tenant_id WHERE u.tenant_id=$1 AND
     ($2::text='admin' OR u.id=$3 OR EXISTS(SELECT 1 FROM tickets t WHERE t.tenant_id=$1 AND t.requester_id=u.id AND ${visibility})
     OR EXISTS(SELECT 1 FROM group_members mine JOIN group_members theirs ON theirs.tenant_id=mine.tenant_id AND theirs.group_id=mine.group_id
@@ -154,7 +155,9 @@ export async function ticketData(session: string | undefined, id: string) {
       FROM tickets t JOIN users u ON u.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.id=$2 AND u.active AND u.role='customer'
       AND (u.id=t.requester_id OR (EXISTS(SELECT 1 FROM ticket_cc cc WHERE cc.tenant_id=t.tenant_id AND cc.ticket_id=t.id AND cc.user_id=u.id)
         AND EXISTS(SELECT 1 FROM ticket_user_grants p WHERE p.tenant_id=t.tenant_id AND p.ticket_id=t.id AND p.user_id=u.id))) ORDER BY kind DESC,u.name`, [user.tenant_id, ticket.id])).rows;
-    const deliveries = user.role === 'customer' ? [] : (await client.query<{ state: string; error: string | null }>('SELECT state,error FROM mail_outbox WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY created_at DESC LIMIT 20', [user.tenant_id, ticket.id])).rows;
+    const deliveries = user.role === 'customer' ? [] : (await client.query<{ state: string; error: string | null; managed_status: string | null }>(`SELECT o.state,o.error,CASE WHEN j.error_code='request_conflict' THEN 'conflict' ELSE j.status END AS managed_status FROM mail_outbox o
+      LEFT JOIN managed_mail_jobs j ON j.outbox_id=o.id AND j.tenant_id=o.tenant_id
+      WHERE o.tenant_id=$1 AND o.ticket_id=$2 ORDER BY o.created_at DESC LIMIT 20`, [user.tenant_id, ticket.id])).rows;
     const ccChoices = user.role !== 'admin' ? [] : (await client.query<Named>(`SELECT u.id,u.name FROM users u WHERE u.tenant_id=$1 AND u.role='customer' AND u.id<>$3
       AND (EXISTS(SELECT 1 FROM ticket_user_grants p WHERE p.tenant_id=u.tenant_id AND p.ticket_id=$2 AND p.user_id=u.id)
         OR EXISTS(SELECT 1 FROM ticket_cc cc WHERE cc.tenant_id=u.tenant_id AND cc.ticket_id=$2 AND cc.user_id=u.id)) ORDER BY u.name`, [user.tenant_id, ticket.id, ticket.requester_id])).rows;
@@ -215,6 +218,24 @@ async function recordEvent(client: PoolClient, user: Actor, ticket: Ticket, kind
   await client.query('INSERT INTO ticket_events(id,tenant_id,ticket_id,actor_id,kind,before_data,after_data) VALUES($1,$2,$3,$4,$5,$6,$7)', [randomUUID(), user.tenant_id, ticket.id, user.id, kind, previous, current]);
   await refreshSla(client, user.tenant_id, ticket.id);
 }
+export async function issueInvitation(session: string | undefined, input: Record<string, unknown>) {
+  return transaction(async client => {
+    const user = await authorized(client, session, true);
+    admin(user);
+    const target = uuid(input.user_id);
+    const pending = await client.query(
+      'SELECT id FROM users WHERE tenant_id=$1 AND id=$2 AND active AND password_hash IS NULL FOR UPDATE',
+      [user.tenant_id, target],
+    );
+    if (!pending.rowCount) throw new AppError('Choose an active person who has not set a password.', 404);
+    const secret = token();
+    await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [user.tenant_id, target]);
+    await client.query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at)
+      VALUES($1,$2,$3,now()+interval '30 minutes')`, [digest(secret), user.tenant_id, target]);
+    return `/accept#token=${secret}`;
+  });
+}
+
 export async function mutate(session: string | undefined, operation: string, input: Record<string, unknown>) {
   const authenticated = await transaction(client => actor(client, session));
   await rateLimit(`${operation === 'presence' ? 'presence' : 'write'}:${authenticated.tenant_id}:${authenticated.id}`, 120);

@@ -300,3 +300,50 @@ test('collaboration durable draft saves replay across expired sessions without s
 test('merge preservation, read-only secondaries, incompatible access rejection and old-thread routing', async () => {
   await mergeCases(fixture, sessions);
 });
+
+test('browser setup and one-use invitations keep account roles and workspace boundaries', async () => {
+  const originalUrl = process.env.DATABASE_URL;
+  const originalKey = process.env.RESOLVE_SETUP_KEY;
+  await database().query('CREATE SCHEMA launch_synthetic');
+  await closeDatabase();
+  const launchUrl = new URL(originalUrl);
+  launchUrl.searchParams.set('options', '-csearch_path=launch_synthetic');
+  process.env.DATABASE_URL = launchUrl.href;
+  process.env.RESOLVE_SETUP_KEY = token();
+  try {
+    const { completeFirstSetup, firstSetupAvailable } = await import('../lib/auth.ts');
+    const { issueInvitation } = await import('../lib/resolve.ts');
+    await migrate();
+    assert.equal(await firstSetupAvailable(), true);
+    const input = { workspace: 'first-support', business: 'First Support', name: 'Admin', email: 'admin@example.invalid', password: 'Synthetic admin password' };
+    await rejected(completeFirstSetup({ ...input, setup_key: token() }), 403);
+    assert.equal((await database().query('SELECT count(*)::int count FROM businesses')).rows[0].count, 0);
+    const create = () => completeFirstSetup({ ...input, setup_key: process.env.RESOLVE_SETUP_KEY });
+    const result = await Promise.allSettled([create(), create()]);
+    assert.equal(result.filter(item => item.status === 'fulfilled').length, 1);
+    assert.equal(result.find(item => item.status === 'rejected').reason.status, 409);
+    const session = result.find(item => item.status === 'fulfilled').value;
+    assert.equal((await workspaceData(session)).user.role, 'admin');
+    assert.equal(await firstSetupAvailable(), false);
+    await mutate(session, 'contact', { name: 'Support Agent', email: 'agent@example.invalid', role: 'agent' });
+    const recipient = (await directory(session)).contacts.find(person => person.role === 'agent');
+    assert.equal(recipient.can_invite, true);
+    await rejected(issueInvitation(undefined, { user_id: recipient.id }), 401);
+    const invitation = async () => (await issueInvitation(session, { user_id: recipient.id })).split('#token=')[1];
+    const oldLink = await invitation(), currentLink = await invitation();
+    const nextPassword = 'Synthetic agent password';
+    await rejected(resetPassword({ token: oldLink, password: nextPassword }), 400);
+    await resetPassword({ token: currentLink, password: nextPassword });
+    await rejected(resetPassword({ token: currentLink, password: nextPassword }), 400);
+    const agent = await signIn({ workspace: input.workspace, email: recipient.email, password: nextPassword });
+    assert.equal((await workspaceData(agent)).user.role, 'agent');
+    assert.equal((await directory(session)).contacts.find(person => person.id === recipient.id).can_invite, false);
+    await rejected(issueInvitation(agent, { user_id: recipient.id }), 403);
+    await rejected(issueInvitation(session, { user_id: recipient.id }), 404);
+  } finally {
+    await closeDatabase();
+    process.env.DATABASE_URL = originalUrl;
+    if (originalKey === undefined) delete process.env.RESOLVE_SETUP_KEY;
+    else process.env.RESOLVE_SETUP_KEY = originalKey;
+  }
+});
