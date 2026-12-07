@@ -8,6 +8,7 @@ import { managedMailAvailable } from './managed-email-api.ts';
 import { dispatchManagedRecovery, saveManagedMail } from './managed-mail-jobs.ts';
 
 export type Actor = { id: string; tenant_id: string; organization_id: string | null; name: string; email: string; role: 'admin' | 'manager' | 'agent' | 'customer'; business_name: string; slug: string };
+export const INVITATION_TOKEN_PREFIX = 'invitation:';
 export async function rateLimit(key: string, limit: number, minutes = 15) {
   const count = await transaction(async client => {
     const result = await client.query(`INSERT INTO rate_limits(key,count,resets_at) VALUES($1,1,now()+$2 * interval '1 minute')
@@ -68,7 +69,6 @@ export async function requestRecovery(input: Record<string, unknown>) {
     const result = await client.query(`SELECT u.id,u.tenant_id FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 AND u.active FOR UPDATE OF u`, [slug, address]);
     if (!result.rowCount) return null;
     const user = result.rows[0];
-    await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [user.tenant_id, user.id]);
     await client.query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+interval '30 minutes')`, [digest(secret), user.tenant_id, user.id]);
     if (managed) await saveManagedMail(client,key,user.tenant_id,{recovery:digest(secret)},{to:address,...body});
     return user;
@@ -91,12 +91,13 @@ export async function resetPassword(input: Record<string, unknown>) {
   await rateLimit(`reset:${digest(secret)}`, 5);
   const hashed = await hashPassword(password(input.password));
   await transaction(async client => {
-    const found = await client.query('SELECT tenant_id,user_id FROM recovery_tokens WHERE token_hash=$1', [digest(secret)]);
+    const hash = digest(secret);
+    const found = await client.query('SELECT token_hash,tenant_id,user_id FROM recovery_tokens WHERE token_hash IN ($1,$2)', [hash, INVITATION_TOKEN_PREFIX + hash]);
     if (!found.rowCount) throw new AppError('This recovery link is invalid or has expired. Request a new one.');
-    const { tenant_id: tenant, user_id: user } = found.rows[0];
+    const { token_hash: tokenHash, tenant_id: tenant, user_id: user } = found.rows[0];
     await client.query('SELECT id FROM users WHERE tenant_id=$1 AND id=$2 AND active FOR UPDATE', [tenant, user]);
     const result = await client.query(`UPDATE recovery_tokens SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now()
-      AND EXISTS(SELECT 1 FROM users WHERE id=$2 AND tenant_id=$3 AND active) RETURNING user_id`, [digest(secret), user, tenant]);
+      AND EXISTS(SELECT 1 FROM users WHERE id=$2 AND tenant_id=$3 AND active) RETURNING user_id`, [tokenHash, user, tenant]);
     if (!result.rowCount) throw new AppError('This recovery link is invalid or has expired. Request a new one.');
     await client.query('UPDATE users SET password_hash=$1 WHERE tenant_id=$2 AND id=$3', [hashed, tenant, user]);
     await client.query('UPDATE sessions SET revoked_at=now() WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL', [tenant, user]);
