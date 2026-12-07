@@ -7,7 +7,7 @@ import { migrate } from '../scripts/migrate.mjs';
 import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
 import { database, transaction, closeDatabase } from '../lib/db.ts';
 import { signIn, signOut, requestRecovery, resetPassword, bootstrap, rateLimit } from '../lib/auth.ts';
-import { digest, token } from '../lib/security.ts';
+import { digest, token, trustedAuthSource } from '../lib/security.ts';
 import { workspaceData, ticketData, directory } from '../lib/resolve.ts';
 import { mutate } from './ticket-actions.mjs';
 import { lifecycleCases } from './lifecycle-cases.mjs';
@@ -277,6 +277,67 @@ test('database-backed rate limits survive transactions and reset only after the 
   await rateLimit(key, 2); await rateLimit(key, 2); await rejected(rateLimit(key, 2), 429);
   await transaction(client => client.query('UPDATE rate_limits SET resets_at=now()-interval \'1 second\' WHERE key=$1', [digest(key)]));
   await rateLimit(key, 2);
+});
+test('authentication quotas preserve capacity for independent clients', async t => {
+  const source = ip => trustedAuthSource(new Headers({ 'client-ip': ip }), 'client-ip');
+  assert.equal(trustedAuthSource(new Headers({ 'client-ip': '192.0.2.1' }), ''), undefined);
+  assert.equal(source('192.0.2.1, 192.0.2.2'), 'unknown');
+  const limitedSource = source('192.0.2.1'), independentSource = source('192.0.2.2');
+  const loginInput = { ...fixture.users.otherAdmin, password: fixture.password };
+  const recoveryInput = fixture.users.individualTwo;
+  const limitedAccount = { workspace: loginInput.workspace, email: 'limited@example.invalid', password: fixture.password };
+  const limitedToken = token();
+  const exhausted = [
+    ['login:global', 500], ['recovery:global', 100], ['reset:global', 100],
+    [`login:source:${limitedSource}`, 25], [`recovery:source:${limitedSource}`, 10], [`reset:source:${limitedSource}`, 10],
+    [`login:${limitedAccount.workspace}:${limitedAccount.email}`, 10],
+    [`recovery:${limitedAccount.workspace}:${limitedAccount.email}`, 3], [`reset:${digest(limitedToken)}`, 5],
+  ];
+  const exhaustedKeys = exhausted.map(([key]) => digest(key));
+  t.after(() => database().query('DELETE FROM rate_limits WHERE key=ANY($1)', [exhaustedKeys]));
+  for (const [key, limit] of exhausted) {
+    await database().query(`INSERT INTO rate_limits(key,count,resets_at) VALUES($1,$2,now()+interval '15 minutes')
+      ON CONFLICT(key) DO UPDATE SET count=EXCLUDED.count,resets_at=EXCLUDED.resets_at`, [digest(key), limit]);
+  }
+
+  const reservedKeys = ['login:verified', 'recovery:recipient', 'reset:verified'].map(digest);
+  const reserved = async () => (await database().query('SELECT key,count FROM rate_limits WHERE key=ANY($1) ORDER BY key', [reservedKeys])).rows;
+  const originalFetch = globalThis.fetch;
+  const { RESEND_API_KEY, EMAIL_FROM } = process.env;
+  process.env.RESEND_API_KEY = 'synthetic-non-live-key';
+  process.env.EMAIL_FROM = 'Resolve <support@example.invalid>';
+  const delivered = [];
+  globalThis.fetch = async (_url, options) => {
+    delivered.push(JSON.parse(options.body));
+    return Response.json({ id: randomUUID() });
+  };
+  try {
+    await requestRecovery(recoveryInput, independentSource);
+    assert.equal(delivered.length, 1);
+    const linkToken = delivered[0].text.match(/token=([a-f0-9]{64})/)[1];
+    const resetInput = { token: linkToken, password: fixture.password };
+    const capacity = await reserved();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await rejected(signIn(loginInput, limitedSource), 429);
+      await rejected(requestRecovery(recoveryInput, limitedSource), 429);
+      await rejected(resetPassword(resetInput, limitedSource), 429);
+    }
+    await rejected(signIn(limitedAccount, independentSource), 429);
+    await rejected(requestRecovery(limitedAccount, independentSource), 429);
+    await rejected(resetPassword({ ...resetInput, token: limitedToken }, independentSource), 429);
+    assert.deepEqual(await reserved(), capacity);
+    await resetPassword(resetInput, independentSource);
+    const used = await database().query('SELECT used_at FROM recovery_tokens WHERE token_hash=$1', [digest(linkToken)]);
+    assert.ok(used.rows[0].used_at);
+    const session = await signIn(loginInput, independentSource);
+    assert.equal((await workspaceData(session)).user.id, loginInput.id);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (RESEND_API_KEY === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = RESEND_API_KEY;
+    if (EMAIL_FROM === undefined) delete process.env.EMAIL_FROM;
+    else process.env.EMAIL_FROM = EMAIL_FROM;
+  }
 });
 test('complete group, record, organization-grant and revocation matrix for reads and writes', async () => {
   await permissionCases(fixture, sessions);

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { completeFirstSetup, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
 import { issueInvitation, mutate, slaPolicyData } from '../../../../lib/resolve.ts';
 import { enableManagedAutomation } from '../../../../lib/managed-automation.ts';
-import { AppError, cookieOptions, SESSION_COOKIE, validateOrigin } from '../../../../lib/security.ts';
+import { AppError, cookieOptions, SESSION_COOKIE, trustedAuthSource, validateOrigin } from '../../../../lib/security.ts';
 
 export const runtime = 'nodejs';
 export async function POST(request: NextRequest, context: { params: Promise<{ operation: string }> }) {
@@ -30,7 +30,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
     let redirect = '/';
     let newSession: string | undefined;
     if (operation === 'login') {
-      newSession = await signIn(input);
+      newSession = await signIn(input, trustedAuthSource(request.headers));
       if (typeof input.return_to === 'string' && /^\/tickets\/[a-f0-9-]{36}$/.test(input.return_to)) redirect = input.return_to;
     }
     else if (operation === 'setup') { newSession = await completeFirstSetup(input); }
@@ -44,8 +44,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       return NextResponse.json({ message: 'Scheduled SLA checks enabled. Neander runs them every five minutes.' }, { headers: { 'Cache-Control': 'no-store' } });
     }
     else if (operation === 'logout') { await signOut(session); redirect = '/login'; }
-    else if (operation === 'recover') { await requestRecovery(input); return NextResponse.json({ message: 'If an active account matches, a recovery email has been requested. Check your inbox; delivery depends on your mail provider.' }, { headers: { 'Cache-Control': 'no-store' } }); }
-    else if (operation === 'reset') { await resetPassword(input); redirect = '/login?reset=done'; }
+    else if (operation === 'recover') { await requestRecovery(input, trustedAuthSource(request.headers)); return NextResponse.json({ message: 'If an active account matches, a recovery email has been requested. Check your inbox; delivery depends on your mail provider.' }, { headers: { 'Cache-Control': 'no-store' } }); }
+    else if (operation === 'reset') { await resetPassword(input, trustedAuthSource(request.headers)); redirect = '/login?reset=done'; }
     else {
       redirect = await mutate(session, operation, input);
       if (operation === 'save-draft') return NextResponse.json({ message: 'Draft saved to your account.', version: Number(input.draft_version) + 1 }, { headers: { 'Cache-Control': 'no-store' } });

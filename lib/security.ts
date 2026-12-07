@@ -1,4 +1,5 @@
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
+import { isIP } from 'node:net';
 
 export class AppError extends Error {
   status: number;
@@ -31,8 +32,8 @@ export function password(value: unknown) {
   return value;
 }
 let activeHashes = 0;
-async function derive(secret: string, salt: string): Promise<Buffer> {
-  if (activeHashes >= 2) throw new AppError('Resolve is busy securing another sign-in. Please try again shortly.', 429);
+async function derive(secret: string, salt: string, anonymous = false): Promise<Buffer> {
+  if (activeHashes >= (anonymous ? 1 : 2)) throw new AppError('Resolve is busy securing another sign-in. Please try again shortly.', 429);
   activeHashes++;
   try {
     return await new Promise<Buffer>((resolve, reject) => scrypt(secret, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }, (error, key) => error ? reject(error) : resolve(key)));
@@ -46,11 +47,20 @@ export async function hashPassword(value: string) {
 export async function verifyPassword(value: string, stored: string | null) {
   const [version, salt, expected] = (stored || `scrypt-v1$${'0'.repeat(32)}$${'0'.repeat(128)}`).split('$');
   if (version !== 'scrypt-v1' || !salt || !expected || expected.length !== 128) return false;
-  const actual = await derive(value, salt);
+  const actual = await derive(value, salt, stored === null);
   return timingSafeEqual(actual, Buffer.from(expected, 'hex')) && stored !== null;
 }
 export const token = () => randomBytes(32).toString('hex');
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+export function trustedAuthSource(headers: Headers, header = process.env.RESOLVE_TRUSTED_CLIENT_IP_HEADER) {
+  // Configure this only when the ingress overwrites the header with a single client IP.
+  if (!header) return undefined;
+  const value = headers.get(header)?.trim() ?? '';
+  if (value.includes('%')) return 'unknown';
+  const family = isIP(value);
+  if (family === 6) return new URL(`http://[${value}]`).hostname;
+  return family === 4 ? value : 'unknown';
+}
 export function validateOrigin(origin: string | null, expected = process.env.APP_ORIGIN) {
   if (!expected) throw new AppError('APP_ORIGIN is not configured. Ask the administrator to finish setup.', 503);
   let canonical: URL;
