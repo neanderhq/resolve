@@ -30,6 +30,8 @@ test('spring DST skips nonexistent minutes and fall DST counts both repeated hou
   assert.equal(businessMilliseconds(calendar, instant('2026-03-08T05:00Z'), instant('2026-03-08T10:00Z')), 120 * 60000);
   assert.equal(businessDeadline(calendar, instant('2026-03-08T06:00Z'), 120 * 60000), '2026-03-08T08:00:00.000Z');
   assert.equal(businessMilliseconds(calendar, instant('2026-11-01T04:00Z'), instant('2026-11-01T10:00Z')), 240 * 60000);
+  const split = { ...calendar, weekly: allHours.map(() => [[90, 135]]) };
+  assert.equal(businessDeadline(split, instant('2026-11-01T05:30Z'), 31 * 60000), '2026-11-01T06:31:00.000Z');
 });
 test('clock preserves partial minutes and treats a response exactly on deadline as on time', () => {
   const state = calculateSla([event('2026-11-23T09:00:30Z'), event('2026-11-23T10:00:30Z', 'open', { human_response: true })], instant('2026-11-23T10:01Z'));

@@ -221,3 +221,29 @@ test('automation rechecks the policy after escalation instead of issuing a stale
   assert.equal((await database().query("SELECT count(*)::int count FROM automation_actions WHERE ticket_id=$1 AND kind='escalation'", [id])).rows[0].count, 1);
   assert.equal((await database().query("SELECT count(*)::int count FROM automation_actions WHERE ticket_id=$1 AND kind='followup'", [id])).rows[0].count, 0);
 });
+
+test('customer ticket reads keep sparse-calendar deadline work bounded', async t => {
+  await submit(sessions.admin, 'sla-policy', {
+    ...policyInput, name: 'Sunday coverage', tier: 'weekend',
+    timezone: 'America/New_York', weekly: JSON.stringify([[[90, 135]], [], [], [], [], [], []]),
+    response_minutes: '18000', resolution_minutes: '19800',
+  });
+  const id = randomUUID(), tenant = fixture.businesses.cedar;
+  await database().query("INSERT INTO tickets(id,tenant_id,requester_id,subject,support_tier) VALUES($1,$2,$3,'Weekend support','weekend')", [id, tenant, fixture.users.customer.id]);
+  await database().query('UPDATE sla_events SET occurred_at=$3 WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id, new Date('2026-03-08T06:30:00Z')]);
+
+  const formatToParts = Intl.DateTimeFormat.prototype.formatToParts;
+  let projections = 0;
+  t.mock.method(Intl.DateTimeFormat.prototype, 'formatToParts', function (...args) {
+    assert.ok(++projections <= 6500, 'calendar exceeded the per-read time zone projection budget');
+    return formatToParts.apply(this, args);
+  });
+  for (let read = 0; read < 3; read++) {
+    await database().query('DELETE FROM ticket_sla WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id]);
+    projections = 0;
+    const { sla } = await ticketData(sessions.customer, id);
+    // The Sunday window loses 15 minutes in spring and gains 30 in fall.
+    assert.equal(sla.responseDue, '2033-10-16T06:15:00.000Z');
+    assert.equal(sla.resolutionDue, '2034-07-23T06:00:00.000Z');
+  }
+});

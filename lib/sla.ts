@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import { AppError, choice, text, uuid } from './security.ts';
 import { expectedVersion } from './lifecycle.ts';
 import { validateCalendar, type Calendar } from './sla-calendar.ts';
-import { calculateSla, type SlaEvent, type SlaPolicy } from './sla-clock.ts';
+import { calculateSlaInBatches, type SlaEvent, type SlaPolicy } from './sla-clock.ts';
 
 export type PolicyRecord = SlaPolicy & { priority: string; tier: string; group_id: string | null; enabled: boolean; version: number; route_group_id: string | null; escalation_priority: string | null; followup_minutes: number | null; closure_reminder_minutes: number | null };
 
@@ -11,7 +11,7 @@ export async function refreshSla(client: PoolClient, tenant: string, ticket: str
   await client.query('SELECT id FROM tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [tenant, ticket]);
   const time = now ?? (await client.query<{ time: Date }>('SELECT clock_timestamp() AS time')).rows[0].time.getTime();
   const events = (await client.query<SlaEvent>('SELECT occurred_at,snapshot,human_response FROM sla_events WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY id', [tenant, ticket])).rows;
-  const state = calculateSla(events, time);
+  const state = await calculateSlaInBatches(events, time);
   await client.query(`INSERT INTO ticket_sla(tenant_id,ticket_id,calculated_at,state) VALUES($1,$2,$3,$4)
     ON CONFLICT(tenant_id,ticket_id) DO UPDATE SET calculated_at=EXCLUDED.calculated_at,state=EXCLUDED.state`, [tenant, ticket, new Date(time), state]);
   for (const breach of state.breaches) await client.query(`INSERT INTO sla_breaches(tenant_id,ticket_id,metric,breached_at,policy_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, [tenant, ticket, breach.metric, breach.breached_at, breach.policy_id]);
