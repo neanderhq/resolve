@@ -69,10 +69,18 @@ test('CSV exports are scoped, spreadsheet-safe, audited and revoked access is re
   const countExportEvents = async () => (await operationsData(sessions.admin)).events.filter(event => event.kind === 'report-export').length;
   const initialExportCount = await countExportEvents();
   const url = new URL('/api/reports/export?page=1', process.env.APP_ORIGIN);
-  const post = origin => exportRoute.POST(new NextRequest(url, { method: 'POST', headers: { origin, cookie: `${SESSION_COOKIE}=${sessions.agent}` } }));
+  const post = origin => {
+    const headers = new Headers({ cookie: `${SESSION_COOKIE}=${sessions.agent}` });
+    if (origin !== undefined) headers.set('origin', origin);
+    return exportRoute.POST(new NextRequest(url, { method: 'POST', headers }));
+  };
   assert.equal(exportRoute.GET, undefined);
   assert.equal((await post('https://other.example.invalid')).status, 403);
   assert.equal(await countExportEvents(), initialExportCount);
+  assert.equal((await post()).status, 403, 'Missing Origin must be rejected');
+  assert.equal(await countExportEvents(), initialExportCount, 'Missing Origin must leave the export audit count unchanged');
+  assert.equal((await post('null')).status, 403, 'Literal null Origin must be rejected');
+  assert.equal(await countExportEvents(), initialExportCount, 'Literal null Origin must leave the export audit count unchanged');
 
   const response = await post(url.origin);
   assert.equal(response.status, 200);
