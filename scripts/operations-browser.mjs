@@ -52,13 +52,13 @@ export async function browserOperations({ browser, fixture, origin }) {
       assert.equal(result.status(), 200); assert.equal(result.headers()['cache-control'], 'private, no-store'); exported += await result.text();
     }
     assert.ok(exported.includes("'=SUM(1,2) " + marker)); assert.ok(!exported.includes('Hidden ' + marker));
-    const summary = await agent.request.get(origin + '/api/reports/export?kind=summary'); assert.equal(summary.status(), 200); assert.ok((await summary.text()).includes('"satisfaction_answered"'));
+    const summary = await agent.request.post(origin + '/api/reports/export?kind=summary', { headers: { Origin: origin } }); assert.equal(summary.status(), 200); assert.ok((await summary.text()).includes('"satisfaction_answered"'));
     for (const path of ['/reports', '/manage/operations']) assert.equal((await customer.goto(origin + path)).status(), 404);
-    assert.equal((await customer.request.get(origin + '/api/reports/export')).status(), 403);
+    assert.equal((await customer.request.post(origin + '/api/reports/export', { headers: { Origin: origin } })).status(), 403);
     assert.equal((await agent.goto(origin + '/manage/operations')).status(), 404);
     await action(customer, 'customer', 'ops-import', { kind: 'organizations', csv: 'name\nForbidden' }, 403);
     await action(agent, 'agent', 'ops-archive', { kind: 'ticket', id: ticketId, version: 1, action: 'archive' }, 403);
-    const foreignExport = await foreign.request.get(origin + '/api/reports/export'); assert.equal(foreignExport.status(), 200); assert.ok(!(await foreignExport.text()).includes(marker));
+    const foreignExport = await foreign.request.post(origin + '/api/reports/export', { headers: { Origin: origin } }); assert.equal(foreignExport.status(), 200); assert.ok(!(await foreignExport.text()).includes(marker));
     await admin.getByRole('link', { name: 'Operations & audit', exact: true }).click();
     await admin.getByRole('heading', { name: 'Operations & audit', exact: true }).waitFor();
     for (const name of ['organizations', 'contacts', 'staff']) {
