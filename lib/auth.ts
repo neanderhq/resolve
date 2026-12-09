@@ -41,14 +41,19 @@ export async function signIn(input: Record<string, unknown>, source?: string) {
   if (typeof input.password !== 'string' || input.password.length < 1 || input.password.length > 128) throw new AppError('Enter your password (up to 128 characters).');
   const secret = input.password;
   if (source) await rateLimit(`login:source:${source}`, 25);
-  await rateLimit(`login:${slug}:${address}`, 10);
-  const result = await database().query(`SELECT u.id,u.tenant_id,u.password_hash FROM users u JOIN businesses b ON b.id=u.tenant_id
+  const db = database();
+  const result = await db.query(`SELECT u.id,u.tenant_id,u.password_hash FROM users u JOIN businesses b ON b.id=u.tenant_id
     WHERE b.slug=$1 AND u.email=$2 AND u.active`, [slug, address]);
   const user = result.rows[0];
   const hash = user?.password_hash ?? null;
-  if (hash === null) await rateLimit('login:global', 500);
   const invalid = () => new AppError('Workspace, email or password is incorrect.', 401);
-  if (!await verifyPassword(secret, hash)) throw invalid();
+  if (hash === null && !await takeRateLimit('login:global', 500, 15, db)) throw invalid();
+  if (!await takeRateLimit(`login:${slug}:${address}`, 10, 15, db)) throw invalid();
+  const verified = await verifyPassword(secret, hash, source).catch(error => {
+    if (error instanceof AppError && error.status === 429) throw invalid();
+    throw error;
+  });
+  if (!verified) throw invalid();
   return transaction(async client => {
     const current = await client.query(`SELECT id FROM users WHERE id=$1 AND tenant_id=$2 AND email=$3
       AND password_hash=$4 AND active FOR UPDATE`, [user.id, user.tenant_id, address, hash]);
@@ -64,16 +69,30 @@ export function mailConfigured() {
   const historicalFixture = process.env.RESOLVE_ISOLATED_TEST === '1' && process.env.RESEND_API_KEY && process.env.EMAIL_FROM;
   return Boolean(process.env.APP_ORIGIN && (managedMailAvailable() || historicalFixture));
 }
+const activeRecoverySources = new Set<string>();
+
 export async function requestRecovery(input: Record<string, unknown>, source?: string) {
   const slug = workspace(input.workspace), address = email(input.email);
   if (source) await rateLimit(`recovery:source:${source}`, 10);
-  await rateLimit(`recovery:${slug}:${address}`, 3);
   if (!mailConfigured()) throw new AppError('Password recovery email is unavailable. Ask your administrator to configure the mail provider.', 503);
+  const allocation = source ? `source:${source}` : `workspace:${slug}`;
+  if (activeRecoverySources.has(allocation) || activeRecoverySources.size >= 8) {
+    throw new AppError('Resolve is busy requesting recovery email. Please try again shortly.', 429);
+  }
+  activeRecoverySources.add(allocation);
+  try {
+    await deliverRecovery(slug, address);
+  } finally { activeRecoverySources.delete(allocation); }
+}
+
+async function deliverRecovery(slug: string, address: string) {
   const managed = managedMailAvailable();
   const recipient = await transaction(async client => {
     const result = await client.query(`SELECT u.id,u.tenant_id FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 AND u.active FOR UPDATE OF u`, [slug, address]);
-    if (!result.rowCount || !await takeRateLimit('recovery:recipient', 100, 15, client)) return null;
     const user = result.rows[0];
+    if (!user && !await takeRateLimit('recovery:global', 100, 15, client)) return null;
+    await rateLimit(`recovery:${slug}:${address}`, 3, 15, client);
+    if (!user || !await takeRateLimit(`recovery:recipient:${user.tenant_id}`, 100, 15, client)) return null;
     const secret = token();
     const tokenHash = digest(secret);
     const key = 'recovery-' + tokenHash;
@@ -99,12 +118,16 @@ export async function resetPassword(input: Record<string, unknown>, source?: str
   const secret = text(input.token, 'Recovery token', 64, 64);
   const tokenHash = digest(secret);
   if (source) await rateLimit(`reset:source:${source}`, 10);
-  await rateLimit(`reset:${tokenHash}`, 5);
   const newPassword = password(input.password);
+  const found = await database().query('SELECT tenant_id,user_id FROM recovery_tokens WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now()', [tokenHash]);
+  const rejectLink = async () => {
+    await rateLimit('reset:global', 100);
+    throw new AppError('This recovery link is invalid or has expired. Request a new one.');
+  };
+  if (!found.rowCount) return rejectLink();
+  await rateLimit(`reset:${tokenHash}`, 5);
+  const { tenant_id: tenant, user_id: user } = found.rows[0];
   const reset = await transaction(async client => {
-    const found = await client.query('SELECT tenant_id,user_id FROM recovery_tokens WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now()', [tokenHash]);
-    if (!found.rowCount) return false;
-    const { tenant_id: tenant, user_id: user } = found.rows[0];
     await client.query('SELECT id FROM users WHERE tenant_id=$1 AND id=$2 AND active FOR UPDATE', [tenant, user]);
     const result = await client.query(`UPDATE recovery_tokens SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now()
       AND EXISTS(SELECT 1 FROM users WHERE id=$2 AND tenant_id=$3 AND active) RETURNING user_id`, [tokenHash, user, tenant]);
@@ -116,10 +139,7 @@ export async function resetPassword(input: Record<string, unknown>, source?: str
     await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [tenant, user]);
     return true;
   });
-  if (!reset) {
-    await rateLimit('reset:global', 100);
-    throw new AppError('This recovery link is invalid or has expired. Request a new one.');
-  }
+  if (!reset) await rejectLink();
 }
 export async function bootstrap(input: Record<string, unknown>, authenticate = false) {
   const slug = workspace(input.workspace), name = text(input.business, 'Business name'), address = email(input.email), person = text(input.name, 'Your name');

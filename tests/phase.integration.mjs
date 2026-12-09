@@ -7,7 +7,7 @@ import { migrate } from '../scripts/migrate.mjs';
 import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
 import { database, transaction, closeDatabase } from '../lib/db.ts';
 import { signIn, signOut, requestRecovery, resetPassword, bootstrap, rateLimit } from '../lib/auth.ts';
-import { digest, token, trustedAuthSource } from '../lib/security.ts';
+import { digest, hashPassword, token, trustedAuthSource, verifyPassword } from '../lib/security.ts';
 import { workspaceData, ticketData, directory } from '../lib/resolve.ts';
 import { mutate } from './ticket-actions.mjs';
 import { lifecycleCases } from './lifecycle-cases.mjs';
@@ -278,6 +278,21 @@ test('database-backed rate limits survive transactions and reset only after the 
   await transaction(client => client.query('UPDATE rate_limits SET resets_at=now()-interval \'1 second\' WHERE key=$1', [digest(key)]));
   await rateLimit(key, 2);
 });
+test('concurrent public password checks leave a hash slot available for password updates', async () => {
+  const { rows: [user] } = await database().query('SELECT password_hash FROM users WHERE id=$1', [fixture.users.otherAdmin.id]);
+  const wrongPassword = 'Wrong synthetic password';
+  const results = await Promise.allSettled([
+    verifyPassword(wrongPassword, user.password_hash, '192.0.2.1'),
+    verifyPassword(wrongPassword, user.password_hash, '192.0.2.1'),
+    hashPassword(fixture.password),
+    verifyPassword(fixture.password, user.password_hash, '192.0.2.2'),
+  ]);
+  for (const result of results) assert.equal(result.status, 'fulfilled');
+  assert.equal(results[0].value, false);
+  assert.equal(results[1].value, false);
+  assert.match(results[2].value, /^scrypt-v1\$/);
+  assert.equal(results[3].value, true);
+});
 test('authentication quotas preserve capacity for independent clients', async t => {
   const source = ip => trustedAuthSource(new Headers({ 'client-ip': ip }), 'client-ip');
   assert.equal(trustedAuthSource(new Headers({ 'client-ip': '192.0.2.1' }), ''), undefined);
@@ -285,23 +300,29 @@ test('authentication quotas preserve capacity for independent clients', async t 
   const limitedSource = source('192.0.2.1'), independentSource = source('192.0.2.2');
   const loginInput = { ...fixture.users.otherAdmin, password: fixture.password };
   const recoveryInput = fixture.users.individualTwo;
-  const limitedAccount = { workspace: loginInput.workspace, email: 'limited@example.invalid', password: fixture.password };
+  const limitedAccount = { ...fixture.users.admin, password: fixture.password };
   const limitedToken = token();
+  const limitedRecoveryGroup = `recovery:recipient:${fixture.businesses.harbor}`;
+  const independentRecoveryGroup = `recovery:recipient:${fixture.businesses.cedar}`;
   const exhausted = [
     ['login:global', 500], ['recovery:global', 100], ['reset:global', 100],
+    [limitedRecoveryGroup, 100],
     [`login:source:${limitedSource}`, 25], [`recovery:source:${limitedSource}`, 10], [`reset:source:${limitedSource}`, 10],
     [`login:${limitedAccount.workspace}:${limitedAccount.email}`, 10],
     [`recovery:${limitedAccount.workspace}:${limitedAccount.email}`, 3], [`reset:${digest(limitedToken)}`, 5],
   ];
   const exhaustedKeys = exhausted.map(([key]) => digest(key));
   t.after(() => database().query('DELETE FROM rate_limits WHERE key=ANY($1)', [exhaustedKeys]));
+  await database().query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at)
+    VALUES($1,$2,$3,now()+interval '10 minutes')`, [digest(limitedToken), fixture.businesses.harbor, fixture.users.otherAgent.id]);
+  t.after(() => database().query('DELETE FROM recovery_tokens WHERE token_hash=$1', [digest(limitedToken)]));
   for (const [key, limit] of exhausted) {
     await database().query(`INSERT INTO rate_limits(key,count,resets_at) VALUES($1,$2,now()+interval '15 minutes')
       ON CONFLICT(key) DO UPDATE SET count=EXCLUDED.count,resets_at=EXCLUDED.resets_at`, [digest(key), limit]);
   }
 
-  const reservedKeys = ['login:verified', 'recovery:recipient', 'reset:verified'].map(digest);
-  const reserved = async () => (await database().query('SELECT key,count FROM rate_limits WHERE key=ANY($1) ORDER BY key', [reservedKeys])).rows;
+  const reservedKeys = ['login:verified', limitedRecoveryGroup, independentRecoveryGroup, 'reset:verified'].map(digest);
+  const readCapacity = async keys => (await database().query('SELECT key,count FROM rate_limits WHERE key=ANY($1) ORDER BY key', [keys])).rows;
   const originalFetch = globalThis.fetch;
   const { RESEND_API_KEY, EMAIL_FROM } = process.env;
   process.env.RESEND_API_KEY = 'synthetic-non-live-key';
@@ -312,24 +333,58 @@ test('authentication quotas preserve capacity for independent clients', async t 
     return Response.json({ id: randomUUID() });
   };
   try {
+    const invalidLogin = error => error.status === 401 && error.message === 'Workspace, email or password is incorrect.';
+    const nonexistent = { workspace: recoveryInput.workspace, email: 'unknown-quota@example.invalid' };
+    const passwordless = { workspace: recoveryInput.workspace, email: 'new@example.invalid' };
+    for (const account of [loginInput, fixture.users.individual, passwordless, nonexistent]) {
+      await assert.rejects(signIn({ ...account, password: 'Wrong synthetic password' }), invalidLogin);
+    }
+    await requestRecovery(nonexistent);
+    const unissuedToken = token();
+    await rejected(resetPassword({ token: unissuedToken, password: fixture.password }), 429);
+    const unallocatedKeys = [
+      `login:${nonexistent.workspace}:${nonexistent.email}`,
+      `recovery:${nonexistent.workspace}:${nonexistent.email}`,
+      `reset:${digest(unissuedToken)}`,
+    ].map(digest);
+    assert.equal((await database().query('SELECT key FROM rate_limits WHERE key=ANY($1)', [unallocatedKeys])).rowCount, 0);
+
+    for (const recipient of [fixture.users.otherAdmin, fixture.users.otherAgent]) {
+      await requestRecovery(recipient, independentSource);
+    }
+    assert.equal(delivered.length, 0);
     await requestRecovery(recoveryInput, independentSource);
     assert.equal(delivered.length, 1);
     const linkToken = delivered[0].text.match(/token=([a-f0-9]{64})/)[1];
     const resetInput = { token: linkToken, password: fixture.password };
-    const capacity = await reserved();
+    const protectedKeys = [...reservedKeys, ...[
+      `login:${loginInput.workspace}:${loginInput.email}`,
+      `recovery:${recoveryInput.workspace}:${recoveryInput.email}`,
+      `reset:${digest(linkToken)}`,
+    ].map(digest)];
+    const capacity = await readCapacity(protectedKeys);
     for (let attempt = 0; attempt < 2; attempt++) {
       await rejected(signIn(loginInput, limitedSource), 429);
       await rejected(requestRecovery(recoveryInput, limitedSource), 429);
       await rejected(resetPassword(resetInput, limitedSource), 429);
     }
-    await rejected(signIn(limitedAccount, independentSource), 429);
+    await assert.rejects(signIn(limitedAccount, independentSource), invalidLogin);
     await rejected(requestRecovery(limitedAccount, independentSource), 429);
     await rejected(resetPassword({ ...resetInput, token: limitedToken }, independentSource), 429);
-    assert.deepEqual(await reserved(), capacity);
-    await resetPassword(resetInput, independentSource);
+    assert.deepEqual(await readCapacity(protectedKeys), capacity);
+    const { rows: [user] } = await database().query('SELECT password_hash FROM users WHERE id=$1', [loginInput.id]);
+    const concurrent = await Promise.allSettled([
+      verifyPassword('Wrong synthetic password', user.password_hash, '192.0.2.3'),
+      verifyPassword('Wrong synthetic password', user.password_hash, '192.0.2.3'),
+      resetPassword(resetInput, independentSource),
+      signIn(loginInput, independentSource),
+    ]);
+    for (const result of concurrent) assert.equal(result.status, 'fulfilled');
+    assert.equal(concurrent[0].value, false);
+    assert.equal(concurrent[1].value, false);
     const used = await database().query('SELECT used_at FROM recovery_tokens WHERE token_hash=$1', [digest(linkToken)]);
     assert.ok(used.rows[0].used_at);
-    const session = await signIn(loginInput, independentSource);
+    const session = concurrent[3].value;
     assert.equal((await workspaceData(session)).user.id, loginInput.id);
   } finally {
     globalThis.fetch = originalFetch;

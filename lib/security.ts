@@ -32,22 +32,49 @@ export function password(value: unknown) {
   return value;
 }
 let activeHashes = 0;
-async function derive(secret: string, salt: string, anonymous = false): Promise<Buffer> {
-  if (activeHashes >= (anonymous ? 1 : 2)) throw new AppError('Resolve is busy securing another sign-in. Please try again shortly.', 429);
+let verifyingPassword = false;
+const waitingVerifications = new Map<string | undefined, () => void>();
+const hashBusy = () => new AppError('Resolve is busy securing another sign-in. Please try again shortly.', 429);
+
+function startNextVerification() {
+  if (verifyingPassword || activeHashes >= 2) return;
+  const next = waitingVerifications.entries().next().value;
+  if (!next) return;
+  const [source, start] = next;
+  waitingVerifications.delete(source);
+  verifyingPassword = true;
+  start();
+}
+
+async function derive(secret: string, salt: string): Promise<Buffer> {
+  if (activeHashes >= 2) throw hashBusy();
   activeHashes++;
   try {
     return await new Promise<Buffer>((resolve, reject) => scrypt(secret, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }, (error, key) => error ? reject(error) : resolve(key)));
-  } finally { activeHashes--; }
+  } finally {
+    activeHashes--;
+    startNextVerification();
+  }
 }
 export async function hashPassword(value: string) {
   password(value);
   const salt = randomBytes(16).toString('hex');
   return `scrypt-v1$${salt}$${(await derive(value, salt)).toString('hex')}`;
 }
-export async function verifyPassword(value: string, stored: string | null) {
+export async function verifyPassword(value: string, stored: string | null, source?: string) {
   const [version, salt, expected] = (stored || `scrypt-v1$${'0'.repeat(32)}$${'0'.repeat(128)}`).split('$');
-  if (version !== 'scrypt-v1' || !salt || !expected || expected.length !== 128) return false;
-  const actual = await derive(value, salt, stored === null);
+  if (version !== 'scrypt-v1' || !salt || !/^[a-f0-9]{128}$/i.test(expected ?? '')) return false;
+  // All password checks share one slot and each source may queue one check.
+  if (waitingVerifications.has(source) || waitingVerifications.size >= 8) throw hashBusy();
+  const actual = await new Promise<Buffer>((resolve, reject) => {
+    waitingVerifications.set(source, () => {
+      void derive(value, salt).then(resolve, reject).finally(() => {
+        verifyingPassword = false;
+        startNextVerification();
+      });
+    });
+    startNextVerification();
+  });
   return timingSafeEqual(actual, Buffer.from(expected, 'hex')) && stored !== null;
 }
 export const token = () => randomBytes(32).toString('hex');
