@@ -36,7 +36,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
   return <Shell user={user}>
     <Link className="back-link" href="/">← Back to inbox</Link>
     {user.role === 'admin' && <p><Link href="/intake">Review isolated email triage</Link></p>}
-    <div className="page-heading"><div><p className="eyebrow">CONVERSATION #{ticket.number}</p><h1>{ticket.subject}</h1><p className="muted">{ticket.requester} · {ticket.organization || 'Individual contact'} · Created <DateLabel date={ticket.created_at} /></p></div><Status status={ticket.status} /></div>
+    <div className="page-heading"><div><p className="eyebrow">Conversation #{ticket.number}</p><h1>{ticket.subject}</h1><p className="muted">{ticket.requester} · {ticket.organization || 'Individual contact'} · Created <DateLabel date={ticket.created_at} /></p></div><Status status={ticket.status} /></div>
     {ticket.merged_into && <p className="notice">This merged conversation is read-only. <Link href={`/tickets/${ticket.merged_into}`}>Open the primary conversation</Link>. The link does not grant access.</p>}
     {staff && <p><Link href="/notifications">Your private mentions</Link></p>}
     {staff && writable && <TicketPresence ticketId={ticket.id} actorId={user.id} />}
@@ -50,7 +50,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
         {staff && ticket.status !== 'closed' && <details><summary>Add a private note</summary><TicketComposer ticketId={ticket.id} actorId={user.id} version={ticket.version} kind="note" draft={drafts.find(draft => draft.kind === 'note')} submissionId={randomUUID()} canned={canned} mentionChoices={mentionChoices} /></details>}
       </div>}
       {!writable && <><TicketComposer ticketId={ticket.id} actorId={user.id} version={ticket.version} kind="reply" submissionId={randomUUID()} recoveryOnly />{staff && <TicketComposer ticketId={ticket.id} actorId={user.id} version={ticket.version} kind="note" submissionId={randomUUID()} recoveryOnly />}</>}
-    </section><aside className="ticket-details">
+    </section><aside className="ticket-details" aria-label="Ticket details">
       <TicketSla state={data.sla} admin={user.role === 'admin'} />
       {staff && data.automation.length > 0 && <section className="panel"><h2>Automation activity</h2>{data.automation.map(action => <p key={action.id}>{action.detail} · <DateLabel date={action.created_at} /></p>)}</section>}
       {user.role === 'admin' && writable && <section className="panel"><h2>Support tier</h2><ActionForm operation="sla-tier">{fields}<label>Tier<input name="support_tier" maxLength={80} defaultValue={ticket.support_tier} /></label><button className="secondary">Save support tier</button></ActionForm></section>}
