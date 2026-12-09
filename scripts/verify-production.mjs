@@ -56,11 +56,11 @@ try {
   assert.ok(await setupPage.getByLabel('Business name',{exact:true}).evaluate(input=>
     input === document.activeElement && input.matches(':focus-visible') && getComputedStyle(input).boxShadow !== 'none'));
   await setupPage.evaluate(()=>document.fonts.ready);
-  assert.ok(await setupCard.evaluate(card=>getComputedStyle(card).fontFamily.includes('Inter') && document.fonts.check('14px Inter')));
+  assert.ok(await setupCard.evaluate(card=>{const family=getComputedStyle(card).fontFamily;return family.includes('system-ui') && !family.includes('Inter');}));
   assert.ok(await setupPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   const submit=setupPage.getByRole('button',{name:'Create workspace',exact:true});
   assert.equal(await submit.getAttribute('data-slot'),'button');
-  assert.equal(await submit.evaluate(button=>getComputedStyle(button).backgroundColor),'rgb(36, 91, 69)');
+  assert.equal(await submit.evaluate(button=>getComputedStyle(button).backgroundColor),'oklch(0.205 0 0)');
   assert.ok((await submit.boundingBox()).height>=44);
   mkdirSync('test-results',{recursive:true});
   await setupPage.screenshot({path:'test-results/setup-mobile.png',fullPage:true});
@@ -243,7 +243,7 @@ try {
       await invitePage.keyboard.press('Enter');
       await invitePage.waitForURL(origin+'/login?reset=done');
       await invitePage.close();
-      console.log('PASS: built-image shared setup and invitation controls, Inter, 375px layout, keyboard focus, masked invite link and invite redemption.');
+      console.log('PASS: built-image shared setup and invitation controls, system font, 375px layout, keyboard focus, masked invite link and invite redemption.');
       assert.deepEqual(errors,[]);
       console.log('PASS: built-container health/404/static assets, real Postgres sign-in/intake/replies/notes/resolve/reopen, server isolation, origin checks, session revocation, restart persistence and responsive Chromium smoke. Email delivery simulated separately; no live provider, managed preview or actual phone certified.');
     }
