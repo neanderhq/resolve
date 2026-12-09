@@ -37,7 +37,7 @@ export default async function Setup() {
         <Label htmlFor="setup-password">Password</Label>
         <Input id="setup-password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required />
       </div>
-      <Button type="submit" className="min-h-11 px-5">Create workspace</Button>
+      <Button type="submit">Create workspace</Button>
     </ActionForm>
   </AuthFrame>;
 }
