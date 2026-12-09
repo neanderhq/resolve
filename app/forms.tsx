@@ -41,7 +41,7 @@ export function ResetForm({ invitation = false }: { invitation?: boolean }) {
       <Input id="reset-password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="password-requirements" required />
     </div>
     <p className="muted" id="password-requirements">At least 12 characters. All existing sessions will be signed out.</p>
-    <Button type="submit" className="min-h-11 px-5">Set new password</Button>
+    <Button type="submit">Set new password</Button>
   </ActionForm>;
 }
 
@@ -69,13 +69,13 @@ export function InviteForm({ userId }: { userId: string }) {
 
   return <section className="foundation-account">
     <p className="muted">For a person without a password, create a one-use link and share it privately with their workspace ID and email address.</p>
-    <Button type="button" variant="secondary" className="min-h-11 px-5" onClick={issue} disabled={pending}>Create setup link</Button>
+    <Button type="button" variant="secondary" onClick={issue} disabled={pending}>Create setup link</Button>
     {link && <>
       <div className="account-field">
         <Label htmlFor={linkField}>Private setup link</Label>
         <Input id={linkField} value={link} readOnly type="password" />
       </div>
-      <Button type="button" variant="secondary" className="min-h-11 px-5" onClick={copy}><Copy aria-hidden="true" /> Copy setup link</Button>
+      <Button type="button" variant="secondary" onClick={copy}><Copy aria-hidden="true" /> Copy setup link</Button>
     </>}
     {notice && <p role="status" className="notice success">{notice}</p>}
     {error && <p role="alert" className="notice error">{error}</p>}
