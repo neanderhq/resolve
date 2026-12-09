@@ -60,7 +60,8 @@ try {
   assert.ok(await setupPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   const submit=setupPage.getByRole('button',{name:'Create workspace',exact:true});
   assert.equal(await submit.getAttribute('data-slot'),'button');
-  assert.equal(await submit.evaluate(button=>getComputedStyle(button).backgroundColor),'oklch(0.205 0 0)');
+  assert.equal(await setupPage.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--primary').trim()),'oklch(0.205 0 0)');
+  assert.ok(await submit.evaluate(button=>{const probe=document.createElement('span');probe.style.backgroundColor='var(--primary)';document.body.append(probe);const expected=getComputedStyle(probe).backgroundColor;probe.remove();return getComputedStyle(button).backgroundColor===expected;}));
   assert.ok((await submit.boundingBox()).height>=44);
   mkdirSync('test-results',{recursive:true});
   await setupPage.screenshot({path:'test-results/setup-mobile.png',fullPage:true});
