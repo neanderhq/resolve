@@ -90,6 +90,21 @@ try {
   assert.deepEqual(rejectedLogins.map(response => response.status),[401,401]);
   assert.deepEqual(await rejectedLogins[0].json(),await rejectedLogins[1].json());
   assert.equal((await post('login',{workspace:'synthetic-cedar',email:'admin@example.invalid',password:'wrong-password'})).status,401);
+  const adminLogin = fixture.users.admin;
+  const exhaustedAccount = createHash('sha256').update(`login:${adminLogin.workspace}:${adminLogin.email}`).digest('hex');
+  await database().query(`INSERT INTO rate_limits(key,count,resets_at) VALUES($1,10,now()+interval '15 minutes')
+    ON CONFLICT(key) DO UPDATE SET count=EXCLUDED.count,resets_at=EXCLUDED.resets_at`,[exhaustedAccount]);
+  const independent = fixture.users.customer;
+  const [blockedAccount, blockedUnknown, allowedLogin] = await Promise.all([
+    post('login',{workspace:adminLogin.workspace,email:adminLogin.email,password:'fixture denied'}),
+    post('login',{workspace:adminLogin.workspace,email:'unknown-login@example.invalid',password:'fixture denied'}),
+    post('login',{workspace:independent.workspace,email:independent.email,password:fixture.password}),
+  ]);
+  assert.equal(blockedAccount.status,401);
+  assert.equal(blockedUnknown.status,401);
+  assert.deepEqual(await blockedAccount.json(),await blockedUnknown.json());
+  assert.ok(allowedLogin.headers.get('set-cookie')?.includes('resolve_session='), 'An independent eligible login succeeds');
+  await database().query('DELETE FROM rate_limits WHERE key=$1',[exhaustedAccount]);
   assert.equal((await post('recover',{workspace:'synthetic-cedar',email:'admin@example.invalid'})).status,503);
   assert.equal((await post('create-ticket',{subject:'Unauthorized',body:'No access'})).status,401);
   const login=async(key)=>{

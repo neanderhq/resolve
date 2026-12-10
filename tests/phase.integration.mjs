@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
-import { createHash, randomUUID } from 'node:crypto';
+import crypto, { createHash, randomUUID } from 'node:crypto';
+import { syncBuiltinESMExports } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
 import { migrate } from '../scripts/migrate.mjs';
@@ -351,6 +352,24 @@ test('authentication quotas preserve capacity for independent clients', async t 
     const unenrolledAccount = { workspace: recoveryInput.workspace, email: 'new@example.invalid' };
     for (const account of [loginInput, fixture.users.individual, unenrolledAccount, nonexistent]) {
       await assert.rejects(signIn({ ...account, password: 'Wrong synthetic password' }), invalidLogin);
+    }
+    const derived = [];
+    const realScrypt = crypto.scrypt;
+    const scrypt = t.mock.method(crypto, 'scrypt', (secret, ...args) => {
+      derived.push(secret);
+      return realScrypt(secret, ...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const denied = [limitedAccount, nonexistent].map(account => assert.rejects(
+        signIn({ ...account, password: 'Wrong exhausted fixture password' }), invalidLogin,
+      ));
+      const eligible = signIn(loginInput);
+      await Promise.all([...denied, eligible.then(session => assert.match(session, /^[a-f0-9]{64}$/))]);
+      assert.deepEqual(derived, [fixture.password]);
+    } finally {
+      scrypt.mock.restore();
+      syncBuiltinESMExports();
     }
     await requestRecovery(nonexistent);
     const unissuedToken = token();

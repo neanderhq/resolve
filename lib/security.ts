@@ -64,6 +64,8 @@ export async function hashPassword(value: string) {
 export async function verifyPassword(value: string, stored: string | null, allocation?: string) {
   const [version, salt, expected] = (stored || `scrypt-v1$${'0'.repeat(32)}$${'0'.repeat(128)}`).split('$');
   if (version !== 'scrypt-v1' || !salt || !/^[a-f0-9]{128}$/i.test(expected ?? '')) return false;
+  // Unknown accounts can use an idle verification slot without taking a queue entry from a real account.
+  if (stored === null && (verifyingPassword || waitingVerifications.size || activeHashes >= 2)) return false;
   // All password checks share one slot and each allocation may queue one check.
   if (waitingVerifications.has(allocation) || waitingVerifications.size >= 8) throw hashBusy();
   const actual = await new Promise<Buffer>((resolve, reject) => {

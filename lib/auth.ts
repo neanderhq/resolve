@@ -1,4 +1,5 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { PoolClient } from 'pg';
 import { database, transaction } from './db.ts';
 import { AppError, digest, email, hashPassword, password, text, token, verifyPassword, workspace } from './security.ts';
@@ -39,6 +40,7 @@ export async function startSession(client: PoolClient, tenant: string, user: str
 export const staff = (user: Actor) => { if (user.role === 'customer') throw new AppError('Staff access required.', 403); };
 export const admin = (user: Actor) => { if (user.role !== 'admin') throw new AppError('Administrator access required.', 403); };
 export async function signIn(input: Record<string, unknown>, source?: string) {
+  const failureDeadline = performance.now() + 500;
   const slug = workspace(input.workspace), address = email(input.email);
   if (typeof input.password !== 'string' || input.password.length < 1 || input.password.length > 128) throw new AppError('Enter your password (up to 128 characters).');
   const secret = input.password;
@@ -49,16 +51,21 @@ export async function signIn(input: Record<string, unknown>, source?: string) {
   const user = result.rows[0];
   const hash = user?.password_hash ?? null;
   const invalid = () => new AppError('Workspace, email or password is incorrect.', 401);
+  const rejectLogin = async () => {
+    await delay(Math.max(0, failureDeadline - performance.now()));
+    throw invalid();
+  };
   const account = `${slug}:${address}`;
   const allowed = hash === null ? await takeRateLimit('login:global', 500, 15, db)
     : await takeRateLimit(`login:${account}`, 10, 15, db);
-  // Keep credential verification work comparable when any credential bucket is exhausted.
+  // Exhausted requests keep the ordinary failure timing without using a hash slot.
+  if (!allowed) return rejectLogin();
   const allocation = source ? `source:${source}` : `account:${digest(account)}`;
-  const verified = await verifyPassword(secret, allowed ? hash : null, allocation).catch(error => {
-    if (error instanceof AppError && error.status === 429) throw invalid();
+  const verified = await verifyPassword(secret, hash, allocation).catch(error => {
+    if (error instanceof AppError && error.status === 429) return false;
     throw error;
   });
-  if (!verified) throw invalid();
+  if (!verified) return rejectLogin();
   return transaction(async client => {
     const current = await client.query(`SELECT id FROM users WHERE id=$1 AND tenant_id=$2 AND email=$3
       AND password_hash=$4 AND active FOR UPDATE`, [user.id, user.tenant_id, address, hash]);
