@@ -454,7 +454,7 @@ test('authentication quotas preserve capacity for independent clients', async t 
     else process.env.EMAIL_FROM = EMAIL_FROM;
   }
 });
-test('busy verification gives valid and unmatched logins the same retry without charging the account', async t => {
+test('verification timeout and unmatched logins share a generic failure without charging the account', async t => {
   const hooks=registerHooks({
     resolve(specifier, context, next) { return next(specifier==='next/server'?'next/server.js':specifier,context); },
   });
@@ -488,7 +488,7 @@ test('busy verification gives valid and unmatched logins the same retry without 
       check(account,fixture.password),
       check({workspace:fixture.users.customer.workspace,email:'unmatched-timing@example.invalid'}),
     ]);
-    assert.equal(known.status,429);
+    assert.equal(known.status,401);
     assert.deepEqual({status:known.status,body:known.body,cookie:known.cookie},
       {status:unknown.status,body:unknown.body,cookie:unknown.cookie});
     assert.equal(known.cookie,null);
@@ -515,42 +515,57 @@ test('an unmatched login leaves verification available for a valid login', async
     body:new URLSearchParams({workspace:account.workspace,email:account.email,password:secret}),
   }),{params:Promise.resolve({operation:'login'})});
   const valid=fixture.users.otherAdmin;
-  const unmatched={workspace:valid.workspace,email:'unmatched-verification@example.invalid'};
+  const blocker=fixture.users.agent;
+  const missingAccounts=Array.from({length:8},(_,i)=>({workspace:valid.workspace,email:`unmatched-verification-${i}@example.invalid`}));
+  const heldSecret='Held fictional password';
   const fixtureSecret='Unmatched fixture password';
   const db=database();
   await db.query('DELETE FROM rate_limits WHERE key=ANY($1::text[])',[
-    ['login:global',`login:${valid.workspace}:${valid.email}`].map(digest),
+    ['login:global',`login:${valid.workspace}:${valid.email}`,`login:${blocker.workspace}:${blocker.email}`].map(digest),
   ]);
-  const examined=Promise.withResolvers();
+  const examined=Promise.withResolvers(),firstVerification=Promise.withResolvers();
+  let observed=0;
   const query=db.query.bind(db);
   t.mock.method(db,'query',(...args)=>{
     const result=query(...args);
-    if(args[1]?.[0]===digest('login:global')) {
+    if(String(args[0]).startsWith('SELECT u.id,u.tenant_id,u.password_hash')&&missingAccounts.some(account=>account.email===args[1]?.[1])) {
       return result.then(row=>{
-        setImmediate(examined.resolve);
+        if(++observed===missingAccounts.length)setImmediate(examined.resolve);
         return row;
       });
     }
     return result;
   });
   const scrypt=crypto.scrypt;
+  let finishVerification;
   const pending=[];
   const mockedHash=t.mock.method(crypto,'scrypt',(secret,...args)=>{
-    if(secret===fixtureSecret)pending.push(args.at(-1));
+    if(secret===heldSecret){
+      finishVerification=args.at(-1);
+      firstVerification.resolve();
+    } else if(secret===fixtureSecret)pending.push(args.at(-1));
     else return scrypt(secret,...args);
   });
   syncBuiltinESMExports();
-  const missingResponse=loginRequest(unmatched,fixtureSecret);
+  const active=loginRequest(blocker,heldSecret);
+  let unknown=[],eligible;
   try {
-    await Promise.race([examined.promise,missingResponse.then(()=>assert.fail('Expected the unmatched login to reach its failure delay'))]);
-    const response=await loginRequest(valid,fixture.password);
+    await firstVerification.promise;
+    unknown=missingAccounts.map(account=>loginRequest(account,fixtureSecret));
+    await Promise.race([examined.promise,Promise.all(unknown).then(()=>assert.fail('Expected the unmatched login lookups'))]);
+    eligible=loginRequest(valid,fixture.password);
+    await setTimeout(40);
+    finishVerification(null,Buffer.alloc(64));
+    finishVerification=undefined;
+    const response=await eligible;
     assert.equal(response.status,200,await response.clone().text());
     assert.ok(response.headers.get('set-cookie'));
-    assert.equal((await missingResponse).status,401);
+    assert.ok((await Promise.all(unknown)).every(response=>response.status===401));
     assert.deepEqual(pending,[]);
   } finally {
+    finishVerification?.(null,Buffer.alloc(64));
     for(const callback of pending)callback(null,Buffer.alloc(64));
-    await missingResponse;
+    await Promise.allSettled([active,eligible,...unknown]);
     mockedHash.mock.restore();
     syncBuiltinESMExports();
   }

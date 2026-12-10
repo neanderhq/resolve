@@ -62,7 +62,7 @@ export async function hashPassword(value: string) {
   }
 }
 export async function verifyPassword(value: string, stored: string | null, allocation?: string, signal?: AbortSignal, admit?: () => Promise<boolean>) {
-  if (!stored && !signal) return false;
+  if (!stored) return false;
   // All password checks share one slot and each allocation may queue one check.
   if (signal?.aborted || waitingVerifications.has(allocation) || waitingVerifications.size >= 8) throw hashBusy();
   return new Promise<boolean>((resolve, reject) => {
@@ -71,7 +71,7 @@ export async function verifyPassword(value: string, stored: string | null, alloc
       reject(hashBusy());
     };
     const verify = async () => {
-      if (!stored || (admit && !await admit())) return false;
+      if (admit && !await admit()) return false;
       const [version, salt, expected] = stored.split('$');
       if (version !== 'scrypt-v1' || !salt || !/^[a-f0-9]{128}$/i.test(expected ?? '')) return false;
       return timingSafeEqual(await derive(value, salt), Buffer.from(expected, 'hex'));

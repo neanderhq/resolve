@@ -56,15 +56,22 @@ export async function signIn(input: Record<string, unknown>, source?: string) {
     await delay(Math.max(0, failureDeadline - performance.now()));
     throw invalid();
   };
+  if (!hash) {
+    await takeRateLimit('login:global', 500, 15, db);
+    return rejectLogin();
+  }
   const account = `${slug}:${address}`;
   // Queue admission can time out. Once admitted a valid credential is checked to completion.
   const verificationTime = Math.ceil(failureDeadline - performance.now());
   const allocation = source ? `source:${source}` : `account:${digest(account)}`;
   const admissionDeadline = verificationTime > 0 ? AbortSignal.timeout(verificationTime) : AbortSignal.abort();
-  const verified = await verifyPassword(secret, hash, allocation, admissionDeadline,
-    () => takeRateLimit(`login:${account}`, 10, 15, db));
-  if (!hash) await takeRateLimit('login:global', 500, 15, db);
-  if (!verified) return rejectLogin();
+  try {
+    if (!await verifyPassword(secret, hash, allocation, admissionDeadline,
+      () => takeRateLimit(`login:${account}`, 10, 15, db))) return rejectLogin();
+  } catch (error) {
+    if (error instanceof AppError && error.status === 429) return rejectLogin();
+    throw error;
+  }
   return transaction(async client => {
     const current = await client.query(`SELECT id FROM users WHERE id=$1 AND tenant_id=$2 AND email=$3
       AND password_hash=$4 AND active FOR UPDATE`, [user.id, user.tenant_id, address, hash]);
@@ -81,12 +88,12 @@ export function mailConfigured() {
   return Boolean(process.env.APP_ORIGIN && (managedMailAvailable() || historicalFixture));
 }
 const activeRecoverySources = new Set<string>();
+const activeRecoveryRecipients = new Set<string>();
 // The shared pool has five connections. Managed delivery holds its transaction through the provider call.
 const maxImmediateRecoveryDispatches = 3;
-let activeRecoveryDispatches = 0;
 
 function requireRecoveryCapacity(source?: string) {
-  if (activeRecoveryDispatches >= maxImmediateRecoveryDispatches || (source && activeRecoverySources.has(source))) {
+  if (activeRecoveryRecipients.size >= maxImmediateRecoveryDispatches || (source && activeRecoverySources.has(source))) {
     throw new AppError('Resolve is busy requesting recovery email. Please try again shortly.', 429);
   }
 }
@@ -96,22 +103,25 @@ export async function requestRecovery(input: Record<string, unknown>, source?: s
   if (source) await rateLimit(`recovery:source:${source}`, 10);
   if (!mailConfigured()) throw new AppError('Password recovery email is unavailable. Ask your administrator to configure the mail provider.', 503);
   requireRecoveryCapacity(source);
+  const db = database();
+  const recipientQuery = `SELECT u.id,u.tenant_id FROM users u JOIN businesses b ON b.id=u.tenant_id
+    WHERE b.slug=$1 AND u.email=$2 AND u.active`;
+  const { rows: [candidate] } = await db.query(recipientQuery, [slug, address]);
+  requireRecoveryCapacity(source);
+  const addressBucket = `recovery:${slug}:${address}`;
+  if (!candidate) {
+    if (await takeRateLimit('recovery:global', 100, 15, db)) await takeRateLimit(addressBucket, 3, 15, db);
+    return;
+  }
+  if (activeRecoveryRecipients.has(candidate.id)) return;
+  activeRecoveryRecipients.add(candidate.id);
+  if (source) activeRecoverySources.add(source);
   const managed = managedMailAvailable();
-  let dispatchReserved = false;
   try {
     const recipient = await transaction(async client => {
-      const result = await client.query(`SELECT u.id,u.tenant_id FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 AND u.active FOR UPDATE OF u`, [slug, address]);
-      const user = result.rows[0];
-      // Check capacity for every address, including when it changed during the lookup.
-      requireRecoveryCapacity(source);
-      if (user) {
-        if (source) activeRecoverySources.add(source);
-        activeRecoveryDispatches++;
-        dispatchReserved = true;
-      }
-      if (!user && !await takeRateLimit('recovery:global', 100, 15, client)) return null;
-      if (!await takeRateLimit(`recovery:${slug}:${address}`, 3, 15, client)) return null;
-      if (!user || !await takeRateLimit(`recovery:recipient:${user.tenant_id}`, 100, 15, client)) return null;
+      const { rows: [user] } = await client.query(`${recipientQuery} AND u.id=$3 FOR UPDATE OF u SKIP LOCKED`, [slug, address, candidate.id]);
+      if (!user || !await takeRateLimit(addressBucket, 3, 15, client)
+        || !await takeRateLimit(`recovery:recipient:${user.tenant_id}`, 100, 15, client)) return null;
       const secret = token();
       const hash = digest(secret);
       const tokenHash = managed ? hash : RECOVERY_TOKEN_PREFIX + hash;
@@ -133,10 +143,8 @@ export async function requestRecovery(input: Record<string, unknown>, source?: s
       throw new AppError('The email provider did not accept the recovery email. Please contact your administrator.', 503);
     }
   } finally {
-    if (dispatchReserved) {
-      if (source) activeRecoverySources.delete(source);
-      activeRecoveryDispatches--;
-    }
+    if (source) activeRecoverySources.delete(source);
+    activeRecoveryRecipients.delete(candidate.id);
   }
 }
 export async function resetPassword(input: Record<string, unknown>, source?: string) {

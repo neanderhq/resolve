@@ -282,13 +282,12 @@ test('unmatched recovery requests leave managed delivery capacity for an eligibl
   const {NextRequest}=await import('next/server.js');
   const scope=new AsyncLocalStorage();
   const release=Promise.withResolvers(), started=Promise.withResolvers();
-  const db=database(), connect=db.connect.bind(db);
+  const db=database(), query=db.query.bind(db);
   let pendingLookups=0;
-  t.mock.method(db,'connect',callback=>{
-    if(typeof callback==='function')return connect(callback);
-    if(scope.getStore()!=='unknown')return connect();
+  t.mock.method(db,'query',(...args)=>{
+    if(scope.getStore()!=='unknown'||!String(args[0]).startsWith('SELECT u.id,u.tenant_id'))return query(...args);
     if(++pendingLookups===8)started.resolve();
-    return release.promise.then(()=>connect());
+    return release.promise.then(()=>query(...args));
   });
   const post=address=>POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/recover',{
     method:'POST',headers:{origin:process.env.APP_ORIGIN},
@@ -311,6 +310,40 @@ test('unmatched recovery requests leave managed delivery capacity for an eligibl
     release.resolve();
     await Promise.allSettled(unknown);
   }
+});
+
+test('overlapping recovery requests for one recipient leave connections free for sign-in',{timeout:10000},async t=>{
+  const hooks=registerHooks({
+    resolve(specifier,context,next){return next(specifier==='next/server'?'next/server.js':specifier,context);},
+  });
+  t.after(()=>hooks.deregister());
+  const {POST}=await import('../app/api/actions/[operation]/route.ts');
+  const {NextRequest}=await import('next/server.js');
+  const action=(operation,input)=>POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/'+operation,{
+    method:'POST',headers:{origin:process.env.APP_ORIGIN},body:new URLSearchParams(input),
+  }),{params:Promise.resolve({operation})});
+  const started=Promise.withResolvers(), release=Promise.withResolvers();
+  holdRecovery=()=>{started.resolve();return release.promise;};
+  const account=people.users.agent;
+  const target={workspace:account.workspace,email:'busy-recovery-single@example.invalid'};
+  await database().query("INSERT INTO users(id,tenant_id,name,email,role) VALUES($1,$2,'Recovery fixture',$3,'customer')",
+    [randomUUID(),account.tenant,target.email]);
+  const waiting=action('recover',target);
+  const active=[];
+  try {
+    await Promise.race([started.promise,waiting.then(()=>assert.fail('Expected a held recovery dispatch'))]);
+    for(let i=0;i<8;i++)active.push(action('recover',target));
+    const independent=people.users.otherAdmin;
+    const response=await action('login',{workspace:independent.workspace,email:independent.email,password:people.password});
+    assert.equal(response.status,200);
+    assert.ok(response.headers.get('set-cookie'));
+    for(const duplicate of await Promise.all(active))assert.equal(duplicate.status,200);
+  } finally {
+    holdRecovery=undefined;
+    release.resolve();
+    await Promise.allSettled([waiting,...active]);
+  }
+  assert.equal((await waiting).status,200);
 });
 
 test('busy managed recovery returns the same retry response before spending recipient quota', {timeout:10000}, async t => {
