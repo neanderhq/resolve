@@ -335,8 +335,8 @@ test('authentication quotas preserve capacity for independent clients', async t 
   try {
     const invalidLogin = error => error.status === 401 && error.message === 'Workspace, email or password is incorrect.';
     const nonexistent = { workspace: recoveryInput.workspace, email: 'unknown-quota@example.invalid' };
-    const passwordless = { workspace: recoveryInput.workspace, email: 'new@example.invalid' };
-    for (const account of [loginInput, fixture.users.individual, passwordless, nonexistent]) {
+    const unenrolledAccount = { workspace: recoveryInput.workspace, email: 'new@example.invalid' };
+    for (const account of [loginInput, fixture.users.individual, unenrolledAccount, nonexistent]) {
       await assert.rejects(signIn({ ...account, password: 'Wrong synthetic password' }), invalidLogin);
     }
     await requestRecovery(nonexistent);
