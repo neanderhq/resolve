@@ -6,7 +6,7 @@ import { AppError, choice, digest, email, hashPassword, password, text, token, u
 import { canReopen, expectedVersion, lifecycleRules, ticketStatuses } from './lifecycle.ts';
 import { enqueueReply } from './mail-outbox.ts';
 import { bulkSelection, priorities, ticketTags, workspaceFilters, type WorkspaceFilters } from './workspace.ts';
-import { compatibleAccess, mentionIds, writableTicket } from './collaboration.ts';
+import { compatibleAccess, mentionIds, ticketVisibility, writableTicket } from './collaboration.ts';
 import { refreshSla, saveSlaPolicy, type PolicyRecord } from './sla.ts';
 import { mutateKnowledge } from './knowledge.ts';
 import { answerSatisfaction, inviteSatisfaction, ticketSatisfaction } from './satisfaction.ts';
@@ -16,10 +16,7 @@ export type Ticket = { id: string; number: string; subject: string; status: stri
 export type Message = { id: string; ticket_id: string; author_id: string; body: string; private: boolean; author: string; role: string; created_at: Date };
 export type Contact = { id: string; name: string; email: string; role: string; organization_id: string | null; organization: string | null; active: boolean; can_invite: boolean };
 export type Named = { id: string; name: string };
-export const visibility = `t.archived_at IS NULL AND NOT EXISTS(SELECT 1 FROM tickets parent WHERE parent.tenant_id=t.tenant_id AND parent.id=t.merged_into AND parent.archived_at IS NOT NULL) AND ($2::text='admin'
-  OR EXISTS(SELECT 1 FROM ticket_user_grants p WHERE p.tenant_id=t.tenant_id AND p.ticket_id=t.id AND p.user_id=$3)
-  OR ($2::text IN ('manager','agent') AND EXISTS(SELECT 1 FROM group_members gm WHERE gm.tenant_id=t.tenant_id AND gm.group_id=t.group_id AND gm.user_id=$3))
-  OR ($2::text='customer' AND (t.requester_id=$3 OR EXISTS(SELECT 1 FROM ticket_organization_grants p WHERE p.tenant_id=t.tenant_id AND p.ticket_id=t.id AND p.organization_id=$4))))`;
+export const visibility = ticketVisibility('$2::text', '$3', '$4');
 const ticketSelect = `SELECT t.*,u.name requester,o.name organization,g.name group_name,a.name assignee FROM tickets t
   JOIN users u ON u.tenant_id=t.tenant_id AND u.id=t.requester_id
   LEFT JOIN organizations o ON o.tenant_id=t.tenant_id AND o.id=t.organization_id
@@ -56,7 +53,7 @@ export async function accessibleTicket(client: PoolClient, user: Actor, id: stri
 }
 async function ticketStaff(client: PoolClient, user: Actor, id: string) {
   staff(user);
-  const candidateVisibility = visibility.replaceAll('$2', 'u.role').replaceAll('$3', 'u.id').replaceAll('$4', 'u.organization_id');
+  const candidateVisibility = ticketVisibility('u.role', 'u.id', 'u.organization_id');
   return (await client.query<Named>(`SELECT u.id,u.name FROM users u JOIN tickets t ON t.tenant_id=u.tenant_id
     WHERE t.tenant_id=$1 AND t.id=$2 AND u.active AND u.role IN ('admin','manager','agent') AND ${candidateVisibility} ORDER BY u.name,u.id`, [user.tenant_id, id])).rows;
 }

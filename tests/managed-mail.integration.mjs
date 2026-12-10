@@ -340,3 +340,32 @@ test('a conflicting provider key is held for review without a new send or adopti
   assert.equal(paths.length, calls);
   assert.ok((await ticketData(uses.agent, activeTicket)).deliveries.some(delivery => delivery.managed_status === 'conflict'));
 });
+
+test('queued merged-ticket replies require current primary email participation', async () => {
+  const source = await createTicket('Queued reply source');
+  const primary = await createTicket('Queued reply primary');
+  const recipient = people.users.colleague.id;
+  const version = async (ticket) => (await ticketData(uses.admin, ticket)).ticket.version;
+
+  for (const ticket of [source, primary]) {
+    await mutate(uses.admin, 'ticket-grant', { ticket_id: ticket, kind: 'user', target_id: recipient });
+    await mutate(uses.admin, 'participant', { ticket_id: ticket, actor_id: people.users.admin.id,
+      version: await version(ticket), user_id: recipient });
+  }
+  const message = await reply(source, 'Fictional reply awaiting managed delivery.');
+  const getOutbox = async () => (await database().query(
+    'SELECT id,state FROM mail_outbox WHERE tenant_id=$1 AND message_id=$2 AND recipient_id=$3',
+    [tenant, message.id, recipient])).rows[0];
+  const before = await getOutbox();
+  assert.equal(before.state, 'queued');
+  await mutate(uses.admin, 'merge', { ticket_id: source, actor_id: people.users.admin.id,
+    version: await version(source), primary_id: primary, primary_version: await version(primary) });
+  await mutate(uses.admin, 'participant', { ticket_id: primary, actor_id: people.users.admin.id,
+    version: await version(primary), user_id: recipient, remove: 'yes' });
+  assert.ok((await ticketData(uses.colleague, source)).messages.some(item => item.id === message.id));
+
+  await dispatchManagedReply(before.id, tenant);
+  assert.equal((await getOutbox()).state, 'suppressed');
+  assert.equal(await replyQuery(before.id), undefined);
+  assert.equal(sends.has('reply:' + before.id), false);
+});

@@ -3,7 +3,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { database } from '../lib/db.ts';
 import { signIn } from '../lib/auth.ts';
 import { digest } from '../lib/security.ts';
-import { collaborationData, mutate, notificationData, ticketData } from '../lib/resolve.ts';
+import { collaborationData, mutate, notificationData, ticketData, workspaceData } from '../lib/resolve.ts';
 import { downloadFile, uploadFile } from '../lib/files.ts';
 import { receiveWebhook } from '../lib/mail-inbound.ts';
 import { dispatchMail } from '../lib/mail-outbox.ts';
@@ -123,19 +123,6 @@ export async function draftRecoveryCases(fixture, sessions) {
 export async function mergeCases(fixture, sessions) {
   const { tenant, create, data, input } = helpers(fixture, sessions), primary = await create(), source = await create();
   const mergeInput = async (secondary = source, target = primary, key = 'admin') => ({ ...await input(secondary, key), primary_id: target, primary_version: (await data(target)).ticket.version });
-  const privateSend = { ...await input(source), body: 'Preserved private merge history', submission_id: randomUUID() };
-  await mutate(sessions.agent, 'note', privateSend);
-  const publicSend = { ...await input(source), body: 'Original public merge reply', submission_id: randomUUID() };
-  await mutate(sessions.agent, 'reply', publicSend);
-  const original = await data(source), message = original.messages.find(item => item.private);
-  const file = { filename: 'merge-history.txt', type: 'text/plain', content: Buffer.from('Preserved exact file bytes') }, fileId = randomUUID();
-  await uploadFile(sessions.agent, { ticket: source, message: message.id, id: fileId, file });
-  await mutate(sessions.admin, 'classify', { ...await input(source, 'admin'), tags: 'preserved-history' });
-  const originalEvents = (await data(source)).events.map(event => event.id);
-  const originalMessages = (await database().query('SELECT * FROM messages WHERE ticket_id=$1 ORDER BY id', [source])).rows;
-  const originalFile = (await database().query('SELECT * FROM attachments WHERE id=$1', [fileId])).rows[0];
-  const ledger = (await database().query('SELECT * FROM ticket_submissions WHERE ticket_id=$1 ORDER BY submission_id', [source])).rows;
-  const outbox = (await database().query('SELECT * FROM mail_outbox WHERE ticket_id=$1 ORDER BY id', [source])).rows;
   await rejected(mutate(sessions.agent, 'merge', await mergeInput(source, primary, 'agent')), 403);
   await rejected(mutate(sessions.admin, 'merge', { ...await mergeInput(), version: 0 }), 409);
   const differentRequester = await create({ requester_id: fixture.users.colleague.id });
@@ -154,9 +141,23 @@ export async function mergeCases(fixture, sessions) {
   }
   for (const id of [source, primary]) {
     await mutate(sessions.admin, 'ticket-grant', { ticket_id: id, kind: 'user', target_id: fixture.users.colleague.id });
-    await mutate(sessions.admin, 'ticket-grant', { ticket_id: id, kind: 'organization', target_id: fixture.orgs.atlas });
     await mutate(sessions.admin, 'participant', { ...await input(id, 'admin'), user_id: fixture.users.colleague.id });
   }
+  const privateSend = { ...await input(source), body: 'Preserved private merge history', submission_id: randomUUID() };
+  await mutate(sessions.agent, 'note', privateSend);
+  const publicSend = { ...await input(source), body: 'Original public merge reply', submission_id: randomUUID() };
+  await mutate(sessions.agent, 'reply', publicSend);
+  const original = await data(source), message = original.messages.find(item => item.private);
+  const publicMessage = original.messages.find(item => item.body === publicSend.body);
+  const file = { filename: 'merge-history.txt', type: 'text/plain', content: Buffer.from('Preserved exact file bytes') }, fileId = randomUUID(), publicFileId = randomUUID();
+  await uploadFile(sessions.agent, { ticket: source, message: message.id, id: fileId, file });
+  await uploadFile(sessions.agent, { ticket: source, message: publicMessage.id, id: publicFileId, file });
+  await mutate(sessions.admin, 'classify', { ...await input(source, 'admin'), tags: 'preserved-history' });
+  const originalEvents = (await data(source)).events.map(event => event.id);
+  const originalMessages = (await database().query('SELECT * FROM messages WHERE ticket_id=$1 ORDER BY id', [source])).rows;
+  const originalFile = (await database().query('SELECT * FROM attachments WHERE id=$1', [fileId])).rows[0];
+  const ledger = (await database().query('SELECT * FROM ticket_submissions WHERE ticket_id=$1 ORDER BY submission_id', [source])).rows;
+  const outbox = (await database().query('SELECT * FROM mail_outbox WHERE ticket_id=$1 ORDER BY id', [source])).rows;
   const grants = (await database().query('SELECT * FROM ticket_user_grants WHERE ticket_id=$1', [source])).rows;
   const routeToken = randomBytes(24).toString('hex');
   await database().query('INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id) VALUES($1,$2,$3,$4)', [routeToken, tenant, source, fixture.users.customer.id]);
@@ -171,9 +172,25 @@ export async function mergeCases(fixture, sessions) {
   assert.deepEqual((await database().query('SELECT * FROM ticket_submissions WHERE ticket_id=$1 ORDER BY submission_id', [source])).rows, ledger);
   assert.deepEqual((await database().query('SELECT * FROM mail_outbox WHERE ticket_id=$1 ORDER BY id', [source])).rows, outbox);
   assert.deepEqual((await database().query('SELECT * FROM ticket_user_grants WHERE ticket_id=$1', [source])).rows, grants);
+  const sourceQueue = { queue: 'all', search: original.ticket.subject };
+  assert.ok((await ticketData(sessions.colleague, source)).messages.some(item => item.id === publicMessage.id));
+  assert.deepEqual((await workspaceData(sessions.colleague, sourceQueue)).tickets.map(ticket => ticket.id), [source]);
+  assert.deepEqual((await downloadFile(sessions.colleague, publicFileId)).content, file.content);
+  await mutate(sessions.admin, 'ticket-grant', { ticket_id: primary, kind: 'user', target_id: fixture.users.colleague.id, remove: 'yes' });
+  await rejected(ticketData(sessions.colleague, source), 404);
+  const revokedQueue = await workspaceData(sessions.colleague, sourceQueue);
+  assert.equal(revokedQueue.total, 0);
+  assert.deepEqual(revokedQueue.tickets, []);
+  await rejected(downloadFile(sessions.colleague, publicFileId), 404);
+  const ccMail = outbox.find(item => item.recipient_id === fixture.users.colleague.id);
+  assert.equal(await dispatchMail(ccMail.id, async () => assert.fail('Revoked recipients must not receive mail')), 'suppressed');
+  assert.ok((await ticketData(sessions.customer, source)).messages.some(item => item.id === publicMessage.id));
+  assert.deepEqual((await workspaceData(sessions.customer, sourceQueue)).tickets.map(ticket => ticket.id), [source]);
+  assert.deepEqual((await downloadFile(sessions.customer, publicFileId)).content, file.content);
+  const requesterMail = outbox.find(item => item.recipient_id === fixture.users.customer.id);
   let deliveries = 0;
-  assert.equal(await dispatchMail(outbox[0].id, async () => { deliveries++; return { id: 'merge-' + randomUUID() }; }), 'accepted');
-  assert.equal(await dispatchMail(outbox[0].id, async () => assert.fail('Accepted original mail must not resend')), 'accepted');
+  assert.equal(await dispatchMail(requesterMail.id, async () => { deliveries++; return { id: 'merge-' + randomUUID() }; }), 'accepted');
+  assert.equal(await dispatchMail(requesterMail.id, async () => assert.fail('Accepted original mail must not resend')), 'accepted');
   assert.equal(deliveries, 1);
   assert.equal((await downloadFile(sessions.agent, fileId)).content.toString(), file.content.toString());
   assert.ok(!(await ticketData(sessions.customer, primary)).messages.some(item => item.private));
@@ -203,7 +220,6 @@ export async function mergeCases(fixture, sessions) {
     assert.equal((await data(source)).ticket.version, sourceVersion);
     assert.ok((await data(primary)).messages.some(item => item.body === inbound.text && item.ticket_id === primary));
     assert.ok((await data(primary)).files.some(item => item.filename === 'inbound-merge.txt'));
-    await mutate(sessions.admin, 'ticket-grant', { ticket_id: primary, kind: 'user', target_id: fixture.users.colleague.id, remove: 'yes' });
     const oldCcRoute = randomBytes(24).toString('hex'), revokedProvider = randomUUID(), revokedEvent = 'merge_revoked_' + randomUUID();
     await database().query('INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id) VALUES($1,$2,$3,$4)', [oldCcRoute, tenant, source, fixture.users.colleague.id]);
     const rejectedRaw = JSON.stringify({ type: 'email.received', created_at: new Date().toISOString(), data: { email_id: revokedProvider } });
@@ -220,7 +236,7 @@ export async function mergeCases(fixture, sessions) {
   await mutate(sessions.admin, 'ticket-grant', { ticket_id: primary, kind: 'user', target_id: fixture.users.otherOrg.id });
   assert.ok(!(await ticketData(sessions.otherOrg, primary)).messages.some(item => item.ticket_id === source));
   await rejected(ticketData(sessions.otherOrg, source), 404);
-  await rejected(downloadFile(sessions.otherOrg, fileId), 404);
+  await rejected(downloadFile(sessions.otherOrg, publicFileId), 404);
   const contested = await create(), alternate = await create();
   const firstMerge = await mergeInput(contested, third), secondMerge = await mergeInput(contested, alternate);
   const results = await Promise.allSettled([mutate(sessions.admin, 'merge', firstMerge), mutate(sessions.admin, 'merge', secondMerge)]);
