@@ -39,8 +39,9 @@ export async function startSession(client: PoolClient, tenant: string, user: str
 }
 export const staff = (user: Actor) => { if (user.role === 'customer') throw new AppError('Staff access required.', 403); };
 export const admin = (user: Actor) => { if (user.role !== 'admin') throw new AppError('Administrator access required.', 403); };
+const signInVerificationMs = 1600;
 export async function signIn(input: Record<string, unknown>, source?: string) {
-  const failureDeadline = performance.now() + 500;
+  const failureDeadline = performance.now() + signInVerificationMs;
   const slug = workspace(input.workspace), address = email(input.email);
   if (typeof input.password !== 'string' || input.password.length < 1 || input.password.length > 128) throw new AppError('Enter your password (up to 128 characters).');
   const secret = input.password;
@@ -59,9 +60,10 @@ export async function signIn(input: Record<string, unknown>, source?: string) {
   const allowed = hash === null ? await takeRateLimit('login:global', 500, 15, db)
     : await takeRateLimit(`login:${account}`, 10, 15, db);
   // Exhausted requests keep the ordinary failure timing without using a hash slot.
-  if (!allowed) return rejectLogin();
+  const verificationTime = Math.ceil(failureDeadline - performance.now());
+  if (!allowed || verificationTime <= 0) return rejectLogin();
   const allocation = source ? `source:${source}` : `account:${digest(account)}`;
-  const verified = await verifyPassword(secret, hash, allocation).catch(error => {
+  const verified = await verifyPassword(secret, hash, allocation, AbortSignal.timeout(verificationTime)).catch(error => {
     if (error instanceof AppError && error.status === 429) return false;
     throw error;
   });
@@ -88,42 +90,45 @@ export async function requestRecovery(input: Record<string, unknown>, source?: s
   if (source) await rateLimit(`recovery:source:${source}`, 10);
   if (!mailConfigured()) throw new AppError('Password recovery email is unavailable. Ask your administrator to configure the mail provider.', 503);
   const allocation = source ? `source:${source}` : `recipient:${digest(`${slug}:${address}`)}`;
-  if (activeRecoverySources.has(allocation) || activeRecoverySources.size >= 8) {
-    throw new AppError('Resolve is busy requesting recovery email. Please try again shortly.', 429);
-  }
-  activeRecoverySources.add(allocation);
-  try {
-    await deliverRecovery(slug, address);
-  } finally { activeRecoverySources.delete(allocation); }
-}
-
-async function deliverRecovery(slug: string, address: string) {
   const managed = managedMailAvailable();
-  const recipient = await transaction(async client => {
-    const result = await client.query(`SELECT u.id,u.tenant_id FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 AND u.active FOR UPDATE OF u`, [slug, address]);
-    const user = result.rows[0];
-    if (!user && !await takeRateLimit('recovery:global', 100, 15, client)) return null;
-    if (!await takeRateLimit(`recovery:${slug}:${address}`, 3, 15, client)) return null;
-    if (!user || !await takeRateLimit(`recovery:recipient:${user.tenant_id}`, 100, 15, client)) return null;
-    const secret = token();
-    const hash = digest(secret);
-    const tokenHash = managed ? hash : RECOVERY_TOKEN_PREFIX + hash;
-    const key = 'recovery-' + hash;
-    const body = passwordResetMail(slug, `${process.env.APP_ORIGIN}/reset#token=${secret}`);
-    await client.query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+interval '30 minutes')`, [tokenHash, user.tenant_id, user.id]);
-    if (managed) await saveManagedMail(client,key,user.tenant_id,{recovery:tokenHash},{to:address,...body});
-    return { tenant_id: user.tenant_id, key, body, tokenHash };
-  });
-  if (!recipient) return;
-  if (managed) {
-    await dispatchManagedRecovery(recipient.key,recipient.tenant_id);
-    return;
-  }
+  let dispatchReserved = false;
+  const reserveDispatch = () => {
+    if (activeRecoverySources.has(allocation) || activeRecoverySources.size >= 8) return false;
+    activeRecoverySources.add(allocation);
+    dispatchReserved = true;
+    return true;
+  };
   try {
-    await sendProviderMail({ to: address, ...recipient.body, idempotencyKey: recipient.key, signal: AbortSignal.timeout(10000) });
-  } catch {
-    await transaction(client => client.query('UPDATE recovery_tokens SET used_at=now() WHERE token_hash=$1', [recipient.tokenHash]));
-    throw new AppError('The email provider did not accept the recovery email. Please contact your administrator.', 503);
+    const recipient = await transaction(async client => {
+      const result = await client.query(`SELECT u.id,u.tenant_id FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 AND u.active FOR UPDATE OF u`, [slug, address]);
+      const user = result.rows[0];
+      if (!user && !await takeRateLimit('recovery:global', 100, 15, client)) return null;
+      if (!await takeRateLimit(`recovery:${slug}:${address}`, 3, 15, client)) return null;
+      if (!user || !await takeRateLimit(`recovery:recipient:${user.tenant_id}`, 100, 15, client)) return null;
+      if (!managed && !reserveDispatch()) throw new AppError('Resolve is busy requesting recovery email. Please try again shortly.', 429);
+      const secret = token();
+      const hash = digest(secret);
+      const tokenHash = managed ? hash : RECOVERY_TOKEN_PREFIX + hash;
+      const key = 'recovery-' + hash;
+      const body = passwordResetMail(slug, `${process.env.APP_ORIGIN}/reset#token=${secret}`);
+      await client.query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+interval '30 minutes')`, [tokenHash, user.tenant_id, user.id]);
+      if (managed) await saveManagedMail(client,key,user.tenant_id,{recovery:tokenHash},{to:address,...body});
+      return { tenant_id: user.tenant_id, key, body, tokenHash };
+    });
+    if (!recipient) return;
+    if (managed) {
+      // Scheduled callbacks process the already-saved mail if immediate delivery is busy.
+      if (reserveDispatch()) await dispatchManagedRecovery(recipient.key,recipient.tenant_id);
+      return;
+    }
+    try {
+      await sendProviderMail({ to: address, ...recipient.body, idempotencyKey: recipient.key, signal: AbortSignal.timeout(10000) });
+    } catch {
+      await transaction(client => client.query('UPDATE recovery_tokens SET used_at=now() WHERE token_hash=$1', [recipient.tokenHash]));
+      throw new AppError('The email provider did not accept the recovery email. Please contact your administrator.', 503);
+    }
+  } finally {
+    if (dispatchReserved) activeRecoverySources.delete(allocation);
   }
 }
 export async function resetPassword(input: Record<string, unknown>, source?: string) {

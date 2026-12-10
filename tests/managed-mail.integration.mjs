@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { registerHooks } from 'node:module';
 import { after, before, test } from 'node:test';
 import { POST as automationTick } from '../app/api/automation/tick/route.ts';
 import { requestRecovery, resetPassword, signIn } from '../lib/auth.ts';
@@ -268,6 +270,46 @@ test('password reset uses the same receipt model and keeps rejected and expired 
   assert.equal(rejected.error_code, 'MessageRejected');
   assert.ok(rejected.used_at);
   await assert.rejects(resetPassword({ token: resetToken(rejected.id), password: 'Another fictional password' }), { status: 400 });
+});
+
+test('unmatched recovery requests leave managed delivery capacity for an eligible account', {timeout:10000}, async t => {
+  const hooks=registerHooks({
+    resolve(specifier, context, next) { return next(specifier==='next/server'?'next/server.js':specifier,context); },
+  });
+  t.after(()=>hooks.deregister());
+  const {POST}=await import('../app/api/actions/[operation]/route.ts');
+  const {NextRequest}=await import('next/server.js');
+  const scope=new AsyncLocalStorage();
+  const release=Promise.withResolvers(), started=Promise.withResolvers();
+  const db=database(), connect=db.connect.bind(db);
+  let pendingLookups=0;
+  t.mock.method(db,'connect',callback=>{
+    if(typeof callback==='function')return connect(callback);
+    if(scope.getStore()!=='unknown')return connect();
+    if(++pendingLookups===8)started.resolve();
+    return release.promise.then(()=>connect());
+  });
+  const post=address=>POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/recover',{
+    method:'POST',headers:{origin:process.env.APP_ORIGIN},
+    body:new URLSearchParams({workspace:people.users.agent.workspace,email:address}),
+  }),{params:Promise.resolve({operation:'recover'})});
+  const unknown=Array.from({length:8},(_,i)=>scope.run('unknown',()=>post(`unmatched-mail-${i}@example.invalid`)));
+  try {
+    await Promise.race([started.promise,Promise.all(unknown).then(()=>assert.fail('Expected unmatched lookups to wait'))]);
+    const before=sends.size;
+    const eligible=await post(people.users.agent.email);
+    assert.equal(eligible.status,200,await eligible.clone().text());
+    assert.equal(sends.size,before+1);
+    release.resolve();
+    for(const response of await Promise.all(unknown)) {
+      assert.equal(response.status,200);
+      assert.deepEqual(await response.json(),await eligible.clone().json());
+    }
+    assert.equal(sends.size,before+1);
+  } finally {
+    release.resolve();
+    await Promise.allSettled(unknown);
+  }
 });
 
 test('signed inbox advances empty pages, enforces route scope and sender authorization, and deduplicates replays', async () => {
