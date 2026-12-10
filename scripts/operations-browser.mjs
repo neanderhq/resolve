@@ -45,11 +45,21 @@ export async function browserOperations({ browser, fixture, origin }) {
     await reportsLink.click();
     await agent.getByRole('heading', { name: 'Reports', exact: true }).waitFor();
     await agent.getByRole('heading', { name: 'Definitions and denominators', exact: true }).waitFor();
-    const exportLinks = agent.getByRole('link', { name: /Download ticket page/ });
+    const exportButtons = agent.getByRole('button', { name: /^Download ticket page \d+$/ });
+    const exportCount = await exportButtons.count();
+    assert.ok(exportCount > 0);
     let exported = '';
-    for (let index = 0; index < await exportLinks.count(); index++) {
-      const result = await agent.request.get(origin + await exportLinks.nth(index).getAttribute('href'));
-      assert.equal(result.status(), 200); assert.equal(result.headers()['cache-control'], 'private, no-store'); exported += await result.text();
+    for (let index = 0; index < exportCount; index++) {
+      const exportUrl = origin + '/api/reports/export?page=' + (index + 1);
+      const [response, download] = await Promise.all([
+        agent.waitForResponse(result => result.url() === exportUrl && result.request().method() === 'POST'),
+        agent.waitForEvent('download'),
+        exportButtons.nth(index).click(),
+      ]);
+      assert.equal(response.status(), 200);
+      assert.equal(response.headers()['cache-control'], 'private, no-store');
+      assert.equal(download.suggestedFilename(), 'resolve-tickets.csv');
+      exported += await readFile(await download.path(), 'utf8');
     }
     assert.ok(exported.includes("'=SUM(1,2) " + marker)); assert.ok(!exported.includes('Hidden ' + marker));
     const summary = await agent.request.post(origin + '/api/reports/export?kind=summary', { headers: { Origin: origin } }); assert.equal(summary.status(), 200); assert.ok((await summary.text()).includes('"satisfaction_answered"'));
