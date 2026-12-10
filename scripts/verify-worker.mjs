@@ -69,7 +69,9 @@ try {
   await database().query(`GRANT CONNECT ON DATABASE resolve_synthetic TO resolve_mail_worker;
     GRANT USAGE ON SCHEMA public TO resolve_mail_worker;
     GRANT SELECT ON mail_outbox,tickets,messages,ticket_cc,ticket_user_grants,mail_reply_routes,mail_events TO resolve_mail_worker;
-    GRANT SELECT(id,tenant_id,email,active,role) ON users TO resolve_mail_worker;
+    GRANT SELECT(id,tenant_id,email,active,role,organization_id) ON users TO resolve_mail_worker;
+    GRANT SELECT(tenant_id,group_id,user_id) ON group_members TO resolve_mail_worker;
+    GRANT SELECT(tenant_id,ticket_id,organization_id) ON ticket_organization_grants TO resolve_mail_worker;
     GRANT SELECT(id,tenant_id,ticket_id,message_id,filename,archived_at) ON attachments TO resolve_mail_worker;
     GRANT UPDATE ON mail_outbox TO resolve_mail_worker;
     GRANT INSERT,UPDATE ON mail_reply_routes TO resolve_mail_worker`);

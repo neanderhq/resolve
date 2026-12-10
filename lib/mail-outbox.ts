@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
+import { ticketVisibility } from './collaboration.ts';
 import { transaction } from './db.ts';
 import { AppError, email, uuid, validateOrigin } from './security.ts';
 import { type ProviderMail, configuredSender, sendProviderMail } from './mail-provider.ts';
@@ -23,17 +24,26 @@ async function lockedItem(client: PoolClient, id: string) {
     const tenant = await client.query('SELECT tenant_id FROM mail_outbox WHERE id=$1', [uuid(id)]);
     if (!tenant.rowCount) throw new AppError('Mail item not found.', 404);
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,74283201))', [tenant.rows[0].tenant_id]);
-    const result = await client.query(`SELECT o.*,u.email,u.active,u.role,t.subject,t.requester_id,m.body,m.private,t.archived_at,
-      EXISTS(SELECT 1 FROM tickets parent WHERE parent.tenant_id=t.tenant_id AND parent.id=t.merged_into AND parent.archived_at IS NOT NULL) parent_archived,
+    const result = await client.query(`SELECT o.*,u.email,u.active,u.role,t.subject,t.requester_id,m.body,m.private,
+      (${ticketVisibility('u.role', 'u.id', 'u.organization_id')}) ticket_visible,
       EXISTS(SELECT 1 FROM ticket_cc cc JOIN ticket_user_grants p USING(tenant_id,ticket_id,user_id)
-        WHERE cc.tenant_id=o.tenant_id AND cc.ticket_id=o.ticket_id AND cc.user_id=o.recipient_id) cc_allowed
+        WHERE cc.tenant_id=o.tenant_id AND cc.ticket_id=o.ticket_id AND cc.user_id=o.recipient_id) cc_allowed,
+      (t.merged_into IS NULL OR EXISTS(
+        SELECT 1 FROM tickets primary_ticket
+        WHERE primary_ticket.tenant_id=t.tenant_id AND primary_ticket.id=t.merged_into
+        AND primary_ticket.merged_into IS NULL
+        AND (primary_ticket.requester_id=o.recipient_id OR EXISTS(
+          SELECT 1 FROM ticket_cc cc JOIN ticket_user_grants p USING(tenant_id,ticket_id,user_id)
+          WHERE cc.tenant_id=primary_ticket.tenant_id AND cc.ticket_id=primary_ticket.id AND cc.user_id=o.recipient_id
+        ))
+      )) primary_mail_allowed
       FROM mail_outbox o JOIN tickets t ON t.tenant_id=o.tenant_id AND t.id=o.ticket_id
       JOIN messages m ON m.tenant_id=o.tenant_id AND m.id=o.message_id AND m.ticket_id=o.ticket_id
       JOIN users u ON u.tenant_id=o.tenant_id AND u.id=o.recipient_id WHERE o.id=$1 FOR UPDATE OF o`, [id]);
     return result.rows[0];
 }
 function allowed(item: Record<string, unknown>) {
-  return !item.archived_at && !item.parent_archived && !item.private && item.active === true && item.role === 'customer'
+  return item.ticket_visible === true && item.primary_mail_allowed === true && !item.private && item.active === true && item.role === 'customer'
     && (item.requester_id === item.recipient_id || item.cc_allowed === true);
 }
 async function replyContent(client: PoolClient, item: { tenant_id: string; ticket_id: string; message_id: string; subject: string; body: string }) {
