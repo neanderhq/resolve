@@ -6,7 +6,7 @@ import { setTimeout } from 'node:timers/promises';
 import { migrate } from '../scripts/migrate.mjs';
 import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
 import { database, transaction, closeDatabase } from '../lib/db.ts';
-import { signIn, signOut, requestRecovery, resetPassword, bootstrap, rateLimit } from '../lib/auth.ts';
+import { signIn, signOut, requestRecovery, resetPassword, bootstrap, rateLimit, RECOVERY_TOKEN_PREFIX } from '../lib/auth.ts';
 import { digest, token } from '../lib/security.ts';
 import { workspaceData, ticketData, directory, issueInvitation } from '../lib/resolve.ts';
 import { mutate } from './ticket-actions.mjs';
@@ -209,7 +209,7 @@ test('recovery requests preserve valid links until redemption and recovery revok
     const invitation = (await issueInvitation(sessions.admin, { user_id: recipient.id })).split('#token=')[1];
     await requestRecovery({ workspace: input.workspace, email });
     const recoveries = delivered.slice(2).map(message => message.text.match(/token=([a-f0-9]{64})/)[1]);
-    const valid = await database().query('SELECT 1 FROM recovery_tokens WHERE token_hash=ANY($1::text[]) AND used_at IS NULL AND expires_at>now()', [recoveries.map(digest)]);
+    const valid = await database().query('SELECT 1 FROM recovery_tokens WHERE token_hash=ANY($1::text[]) AND used_at IS NULL AND expires_at>now()', [recoveries.map(value => RECOVERY_TOKEN_PREFIX + digest(value))]);
     assert.equal(valid.rowCount, 2);
     await resetPassword({ token: invitation, password: changedPassword });
     for (const token of [invitation, ...recoveries]) await rejected(resetPassword({ token, password: changedPassword }), 400);
@@ -341,9 +341,18 @@ test('browser setup and one-use invitations keep account roles and workspace bou
     const recipient = (await directory(session)).contacts.find(person => person.role === 'agent');
     assert.equal(recipient.can_invite, true);
     await rejected(issueInvitation(undefined, { user_id: recipient.id }), 401);
+    const legacy = token(), managedRecovery = token();
+    const tenant = (await workspaceData(session)).user.tenant_id;
+    await database().query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at)
+      VALUES($1,$3,$4,now()+interval '30 minutes'),($2,$3,$4,now()+interval '30 minutes')`,
+    [digest(legacy),digest(managedRecovery),tenant,recipient.id]);
+    await database().query('INSERT INTO managed_mail_jobs(id,tenant_id,recovery_hash,recipient) VALUES($1,$2,$3,$4)',
+      [randomUUID(),tenant,digest(managedRecovery),recipient.email]);
     const invitation = async () => (await issueInvitation(session, { user_id: recipient.id })).split('#token=')[1];
     const oldLink = await invitation(), currentLink = await invitation();
     const nextPassword = 'Synthetic agent password';
+    await rejected(resetPassword({ token: legacy, password: nextPassword }), 400);
+    assert.equal((await database().query('SELECT used_at FROM recovery_tokens WHERE token_hash=$1',[digest(managedRecovery)])).rows[0].used_at,null);
     await rejected(resetPassword({ token: oldLink, password: nextPassword }), 400);
     await resetPassword({ token: currentLink, password: nextPassword });
     await rejected(resetPassword({ token: currentLink, password: nextPassword }), 400);

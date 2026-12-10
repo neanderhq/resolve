@@ -9,6 +9,7 @@ import { dispatchManagedRecovery, saveManagedMail } from './managed-mail-jobs.ts
 
 export type Actor = { id: string; tenant_id: string; organization_id: string | null; name: string; email: string; role: 'admin' | 'manager' | 'agent' | 'customer'; business_name: string; slug: string };
 export const INVITATION_TOKEN_PREFIX = 'invitation:';
+export const RECOVERY_TOKEN_PREFIX = 'recovery:';
 export async function rateLimit(key: string, limit: number, minutes = 15) {
   const count = await transaction(async client => {
     const result = await client.query(`INSERT INTO rate_limits(key,count,resets_at) VALUES($1,1,now()+$2 * interval '1 minute')
@@ -65,12 +66,13 @@ export async function requestRecovery(input: Record<string, unknown>) {
   const key = 'recovery-'+digest(secret);
   const body = passwordResetMail(slug, `${process.env.APP_ORIGIN}/reset#token=${secret}`);
   const managed = managedMailAvailable();
+  const hash = managed ? digest(secret) : RECOVERY_TOKEN_PREFIX + digest(secret);
   const recipient = await transaction(async client => {
     const result = await client.query(`SELECT u.id,u.tenant_id FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 AND u.active FOR UPDATE OF u`, [slug, address]);
     if (!result.rowCount) return null;
     const user = result.rows[0];
-    await client.query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+interval '30 minutes')`, [digest(secret), user.tenant_id, user.id]);
-    if (managed) await saveManagedMail(client,key,user.tenant_id,{recovery:digest(secret)},{to:address,...body});
+    await client.query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+interval '30 minutes')`, [hash, user.tenant_id, user.id]);
+    if (managed) await saveManagedMail(client,key,user.tenant_id,{recovery:hash},{to:address,...body});
     return user;
   });
   if (!recipient) return;
@@ -81,7 +83,7 @@ export async function requestRecovery(input: Record<string, unknown>) {
   try {
     await sendProviderMail({ to: address, ...body, idempotencyKey: key, signal: AbortSignal.timeout(10000) });
   } catch {
-    await transaction(client => client.query('UPDATE recovery_tokens SET used_at=now() WHERE token_hash=$1', [digest(secret)]));
+    await transaction(client => client.query('UPDATE recovery_tokens SET used_at=now() WHERE token_hash=$1', [hash]));
     throw new AppError('The email provider did not accept the recovery email. Please contact your administrator.', 503);
   }
 }
@@ -92,7 +94,7 @@ export async function resetPassword(input: Record<string, unknown>) {
   const hashed = await hashPassword(password(input.password));
   await transaction(async client => {
     const hash = digest(secret);
-    const found = await client.query('SELECT token_hash,tenant_id,user_id FROM recovery_tokens WHERE token_hash IN ($1,$2)', [hash, INVITATION_TOKEN_PREFIX + hash]);
+    const found = await client.query('SELECT token_hash,tenant_id,user_id FROM recovery_tokens WHERE token_hash IN ($1,$2,$3)', [hash, INVITATION_TOKEN_PREFIX + hash, RECOVERY_TOKEN_PREFIX + hash]);
     if (!found.rowCount) throw new AppError('This recovery link is invalid or has expired. Request a new one.');
     const { token_hash: tokenHash, tenant_id: tenant, user_id: user } = found.rows[0];
     await client.query('SELECT id FROM users WHERE tenant_id=$1 AND id=$2 AND active FOR UPDATE', [tenant, user]);
