@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { actor, admin, staff, rateLimit, type Actor } from './auth.ts';
+import { actor, admin, staff, rateLimit, INVITATION_TOKEN_PREFIX, type Actor } from './auth.ts';
 import { transaction } from './db.ts';
 import { AppError, choice, digest, email, hashPassword, password, text, token, uuid } from './security.ts';
 import { canReopen, expectedVersion, lifecycleRules, ticketStatuses } from './lifecycle.ts';
@@ -226,9 +226,14 @@ export async function issueInvitation(session: string | undefined, input: Record
     );
     if (!pending.rowCount) throw new AppError('Choose an active person who has not set a password.', 404);
     const secret = token();
-    await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [user.tenant_id, target]);
+    // Older invitations have a bare digest. Keep recovery links identifiable by their managed delivery job.
+    await client.query(`UPDATE recovery_tokens AS link SET used_at=now()
+      WHERE link.tenant_id=$1 AND link.user_id=$2 AND link.used_at IS NULL
+        AND (starts_with(link.token_hash,$3) OR (link.token_hash ~ '^[0-9a-f]{64}$' AND NOT EXISTS (
+          SELECT 1 FROM managed_mail_jobs job WHERE job.tenant_id=link.tenant_id AND job.recovery_hash=link.token_hash
+        )))`, [user.tenant_id, target, INVITATION_TOKEN_PREFIX]);
     await client.query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at)
-      VALUES($1,$2,$3,now()+interval '30 minutes')`, [digest(secret), user.tenant_id, target]);
+      VALUES($1,$2,$3,now()+interval '30 minutes')`, [INVITATION_TOKEN_PREFIX + digest(secret), user.tenant_id, target]);
     return `/accept#token=${secret}`;
   });
 }

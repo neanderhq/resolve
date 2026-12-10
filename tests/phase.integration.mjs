@@ -6,9 +6,9 @@ import { setTimeout } from 'node:timers/promises';
 import { migrate } from '../scripts/migrate.mjs';
 import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
 import { database, transaction, closeDatabase } from '../lib/db.ts';
-import { signIn, signOut, requestRecovery, resetPassword, bootstrap, rateLimit } from '../lib/auth.ts';
+import { signIn, signOut, requestRecovery, resetPassword, bootstrap, rateLimit, RECOVERY_TOKEN_PREFIX } from '../lib/auth.ts';
 import { digest, hashPassword, token, trustedAuthSource, verifyPassword } from '../lib/security.ts';
-import { workspaceData, ticketData, directory } from '../lib/resolve.ts';
+import { workspaceData, ticketData, directory, issueInvitation } from '../lib/resolve.ts';
 import { mutate } from './ticket-actions.mjs';
 import { lifecycleCases } from './lifecycle-cases.mjs';
 import { permissionCases } from './permission-cases.mjs';
@@ -184,7 +184,7 @@ test('unconfigured recovery fails honestly for known and unknown accounts withou
   for (const email of [fixture.users.customer.email, 'unknown@example.invalid']) await rejected(requestRecovery({ workspace: 'synthetic-cedar', email }), 503);
   assert.equal((await database().query('SELECT count(*)::int count FROM recovery_tokens')).rows[0].count, 0);
 });
-test('recovery provider simulation uses real Postgres single-use tokens, supersedes old links, revokes sessions and handles rejection', async () => {
+test('recovery requests preserve valid links until redemption and recovery revokes sessions', async () => {
   process.env.RESEND_API_KEY = 'synthetic-non-live-key'; process.env.EMAIL_FROM = 'Resolve <support@example.invalid>';
   const originalFetch = globalThis.fetch, delivered = [];
   globalThis.fetch = async (url, options) => { assert.equal(url, 'https://api.resend.com/emails'); delivered.push(JSON.parse(options.body)); return Response.json({ id: randomUUID() }); };
@@ -193,14 +193,27 @@ test('recovery provider simulation uses real Postgres single-use tokens, superse
     await requestRecovery(input); await requestRecovery(input);
     assert.equal(delivered.length, 2); assert.equal(delivered[0].subject, 'Reset your Resolve password');
     const first = delivered[0].text.match(/token=([a-f0-9]{64})/)[1], latest = delivered[1].text.match(/token=([a-f0-9]{64})/)[1];
-    await rejected(resetPassword({ token: first, password: fixture.password }), 400);
     const changedPassword = 'Changed synthetic recovery password';
-    const attempts = await Promise.allSettled([resetPassword({ token: latest, password: changedPassword }), resetPassword({ token: latest, password: changedPassword })]);
+    const attempts = await Promise.allSettled([resetPassword({ token: first, password: changedPassword }), resetPassword({ token: first, password: changedPassword })]);
     assert.equal(attempts.filter(result => result.status === 'fulfilled').length, 1);
     await rejected(workspaceData(sessions.colleague), 401);
+    await rejected(resetPassword({ token: first, password: fixture.password }), 400);
     await rejected(resetPassword({ token: latest, password: fixture.password }), 400);
     await rejected(login('colleague'), 401);
     sessions.colleague = await signIn({ ...fixture.users.colleague, password: changedPassword });
+
+    const email = 'pending-recovery@example.invalid';
+    await mutate(sessions.admin, 'contact', { name: 'Pending contact', email, role: 'customer' });
+    const recipient = (await directory(sessions.admin)).contacts.find(person => person.email === email);
+    await requestRecovery({ workspace: input.workspace, email });
+    const invitation = (await issueInvitation(sessions.admin, { user_id: recipient.id })).split('#token=')[1];
+    await requestRecovery({ workspace: input.workspace, email });
+    const recoveries = delivered.slice(2).map(message => message.text.match(/token=([a-f0-9]{64})/)[1]);
+    const valid = await database().query('SELECT 1 FROM recovery_tokens WHERE token_hash=ANY($1::text[]) AND used_at IS NULL AND expires_at>now()', [recoveries.map(value => RECOVERY_TOKEN_PREFIX + digest(value))]);
+    assert.equal(valid.rowCount, 2);
+    await resetPassword({ token: invitation, password: changedPassword });
+    for (const token of [invitation, ...recoveries]) await rejected(resetPassword({ token, password: changedPassword }), 400);
+
     globalThis.fetch = async () => new Response('{}', { status: 500 });
     await rejected(requestRecovery(fixture.users.individual), 503);
     const unused = await database().query('SELECT token_hash FROM recovery_tokens WHERE used_at IS NULL');
@@ -386,7 +399,7 @@ test('authentication quotas preserve capacity for independent clients', async t 
     for (const result of concurrent) assert.equal(result.status, 'fulfilled');
     assert.equal(concurrent[0].value, false);
     assert.equal(concurrent[1].value, false);
-    const used = await database().query('SELECT used_at FROM recovery_tokens WHERE token_hash=$1', [digest(linkToken)]);
+    const used = await database().query('SELECT used_at FROM recovery_tokens WHERE token_hash=$1', [RECOVERY_TOKEN_PREFIX + digest(linkToken)]);
     assert.ok(used.rows[0].used_at);
     const session = concurrent[3].value;
     assert.equal((await workspaceData(session)).user.id, loginInput.id);
@@ -456,7 +469,6 @@ test('browser setup and one-use invitations keep account roles and workspace bou
   process.env.RESOLVE_SETUP_KEY = token();
   try {
     const { completeFirstSetup, firstSetupAvailable } = await import('../lib/auth.ts');
-    const { issueInvitation } = await import('../lib/resolve.ts');
     await migrate();
     assert.equal(await firstSetupAvailable(), true);
     const input = { workspace: 'first-support', business: 'First Support', name: 'Admin', email: 'admin@example.invalid', password: 'Synthetic admin password' };
@@ -473,9 +485,18 @@ test('browser setup and one-use invitations keep account roles and workspace bou
     const recipient = (await directory(session)).contacts.find(person => person.role === 'agent');
     assert.equal(recipient.can_invite, true);
     await rejected(issueInvitation(undefined, { user_id: recipient.id }), 401);
+    const legacy = token(), managedRecovery = token();
+    const tenant = (await workspaceData(session)).user.tenant_id;
+    await database().query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at)
+      VALUES($1,$3,$4,now()+interval '30 minutes'),($2,$3,$4,now()+interval '30 minutes')`,
+    [digest(legacy),digest(managedRecovery),tenant,recipient.id]);
+    await database().query('INSERT INTO managed_mail_jobs(id,tenant_id,recovery_hash,recipient) VALUES($1,$2,$3,$4)',
+      [randomUUID(),tenant,digest(managedRecovery),recipient.email]);
     const invitation = async () => (await issueInvitation(session, { user_id: recipient.id })).split('#token=')[1];
     const oldLink = await invitation(), currentLink = await invitation();
     const nextPassword = 'Synthetic agent password';
+    await rejected(resetPassword({ token: legacy, password: nextPassword }), 400);
+    assert.equal((await database().query('SELECT used_at FROM recovery_tokens WHERE token_hash=$1',[digest(managedRecovery)])).rows[0].used_at,null);
     await rejected(resetPassword({ token: oldLink, password: nextPassword }), 400);
     await resetPassword({ token: currentLink, password: nextPassword });
     await rejected(resetPassword({ token: currentLink, password: nextPassword }), 400);

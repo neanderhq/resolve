@@ -8,6 +8,8 @@ import { managedMailAvailable } from './managed-email-api.ts';
 import { dispatchManagedRecovery, saveManagedMail } from './managed-mail-jobs.ts';
 
 export type Actor = { id: string; tenant_id: string; organization_id: string | null; name: string; email: string; role: 'admin' | 'manager' | 'agent' | 'customer'; business_name: string; slug: string };
+export const INVITATION_TOKEN_PREFIX = 'invitation:';
+export const RECOVERY_TOKEN_PREFIX = 'recovery:';
 async function takeRateLimit(key: string, limit: number, minutes: number, client: Pick<PoolClient, 'query'>) {
   const result = await client.query(`INSERT INTO rate_limits(key,count,resets_at) VALUES($1,1,now()+$2 * interval '1 minute')
     ON CONFLICT(key) DO UPDATE SET count=CASE WHEN rate_limits.resets_at<=now() THEN 1 ELSE rate_limits.count+1 END,
@@ -97,10 +99,10 @@ async function deliverRecovery(slug: string, address: string) {
     if (!await takeRateLimit(`recovery:${slug}:${address}`, 3, 15, client)) return null;
     if (!user || !await takeRateLimit(`recovery:recipient:${user.tenant_id}`, 100, 15, client)) return null;
     const secret = token();
-    const tokenHash = digest(secret);
-    const key = 'recovery-' + tokenHash;
+    const hash = digest(secret);
+    const tokenHash = managed ? hash : RECOVERY_TOKEN_PREFIX + hash;
+    const key = 'recovery-' + hash;
     const body = passwordResetMail(slug, `${process.env.APP_ORIGIN}/reset#token=${secret}`);
-    await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [user.tenant_id, user.id]);
     await client.query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+interval '30 minutes')`, [tokenHash, user.tenant_id, user.id]);
     if (managed) await saveManagedMail(client,key,user.tenant_id,{recovery:tokenHash},{to:address,...body});
     return { tenant_id: user.tenant_id, key, body, tokenHash };
@@ -126,11 +128,11 @@ export async function resetPassword(input: Record<string, unknown>, source?: str
   };
   const newPassword = password(input.password);
   if (!/^[a-f0-9]{64}$/.test(secret)) return rejectLink();
-  const tokenHash = digest(secret);
-  const found = await database().query('SELECT tenant_id,user_id FROM recovery_tokens WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now()', [tokenHash]);
+  const hash = digest(secret);
+  const found = await database().query('SELECT token_hash,tenant_id,user_id FROM recovery_tokens WHERE token_hash IN ($1,$2,$3) AND used_at IS NULL AND expires_at>now()', [hash, INVITATION_TOKEN_PREFIX + hash, RECOVERY_TOKEN_PREFIX + hash]);
   if (!found.rowCount) return rejectLink();
-  await rateLimit(`reset:${tokenHash}`, 5);
-  const { tenant_id: tenant, user_id: user } = found.rows[0];
+  await rateLimit(`reset:${hash}`, 5);
+  const { token_hash: tokenHash, tenant_id: tenant, user_id: user } = found.rows[0];
   const reset = await transaction(async client => {
     await client.query('SELECT id FROM users WHERE tenant_id=$1 AND id=$2 AND active FOR UPDATE', [tenant, user]);
     const result = await client.query(`UPDATE recovery_tokens SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now()
