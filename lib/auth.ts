@@ -61,13 +61,13 @@ export async function signIn(input: Record<string, unknown>, source?: string) {
     return rejectLogin();
   }
   const account = `${slug}:${address}`;
-  // Queue admission can time out. Once admitted a valid credential is checked to completion.
   const verificationTime = Math.ceil(failureDeadline - performance.now());
   const allocation = source ? `source:${source}` : `account:${digest(account)}`;
-  const admissionDeadline = verificationTime > 0 ? AbortSignal.timeout(verificationTime) : AbortSignal.abort();
+  const verificationDeadline = verificationTime > 0 ? AbortSignal.timeout(verificationTime) : AbortSignal.abort();
   try {
-    if (!await verifyPassword(secret, hash, allocation, admissionDeadline,
-      () => takeRateLimit(`login:${account}`, 10, 15, db))) return rejectLogin();
+    const valid = await verifyPassword(secret, hash, allocation, verificationDeadline,
+      () => takeRateLimit(`login:${account}`, 10, 15, db));
+    if (!valid || performance.now() >= failureDeadline) return rejectLogin();
   } catch (error) {
     if (error instanceof AppError && error.status === 429) return rejectLogin();
     throw error;
@@ -87,27 +87,19 @@ export function mailConfigured() {
   const historicalFixture = process.env.RESOLVE_ISOLATED_TEST === '1' && process.env.RESEND_API_KEY && process.env.EMAIL_FROM;
   return Boolean(process.env.APP_ORIGIN && (managedMailAvailable() || historicalFixture));
 }
-const activeRecoverySources = new Set<string>();
 const activeRecoveryRecipients = new Set<string>();
 // The shared pool has five connections. Managed delivery holds its transaction through the provider call.
 const maxImmediateRecoveryDispatches = 3;
-
-function requireRecoveryCapacity(source?: string) {
-  if (activeRecoveryRecipients.size >= maxImmediateRecoveryDispatches || (source && activeRecoverySources.has(source))) {
-    throw new AppError('Resolve is busy requesting recovery email. Please try again shortly.', 429);
-  }
-}
+let immediateRecoveryDispatches = 0;
 
 export async function requestRecovery(input: Record<string, unknown>, source?: string) {
   const slug = workspace(input.workspace), address = email(input.email);
   if (source) await rateLimit(`recovery:source:${source}`, 10);
   if (!mailConfigured()) throw new AppError('Password recovery email is unavailable. Ask your administrator to configure the mail provider.', 503);
-  requireRecoveryCapacity(source);
   const db = database();
   const recipientQuery = `SELECT u.id,u.tenant_id FROM users u JOIN businesses b ON b.id=u.tenant_id
     WHERE b.slug=$1 AND u.email=$2 AND u.active`;
   const { rows: [candidate] } = await db.query(recipientQuery, [slug, address]);
-  requireRecoveryCapacity(source);
   const addressBucket = `recovery:${slug}:${address}`;
   if (!candidate) {
     if (await takeRateLimit('recovery:global', 100, 15, db)) await takeRateLimit(addressBucket, 3, 15, db);
@@ -115,11 +107,10 @@ export async function requestRecovery(input: Record<string, unknown>, source?: s
   }
   if (activeRecoveryRecipients.has(candidate.id)) return;
   activeRecoveryRecipients.add(candidate.id);
-  if (source) activeRecoverySources.add(source);
   const managed = managedMailAvailable();
   try {
     const recipient = await transaction(async client => {
-      const { rows: [user] } = await client.query(`${recipientQuery} AND u.id=$3 FOR UPDATE OF u SKIP LOCKED`, [slug, address, candidate.id]);
+      const { rows: [user] } = await client.query(`${recipientQuery} AND u.id=$3 FOR KEY SHARE OF u`, [slug, address, candidate.id]);
       if (!user || !await takeRateLimit(addressBucket, 3, 15, client)
         || !await takeRateLimit(`recovery:recipient:${user.tenant_id}`, 100, 15, client)) return null;
       const secret = token();
@@ -133,7 +124,14 @@ export async function requestRecovery(input: Record<string, unknown>, source?: s
     });
     if (!recipient) return;
     if (managed) {
-      await dispatchManagedRecovery(recipient.key,recipient.tenant_id);
+      if (immediateRecoveryDispatches < maxImmediateRecoveryDispatches) {
+        immediateRecoveryDispatches++;
+        try {
+          await dispatchManagedRecovery(recipient.key, recipient.tenant_id, { waitForUser: false });
+        } finally {
+          immediateRecoveryDispatches--;
+        }
+      }
       return;
     }
     try {
@@ -143,7 +141,6 @@ export async function requestRecovery(input: Record<string, unknown>, source?: s
       throw new AppError('The email provider did not accept the recovery email. Please contact your administrator.', 503);
     }
   } finally {
-    if (source) activeRecoverySources.delete(source);
     activeRecoveryRecipients.delete(candidate.id);
   }
 }

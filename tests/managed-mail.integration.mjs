@@ -346,7 +346,7 @@ test('overlapping recovery requests for one recipient leave connections free for
   assert.equal((await waiting).status,200);
 });
 
-test('busy managed recovery returns the same retry response before spending recipient quota', {timeout:10000}, async t => {
+test('busy managed recovery queues valid requests and preserves the normal response', {timeout:10000}, async t => {
   const hooks=registerHooks({
     resolve(specifier, context, next) { return next(specifier==='next/server'?'next/server.js':specifier,context); },
   });
@@ -382,22 +382,46 @@ test('busy managed recovery returns the same retry response before spending reci
     }),{params:Promise.resolve({operation:'login'})});
     assert.equal(login.status,200,await login.clone().text());
     assert.ok(login.headers.get('set-cookie'));
-    const recipientRateKey=createHash('sha256').update(`recovery:${target}:${address}`).digest('hex');
     const [known,unknown]=await Promise.all([post(address),post('missing-busy-recovery@example.invalid')]);
-    assert.equal(known.status,429);
-    assert.equal(unknown.status,429);
+    assert.equal(known.status,200);
+    assert.equal(unknown.status,200);
     assert.deepEqual(await known.json(),await unknown.json());
-    assert.equal((await db.query('SELECT 1 FROM rate_limits WHERE key=$1',[recipientRateKey])).rowCount,0);
-    assert.equal((await db.query('SELECT 1 FROM managed_mail_jobs WHERE recipient=$1',[address])).rowCount,0);
+    const {rows:[queued]}=await db.query('SELECT id,status FROM managed_mail_jobs WHERE recipient=$1',[address]);
+    assert.equal(queued?.status,'unconfirmed');
+    assert.equal(sends.has(queued.id),false);
     release.resolve();
     for(const response of await Promise.all(waiting))assert.equal(response.status,200);
-    assert.equal((await post(address)).status,200);
-    assert.equal((await db.query('SELECT 1 FROM managed_mail_jobs WHERE recipient=$1',[address])).rowCount,1);
+    await runManagedMail(business.id);
+    assert.equal(sends.has(queued.id),true);
   } finally {
     holdRecovery=undefined;
     release.resolve();
     await Promise.allSettled(waiting);
   }
+});
+
+test('recovery is queued while the requester has a workspace read in progress', {timeout:10000}, async () => {
+  const db=database();
+  const account=people.users.agent;
+  const userId=randomUUID();
+  const address='recovery-during-workspace-read@example.invalid';
+  await db.query("INSERT INTO users(id,tenant_id,name,email,role) VALUES($1,$2,'Recovery reader',$3,'customer')",
+    [userId,account.tenant,address]);
+  const read=await db.connect();
+  try {
+    await read.query('BEGIN');
+    await read.query('SELECT id FROM users WHERE id=$1 FOR SHARE',[userId]);
+    await requestRecovery({workspace:account.workspace,email:address});
+    const {rows:[queued]}=await db.query('SELECT id,status FROM managed_mail_jobs WHERE recipient=$1',[address]);
+    assert.equal(queued?.status,'unconfirmed');
+    assert.equal(sends.has(queued.id),false);
+  } finally {
+    await read.query('ROLLBACK');
+    read.release();
+  }
+  await runManagedMail(account.tenant);
+  const {rows:[queued]}=await db.query('SELECT id FROM managed_mail_jobs WHERE recipient=$1',[address]);
+  assert.equal(sends.has(queued.id),true);
 });
 
 test('signed inbox advances empty pages, enforces route scope and sender authorization, and deduplicates replays', async () => {

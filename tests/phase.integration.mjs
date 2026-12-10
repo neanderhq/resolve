@@ -571,6 +571,31 @@ test('an unmatched login leaves verification available for a valid login', async
   }
 });
 
+test('a password check that finishes after the sign-in deadline cannot start a session', {timeout:10000}, async t => {
+  const account=fixture.users.otherAdmin;
+  const db=database();
+  const {rows:[user]}=await db.query('SELECT password_hash FROM users WHERE id=$1',[account.id]);
+  const sessions=async()=> (await db.query('SELECT count(*)::int AS count FROM sessions WHERE user_id=$1',[account.id])).rows[0].count;
+  const before=await sessions();
+  const started=Promise.withResolvers();
+  const hash=t.mock.method(crypto,'scrypt',(_password,...args)=>started.resolve(args.at(-1)));
+  syncBuiltinESMExports();
+  let finish;
+  try {
+    await db.query('DELETE FROM rate_limits WHERE key=$1',[digest(`login:${account.workspace}:${account.email}`)]);
+    const rejectedLogin=assert.rejects(signIn({...account,password:fixture.password}),{status:401});
+    finish=await started.promise;
+    await rejectedLogin;
+    finish(null,Buffer.from(user.password_hash.split('$')[2],'hex'));
+    finish=undefined;
+    assert.equal(await sessions(),before);
+  } finally {
+    finish?.(null,Buffer.alloc(64));
+    hash.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 test('complete group, record, organization-grant and revocation matrix for reads and writes', async () => {
   await permissionCases(fixture, sessions);
 });

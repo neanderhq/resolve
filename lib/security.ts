@@ -71,14 +71,14 @@ export async function verifyPassword(value: string, stored: string | null, alloc
       reject(hashBusy());
     };
     const verify = async () => {
-      if (admit && !await admit()) return false;
+      if ((admit && !await admit()) || signal?.aborted) return false;
       const [version, salt, expected] = stored.split('$');
       if (version !== 'scrypt-v1' || !salt || !/^[a-f0-9]{128}$/i.test(expected ?? '')) return false;
       return timingSafeEqual(await derive(value, salt), Buffer.from(expected, 'hex'));
     };
     const start = () => {
-      signal?.removeEventListener('abort', abort);
       void verify().then(resolve, reject).finally(() => {
+        signal?.removeEventListener('abort', abort);
         verifyingPassword = false;
         startNextVerification();
       });
