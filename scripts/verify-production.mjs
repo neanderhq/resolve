@@ -220,6 +220,11 @@ try {
       await invites.getByLabel('Email',{exact:true}).fill(inviteEmail);
       await invites.getByRole('button',{name:/Add person/}).press('Enter');
       const inviteRecord=page.locator('details.person').filter({hasText:inviteEmail});
+      await inviteRecord.waitFor();
+      const legacyInvitation=randomBytes(32).toString('hex');
+      await database().query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at)
+        SELECT $1,tenant_id,id,now()+interval '30 minutes' FROM users WHERE tenant_id=$2 AND email=$3`,
+      [createHash('sha256').update(legacyInvitation).digest('hex'),fixture.businesses.cedar,inviteEmail]);
       await inviteRecord.locator('summary').press('Enter');
       const issue=inviteRecord.getByRole('button',{name:'Create setup link',exact:true});
       assert.equal(await issue.getAttribute('data-slot'),'button');
@@ -229,6 +234,7 @@ try {
       assert.equal(await setupLink.getAttribute('data-slot'),'input');
       assert.equal(await setupLink.getAttribute('type'),'password');
       assert.ok(await setupLink.evaluate(input=>input.readOnly));
+      assert.equal((await post('reset',{token:legacyInvitation,password:fixture.password})).status,400);
       const invitePage=await browser.newPage({viewport:{width:375,height:812}});
       await invitePage.goto(await setupLink.inputValue());
       await invitePage.getByRole('heading',{name:'Accept your Resolve invitation',exact:true}).waitFor();
