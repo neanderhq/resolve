@@ -31,13 +31,13 @@ export function password(value: unknown) {
   if (typeof value !== 'string' || value.length < 12 || value.length > 128) throw new AppError('Use a password of 12–128 characters.');
   return value;
 }
-let activeHashes = 0;
+let activePasswordWrites = 0;
 let verifyingPassword = false;
 const waitingVerifications = new Map<string | undefined, () => void>();
 const hashBusy = () => new AppError('Resolve is busy securing another sign-in. Please try again shortly.', 429);
 
 function startNextVerification() {
-  if (verifyingPassword || activeHashes >= 2) return;
+  if (verifyingPassword || activePasswordWrites >= 2) return;
   const next = waitingVerifications.entries().next().value;
   if (!next) return;
   const [source, start] = next;
@@ -47,34 +47,38 @@ function startNextVerification() {
 }
 
 async function derive(secret: string, salt: string): Promise<Buffer> {
-  if (activeHashes >= 2) throw hashBusy();
-  activeHashes++;
-  try {
-    return await new Promise<Buffer>((resolve, reject) => scrypt(secret, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }, (error, key) => error ? reject(error) : resolve(key)));
-  } finally {
-    activeHashes--;
-    startNextVerification();
-  }
+  return new Promise<Buffer>((resolve, reject) => scrypt(secret, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }, (error, key) => error ? reject(error) : resolve(key)));
 }
 export async function hashPassword(value: string) {
   password(value);
   const salt = randomBytes(16).toString('hex');
-  return `scrypt-v1$${salt}$${(await derive(value, salt)).toString('hex')}`;
+  if (activePasswordWrites + Number(verifyingPassword) >= 2) throw hashBusy();
+  activePasswordWrites++;
+  try {
+    return `scrypt-v1$${salt}$${(await derive(value, salt)).toString('hex')}`;
+  } finally {
+    activePasswordWrites--;
+    startNextVerification();
+  }
 }
-export async function verifyPassword(value: string, stored: string | null, allocation?: string, signal?: AbortSignal) {
-  if (!stored || signal?.aborted) return false;
-  const [version, salt, expected] = stored.split('$');
-  if (version !== 'scrypt-v1' || !salt || !/^[a-f0-9]{128}$/i.test(expected ?? '')) return false;
+export async function verifyPassword(value: string, stored: string | null, allocation?: string, signal?: AbortSignal, admit?: () => Promise<boolean>) {
+  if (!stored && !signal) return false;
   // All password checks share one slot and each allocation may queue one check.
-  if (waitingVerifications.has(allocation) || waitingVerifications.size >= 8) throw hashBusy();
-  const actual = await new Promise<Buffer | null>((resolve, reject) => {
+  if (signal?.aborted || waitingVerifications.has(allocation) || waitingVerifications.size >= 8) throw hashBusy();
+  return new Promise<boolean>((resolve, reject) => {
     const abort = () => {
       if (waitingVerifications.get(allocation) === start) waitingVerifications.delete(allocation);
-      resolve(null);
+      reject(hashBusy());
+    };
+    const verify = async () => {
+      if (!stored || (admit && !await admit())) return false;
+      const [version, salt, expected] = stored.split('$');
+      if (version !== 'scrypt-v1' || !salt || !/^[a-f0-9]{128}$/i.test(expected ?? '')) return false;
+      return timingSafeEqual(await derive(value, salt), Buffer.from(expected, 'hex'));
     };
     const start = () => {
-      void derive(value, salt).then(resolve, reject).finally(() => {
-        signal?.removeEventListener('abort', abort);
+      signal?.removeEventListener('abort', abort);
+      void verify().then(resolve, reject).finally(() => {
         verifyingPassword = false;
         startNextVerification();
       });
@@ -83,7 +87,6 @@ export async function verifyPassword(value: string, stored: string | null, alloc
     waitingVerifications.set(allocation, start);
     startNextVerification();
   });
-  return actual !== null && !signal?.aborted && timingSafeEqual(actual, Buffer.from(expected, 'hex'));
 }
 export const token = () => randomBytes(32).toString('hex');
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');

@@ -23,7 +23,7 @@ const sends = new Map();
 const paths = [];
 const nextPage = 'syntheticpage0000001';
 let server, people, tenant, legacy, legacyTicket, legacyRoute, activeTicket, replyAddress;
-let holdNext, pendingPost, conflictNext, page, nextSend = { status: 'queued' };
+let holdNext, pendingPost, holdRecovery, conflictNext, page, nextSend = { status: 'queued' };
 const uses = {};
 const firstPayload = id => JSON.parse(sends.get('reply:' + id).payload);
 const mailQuery = async id => (await database().query('SELECT * FROM managed_mail_jobs WHERE id=$1', [id])).rows[0];
@@ -66,6 +66,7 @@ async function fixtureRequest(req, res) {
   }
   sends.set(key, { payload: body, posts: 1, receipt: nextSend });
   nextSend = { status: 'queued' };
+  if (holdRecovery && input.to.startsWith('busy-recovery-')) await holdRecovery();
   if (holdNext) {
     holdNext = false;
     pendingPost();
@@ -319,10 +320,9 @@ test('busy managed recovery returns the same retry response before spending reci
   t.after(()=>hooks.deregister());
   const {POST}=await import('../app/api/actions/[operation]/route.ts');
   const {NextRequest}=await import('next/server.js');
-  const scope=new AsyncLocalStorage();
   const release=Promise.withResolvers(), started=Promise.withResolvers();
-  const db=database(), connect=db.connect.bind(db);
-  const addresses=Array.from({length:9},(_,i)=>`busy-recovery-${i}@example.invalid`);
+  const db=database();
+  const addresses=Array.from({length:4},(_,i)=>`busy-recovery-${i}@example.invalid`);
   const target=people.users.agent.workspace;
   const {rows:[business]}=await db.query('SELECT id FROM businesses WHERE slug=$1',[target]);
   for(const address of addresses){
@@ -330,21 +330,25 @@ test('busy managed recovery returns the same retry response before spending reci
       [randomUUID(),business.id,address]);
   }
   let occupied=0;
-  t.mock.method(db,'connect',callback=>{
-    if(typeof callback==='function')return connect(callback);
-    const dispatch=scope.getStore();
-    if(!dispatch||++dispatch.transactions!==2)return connect();
-    if(++occupied===8)started.resolve();
-    return release.promise.then(()=>connect());
-  });
+  holdRecovery=()=>{
+    if(++occupied===3)started.resolve();
+    return release.promise;
+  };
   const post=address=>POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/recover',{
     method:'POST',headers:{origin:process.env.APP_ORIGIN},
     body:new URLSearchParams({workspace:target,email:address}),
   }),{params:Promise.resolve({operation:'recover'})});
-  const waiting=addresses.slice(0,8).map(address=>scope.run({transactions:0},()=>post(address)));
+  const waiting=addresses.slice(0,3).map(post);
   try {
     await Promise.race([started.promise,Promise.all(waiting).then(()=>assert.fail('Expected immediate dispatch slots to be occupied'))]);
-    const address=addresses[8];
+    const address=addresses[3];
+    const account=people.users.otherAdmin;
+    const login=await POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/login',{
+      method:'POST',headers:{origin:process.env.APP_ORIGIN},
+      body:new URLSearchParams({workspace:account.workspace,email:account.email,password:people.password}),
+    }),{params:Promise.resolve({operation:'login'})});
+    assert.equal(login.status,200,await login.clone().text());
+    assert.ok(login.headers.get('set-cookie'));
     const recipientRateKey=createHash('sha256').update(`recovery:${target}:${address}`).digest('hex');
     const [known,unknown]=await Promise.all([post(address),post('missing-busy-recovery@example.invalid')]);
     assert.equal(known.status,429);
@@ -357,6 +361,7 @@ test('busy managed recovery returns the same retry response before spending reci
     assert.equal((await post(address)).status,200);
     assert.equal((await db.query('SELECT 1 FROM managed_mail_jobs WHERE recipient=$1',[address])).rowCount,1);
   } finally {
+    holdRecovery=undefined;
     release.resolve();
     await Promise.allSettled(waiting);
   }

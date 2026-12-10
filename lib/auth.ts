@@ -57,16 +57,13 @@ export async function signIn(input: Record<string, unknown>, source?: string) {
     throw invalid();
   };
   const account = `${slug}:${address}`;
-  const allowed = hash === null ? await takeRateLimit('login:global', 500, 15, db)
-    : await takeRateLimit(`login:${account}`, 10, 15, db);
-  // Unmatched and exhausted requests use the same padded failure response.
+  // Queue admission can time out. Once admitted a valid credential is checked to completion.
   const verificationTime = Math.ceil(failureDeadline - performance.now());
-  if (!hash || !allowed || verificationTime <= 0) return rejectLogin();
   const allocation = source ? `source:${source}` : `account:${digest(account)}`;
-  const verified = await verifyPassword(secret, hash, allocation, AbortSignal.timeout(verificationTime)).catch(error => {
-    if (error instanceof AppError && error.status === 429) return false;
-    throw error;
-  });
+  const admissionDeadline = verificationTime > 0 ? AbortSignal.timeout(verificationTime) : AbortSignal.abort();
+  const verified = await verifyPassword(secret, hash, allocation, admissionDeadline,
+    () => takeRateLimit(`login:${account}`, 10, 15, db));
+  if (!hash) await takeRateLimit('login:global', 500, 15, db);
   if (!verified) return rejectLogin();
   return transaction(async client => {
     const current = await client.query(`SELECT id FROM users WHERE id=$1 AND tenant_id=$2 AND email=$3
@@ -84,10 +81,12 @@ export function mailConfigured() {
   return Boolean(process.env.APP_ORIGIN && (managedMailAvailable() || historicalFixture));
 }
 const activeRecoverySources = new Set<string>();
+// The shared pool has five connections. Managed delivery holds its transaction through the provider call.
+const maxImmediateRecoveryDispatches = 3;
 let activeRecoveryDispatches = 0;
 
 function requireRecoveryCapacity(source?: string) {
-  if (activeRecoveryDispatches >= 8 || (source && activeRecoverySources.has(source))) {
+  if (activeRecoveryDispatches >= maxImmediateRecoveryDispatches || (source && activeRecoverySources.has(source))) {
     throw new AppError('Resolve is busy requesting recovery email. Please try again shortly.', 429);
   }
 }

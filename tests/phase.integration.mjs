@@ -454,16 +454,16 @@ test('authentication quotas preserve capacity for independent clients', async t 
     else process.env.EMAIL_FROM = EMAIL_FROM;
   }
 });
-test('the login route uses the same failure deadline while a password verifier is busy', async t => {
+test('busy verification gives valid and unmatched logins the same retry without charging the account', async t => {
   const hooks=registerHooks({
     resolve(specifier, context, next) { return next(specifier==='next/server'?'next/server.js':specifier,context); },
   });
   t.after(()=>hooks.deregister());
   const {POST}=await import('../app/api/actions/[operation]/route.ts');
   const {NextRequest}=await import('next/server.js');
-  const request=account=>POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/login',{
+  const request=(account,secret='Wrong fictional password')=>POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/login',{
     method:'POST',headers:{origin:process.env.APP_ORIGIN},
-    body:new URLSearchParams({workspace:account.workspace,email:account.email,password:'Wrong fictional password'}),
+    body:new URLSearchParams({workspace:account.workspace,email:account.email,password:secret}),
   }),{params:Promise.resolve({operation:'login'})});
   const started=Promise.withResolvers();
   let completeHash;
@@ -475,21 +475,26 @@ test('the login route uses the same failure deadline while a password verifier i
   const active=request(fixture.users.agent);
   try {
     await started.promise;
-    const check=async account=>{
+    const account=fixture.users.customer;
+    const quotaKey=digest(`login:${account.workspace}:${account.email}`);
+    const quota=async ()=>(await database().query('SELECT count FROM rate_limits WHERE key=$1',[quotaKey])).rows;
+    const before=await quota();
+    const check=async (candidate,secret)=>{
       const startedAt=performance.now();
-      const response=await request(account);
+      const response=await request(candidate,secret);
       return {status:response.status,body:await response.json(),cookie:response.headers.get('set-cookie'),elapsed:performance.now()-startedAt};
     };
     const [known,unknown]=await Promise.all([
-      check(fixture.users.customer),
+      check(account,fixture.password),
       check({workspace:fixture.users.customer.workspace,email:'unmatched-timing@example.invalid'}),
     ]);
-    assert.equal(known.status,401);
+    assert.equal(known.status,429);
     assert.deepEqual({status:known.status,body:known.body,cookie:known.cookie},
       {status:unknown.status,body:unknown.body,cookie:unknown.cookie});
     assert.equal(known.cookie,null);
     assert.ok(Math.abs(known.elapsed-unknown.elapsed)<200);
     assert.equal(hash.mock.callCount(),1);
+    assert.deepEqual(await quota(),before);
   } finally {
     completeHash?.(null,Buffer.alloc(64));
     await active;
