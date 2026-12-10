@@ -116,14 +116,15 @@ async function deliverRecovery(slug: string, address: string) {
 }
 export async function resetPassword(input: Record<string, unknown>, source?: string) {
   const secret = text(input.token, 'Recovery token', 64, 64);
-  const tokenHash = digest(secret);
   if (source) await rateLimit(`reset:source:${source}`, 10);
-  const newPassword = password(input.password);
-  const found = await database().query('SELECT tenant_id,user_id FROM recovery_tokens WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now()', [tokenHash]);
   const rejectLink = async () => {
     await rateLimit('reset:global', 100);
     throw new AppError('This recovery link is invalid or has expired. Request a new one.');
   };
+  const newPassword = password(input.password);
+  if (!/^[a-f0-9]{64}$/.test(secret)) return rejectLink();
+  const tokenHash = digest(secret);
+  const found = await database().query('SELECT tenant_id,user_id FROM recovery_tokens WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now()', [tokenHash]);
   if (!found.rowCount) return rejectLink();
   await rateLimit(`reset:${tokenHash}`, 5);
   const { tenant_id: tenant, user_id: user } = found.rows[0];
@@ -172,10 +173,19 @@ export async function completeFirstSetup(input: Record<string, unknown>) {
   const expected = setupKey();
   const provided = input.setup_key;
   if (!expected) throw new AppError('Ask your project owner to configure the Resolve setup key.', 503);
-  if (typeof provided !== 'string' || provided.length > 128 ||
-      !timingSafeEqual(Buffer.from(digest(provided), 'hex'), Buffer.from(digest(expected), 'hex'))) {
+  if (typeof provided !== 'string' || provided.length > 128 || !sameSetupKey(provided, expected)) {
     throw new AppError('Enter the setup key assigned by your project owner.', 403);
   }
   // The existing bootstrap transaction owns the single-business creation guard.
   return bootstrap(input, true);
+}
+
+function sameSetupKey(provided: string, expected: string) {
+  const candidate = Buffer.from(provided, 'utf8');
+  const key = Buffer.from(expected, 'utf8');
+  const paddedCandidate = Buffer.alloc(512);
+  const paddedKey = Buffer.alloc(512);
+  candidate.copy(paddedCandidate);
+  key.copy(paddedKey);
+  return timingSafeEqual(paddedCandidate, paddedKey) && candidate.length === key.length;
 }
