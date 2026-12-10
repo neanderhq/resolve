@@ -45,20 +45,30 @@ export async function browserOperations({ browser, fixture, origin }) {
     await reportsLink.click();
     await agent.getByRole('heading', { name: 'Reports', exact: true }).waitFor();
     await agent.getByRole('heading', { name: 'Definitions and denominators', exact: true }).waitFor();
-    const exportLinks = agent.getByRole('link', { name: /Download ticket page/ });
+    const exportButtons = agent.getByRole('button', { name: /^Download ticket page \d+$/ });
+    const exportCount = await exportButtons.count();
+    assert.ok(exportCount > 0);
     let exported = '';
-    for (let index = 0; index < await exportLinks.count(); index++) {
-      const result = await agent.request.get(origin + await exportLinks.nth(index).getAttribute('href'));
-      assert.equal(result.status(), 200); assert.equal(result.headers()['cache-control'], 'private, no-store'); exported += await result.text();
+    for (let index = 0; index < exportCount; index++) {
+      const exportUrl = origin + '/api/reports/export?page=' + (index + 1);
+      const [response, download] = await Promise.all([
+        agent.waitForResponse(result => result.url() === exportUrl && result.request().method() === 'POST'),
+        agent.waitForEvent('download'),
+        exportButtons.nth(index).click(),
+      ]);
+      assert.equal(response.status(), 200);
+      assert.equal(response.headers()['cache-control'], 'private, no-store');
+      assert.equal(download.suggestedFilename(), 'resolve-tickets.csv');
+      exported += await readFile(await download.path(), 'utf8');
     }
     assert.ok(exported.includes("'=SUM(1,2) " + marker)); assert.ok(!exported.includes('Hidden ' + marker));
-    const summary = await agent.request.get(origin + '/api/reports/export?kind=summary'); assert.equal(summary.status(), 200); assert.ok((await summary.text()).includes('"satisfaction_answered"'));
+    const summary = await agent.request.post(origin + '/api/reports/export?kind=summary', { headers: { Origin: origin } }); assert.equal(summary.status(), 200); assert.ok((await summary.text()).includes('"satisfaction_answered"'));
     for (const path of ['/reports', '/manage/operations']) assert.equal((await customer.goto(origin + path)).status(), 404);
-    assert.equal((await customer.request.get(origin + '/api/reports/export')).status(), 403);
+    assert.equal((await customer.request.post(origin + '/api/reports/export', { headers: { Origin: origin } })).status(), 403);
     assert.equal((await agent.goto(origin + '/manage/operations')).status(), 404);
     await action(customer, 'customer', 'ops-import', { kind: 'organizations', csv: 'name\nForbidden' }, 403);
     await action(agent, 'agent', 'ops-archive', { kind: 'ticket', id: ticketId, version: 1, action: 'archive' }, 403);
-    const foreignExport = await foreign.request.get(origin + '/api/reports/export'); assert.equal(foreignExport.status(), 200); assert.ok(!(await foreignExport.text()).includes(marker));
+    const foreignExport = await foreign.request.post(origin + '/api/reports/export', { headers: { Origin: origin } }); assert.equal(foreignExport.status(), 200); assert.ok(!(await foreignExport.text()).includes(marker));
     await admin.getByRole('link', { name: 'Operations & audit', exact: true }).click();
     await admin.getByRole('heading', { name: 'Operations & audit', exact: true }).waitFor();
     for (const name of ['organizations', 'contacts', 'staff']) {

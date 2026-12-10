@@ -6,6 +6,7 @@
 
 /* Include copied primitives when this stylesheet lives in app/ or src/. */
 @source "./setup";
+@source "./reports";
 @source "./forms.tsx";
 @source "./ui.tsx";
 @source "../components";
