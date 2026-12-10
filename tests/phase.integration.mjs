@@ -369,7 +369,11 @@ test('authentication quotas preserve capacity for independent clients', async t 
       await rejected(resetPassword(resetInput, limitedSource), 429);
     }
     await assert.rejects(signIn(limitedAccount, independentSource), invalidLogin);
-    await rejected(requestRecovery(limitedAccount, independentSource), 429);
+    const deliveriesBeforeLimit = delivered.length;
+    const linksBeforeLimit = await database().query('SELECT token_hash FROM recovery_tokens WHERE user_id=$1', [limitedAccount.id]);
+    assert.deepEqual(await requestRecovery(limitedAccount, independentSource), await requestRecovery(nonexistent, independentSource));
+    assert.equal(delivered.length, deliveriesBeforeLimit);
+    assert.deepEqual((await database().query('SELECT token_hash FROM recovery_tokens WHERE user_id=$1', [limitedAccount.id])).rows, linksBeforeLimit.rows);
     await rejected(resetPassword({ ...resetInput, token: limitedToken }, independentSource), 429);
     assert.deepEqual(await readCapacity(protectedKeys), capacity);
     const { rows: [user] } = await database().query('SELECT password_hash FROM users WHERE id=$1', [loginInput.id]);
@@ -386,6 +390,30 @@ test('authentication quotas preserve capacity for independent clients', async t 
     assert.ok(used.rows[0].used_at);
     const session = concurrent[3].value;
     assert.equal((await workspaceData(session)).user.id, loginInput.id);
+
+    const independentLogins = await Promise.all([login('agent'), login('customer'), login('individualTwo')]);
+    assert.deepEqual(await Promise.all(independentLogins.map(async session => (await workspaceData(session)).user.id)),
+      [fixture.users.agent.id, fixture.users.customer.id, fixture.users.individualTwo.id]);
+
+    const providerEntered = Promise.withResolvers(), releaseProvider = Promise.withResolvers();
+    const sendMail = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      if (JSON.parse(options.body).to[0] === fixture.users.agent.email) {
+        providerEntered.resolve();
+        await releaseProvider.promise;
+      }
+      return sendMail(url, options);
+    };
+    const first = requestRecovery(fixture.users.agent);
+    try {
+      await Promise.race([providerEntered.promise, first.then(() => assert.fail('The first request did not reach the mail fixture'))]);
+      await requestRecovery(fixture.users.customer);
+      assert.equal(delivered.at(-1).to[0], fixture.users.customer.email);
+    } finally {
+      releaseProvider.resolve();
+      await first;
+    }
+    assert.equal(delivered.at(-1).to[0], fixture.users.agent.email);
   } finally {
     globalThis.fetch = originalFetch;
     if (RESEND_API_KEY === undefined) delete process.env.RESEND_API_KEY;

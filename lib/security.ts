@@ -61,13 +61,13 @@ export async function hashPassword(value: string) {
   const salt = randomBytes(16).toString('hex');
   return `scrypt-v1$${salt}$${(await derive(value, salt)).toString('hex')}`;
 }
-export async function verifyPassword(value: string, stored: string | null, source?: string) {
+export async function verifyPassword(value: string, stored: string | null, allocation?: string) {
   const [version, salt, expected] = (stored || `scrypt-v1$${'0'.repeat(32)}$${'0'.repeat(128)}`).split('$');
   if (version !== 'scrypt-v1' || !salt || !/^[a-f0-9]{128}$/i.test(expected ?? '')) return false;
-  // All password checks share one slot and each source may queue one check.
-  if (waitingVerifications.has(source) || waitingVerifications.size >= 8) throw hashBusy();
+  // All password checks share one slot and each allocation may queue one check.
+  if (waitingVerifications.has(allocation) || waitingVerifications.size >= 8) throw hashBusy();
   const actual = await new Promise<Buffer>((resolve, reject) => {
-    waitingVerifications.set(source, () => {
+    waitingVerifications.set(allocation, () => {
       void derive(value, salt).then(resolve, reject).finally(() => {
         verifyingPassword = false;
         startNextVerification();

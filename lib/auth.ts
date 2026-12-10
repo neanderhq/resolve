@@ -47,9 +47,12 @@ export async function signIn(input: Record<string, unknown>, source?: string) {
   const user = result.rows[0];
   const hash = user?.password_hash ?? null;
   const invalid = () => new AppError('Workspace, email or password is incorrect.', 401);
-  if (hash === null && !await takeRateLimit('login:global', 500, 15, db)) throw invalid();
-  if (!await takeRateLimit(`login:${slug}:${address}`, 10, 15, db)) throw invalid();
-  const verified = await verifyPassword(secret, hash, source).catch(error => {
+  const account = `${slug}:${address}`;
+  const allowed = hash === null ? await takeRateLimit('login:global', 500, 15, db)
+    : await takeRateLimit(`login:${account}`, 10, 15, db);
+  // Keep credential verification work comparable when any credential bucket is exhausted.
+  const allocation = source ? `source:${source}` : `account:${digest(account)}`;
+  const verified = await verifyPassword(secret, allowed ? hash : null, allocation).catch(error => {
     if (error instanceof AppError && error.status === 429) throw invalid();
     throw error;
   });
@@ -75,7 +78,7 @@ export async function requestRecovery(input: Record<string, unknown>, source?: s
   const slug = workspace(input.workspace), address = email(input.email);
   if (source) await rateLimit(`recovery:source:${source}`, 10);
   if (!mailConfigured()) throw new AppError('Password recovery email is unavailable. Ask your administrator to configure the mail provider.', 503);
-  const allocation = source ? `source:${source}` : `workspace:${slug}`;
+  const allocation = source ? `source:${source}` : `recipient:${digest(`${slug}:${address}`)}`;
   if (activeRecoverySources.has(allocation) || activeRecoverySources.size >= 8) {
     throw new AppError('Resolve is busy requesting recovery email. Please try again shortly.', 429);
   }
@@ -91,7 +94,7 @@ async function deliverRecovery(slug: string, address: string) {
     const result = await client.query(`SELECT u.id,u.tenant_id FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 AND u.active FOR UPDATE OF u`, [slug, address]);
     const user = result.rows[0];
     if (!user && !await takeRateLimit('recovery:global', 100, 15, client)) return null;
-    await rateLimit(`recovery:${slug}:${address}`, 3, 15, client);
+    if (!await takeRateLimit(`recovery:${slug}:${address}`, 3, 15, client)) return null;
     if (!user || !await takeRateLimit(`recovery:recipient:${user.tenant_id}`, 100, 15, client)) return null;
     const secret = token();
     const tokenHash = digest(secret);
