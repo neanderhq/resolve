@@ -498,6 +498,59 @@ test('the login route uses the same failure deadline while a password verifier i
   }
 });
 
+test('an unmatched login leaves verification available for a valid login', async t => {
+  const hooks=registerHooks({
+    resolve(specifier, context, next) { return next(specifier==='next/server'?'next/server.js':specifier,context); },
+  });
+  t.after(()=>hooks.deregister());
+  const {POST}=await import('../app/api/actions/[operation]/route.ts');
+  const {NextRequest}=await import('next/server.js');
+  const loginRequest=(account,secret)=>POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/login',{
+    method:'POST',headers:{origin:process.env.APP_ORIGIN},
+    body:new URLSearchParams({workspace:account.workspace,email:account.email,password:secret}),
+  }),{params:Promise.resolve({operation:'login'})});
+  const valid=fixture.users.otherAdmin;
+  const unmatched={workspace:valid.workspace,email:'unmatched-verification@example.invalid'};
+  const fixtureSecret='Unmatched fixture password';
+  const db=database();
+  await db.query('DELETE FROM rate_limits WHERE key=ANY($1::text[])',[
+    ['login:global',`login:${valid.workspace}:${valid.email}`].map(digest),
+  ]);
+  const examined=Promise.withResolvers();
+  const query=db.query.bind(db);
+  t.mock.method(db,'query',(...args)=>{
+    const result=query(...args);
+    if(args[1]?.[0]===digest('login:global')) {
+      return result.then(row=>{
+        setImmediate(examined.resolve);
+        return row;
+      });
+    }
+    return result;
+  });
+  const scrypt=crypto.scrypt;
+  const pending=[];
+  const mockedHash=t.mock.method(crypto,'scrypt',(secret,...args)=>{
+    if(secret===fixtureSecret)pending.push(args.at(-1));
+    else return scrypt(secret,...args);
+  });
+  syncBuiltinESMExports();
+  const missingResponse=loginRequest(unmatched,fixtureSecret);
+  try {
+    await Promise.race([examined.promise,missingResponse.then(()=>assert.fail('Expected the unmatched login to reach its failure delay'))]);
+    const response=await loginRequest(valid,fixture.password);
+    assert.equal(response.status,200,await response.clone().text());
+    assert.ok(response.headers.get('set-cookie'));
+    assert.equal((await missingResponse).status,401);
+    assert.deepEqual(pending,[]);
+  } finally {
+    for(const callback of pending)callback(null,Buffer.alloc(64));
+    await missingResponse;
+    mockedHash.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 test('complete group, record, organization-grant and revocation matrix for reads and writes', async () => {
   await permissionCases(fixture, sessions);
 });

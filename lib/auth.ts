@@ -59,9 +59,9 @@ export async function signIn(input: Record<string, unknown>, source?: string) {
   const account = `${slug}:${address}`;
   const allowed = hash === null ? await takeRateLimit('login:global', 500, 15, db)
     : await takeRateLimit(`login:${account}`, 10, 15, db);
-  // Exhausted requests keep the ordinary failure timing without using a hash slot.
+  // Unmatched and exhausted requests use the same padded failure response.
   const verificationTime = Math.ceil(failureDeadline - performance.now());
-  if (!allowed || verificationTime <= 0) return rejectLogin();
+  if (!hash || !allowed || verificationTime <= 0) return rejectLogin();
   const allocation = source ? `source:${source}` : `account:${digest(account)}`;
   const verified = await verifyPassword(secret, hash, allocation, AbortSignal.timeout(verificationTime)).catch(error => {
     if (error instanceof AppError && error.status === 429) return false;
@@ -84,28 +84,35 @@ export function mailConfigured() {
   return Boolean(process.env.APP_ORIGIN && (managedMailAvailable() || historicalFixture));
 }
 const activeRecoverySources = new Set<string>();
+let activeRecoveryDispatches = 0;
+
+function requireRecoveryCapacity(source?: string) {
+  if (activeRecoveryDispatches >= 8 || (source && activeRecoverySources.has(source))) {
+    throw new AppError('Resolve is busy requesting recovery email. Please try again shortly.', 429);
+  }
+}
 
 export async function requestRecovery(input: Record<string, unknown>, source?: string) {
   const slug = workspace(input.workspace), address = email(input.email);
   if (source) await rateLimit(`recovery:source:${source}`, 10);
   if (!mailConfigured()) throw new AppError('Password recovery email is unavailable. Ask your administrator to configure the mail provider.', 503);
-  const allocation = source ? `source:${source}` : `recipient:${digest(`${slug}:${address}`)}`;
+  requireRecoveryCapacity(source);
   const managed = managedMailAvailable();
   let dispatchReserved = false;
-  const reserveDispatch = () => {
-    if (activeRecoverySources.has(allocation) || activeRecoverySources.size >= 8) return false;
-    activeRecoverySources.add(allocation);
-    dispatchReserved = true;
-    return true;
-  };
   try {
     const recipient = await transaction(async client => {
       const result = await client.query(`SELECT u.id,u.tenant_id FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 AND u.active FOR UPDATE OF u`, [slug, address]);
       const user = result.rows[0];
+      // Check capacity for every address, including when it changed during the lookup.
+      requireRecoveryCapacity(source);
+      if (user) {
+        if (source) activeRecoverySources.add(source);
+        activeRecoveryDispatches++;
+        dispatchReserved = true;
+      }
       if (!user && !await takeRateLimit('recovery:global', 100, 15, client)) return null;
       if (!await takeRateLimit(`recovery:${slug}:${address}`, 3, 15, client)) return null;
       if (!user || !await takeRateLimit(`recovery:recipient:${user.tenant_id}`, 100, 15, client)) return null;
-      if (!managed && !reserveDispatch()) throw new AppError('Resolve is busy requesting recovery email. Please try again shortly.', 429);
       const secret = token();
       const hash = digest(secret);
       const tokenHash = managed ? hash : RECOVERY_TOKEN_PREFIX + hash;
@@ -117,8 +124,7 @@ export async function requestRecovery(input: Record<string, unknown>, source?: s
     });
     if (!recipient) return;
     if (managed) {
-      // Scheduled callbacks process the already-saved mail if immediate delivery is busy.
-      if (reserveDispatch()) await dispatchManagedRecovery(recipient.key,recipient.tenant_id);
+      await dispatchManagedRecovery(recipient.key,recipient.tenant_id);
       return;
     }
     try {
@@ -128,7 +134,10 @@ export async function requestRecovery(input: Record<string, unknown>, source?: s
       throw new AppError('The email provider did not accept the recovery email. Please contact your administrator.', 503);
     }
   } finally {
-    if (dispatchReserved) activeRecoverySources.delete(allocation);
+    if (dispatchReserved) {
+      if (source) activeRecoverySources.delete(source);
+      activeRecoveryDispatches--;
+    }
   }
 }
 export async function resetPassword(input: Record<string, unknown>, source?: string) {

@@ -62,10 +62,9 @@ export async function hashPassword(value: string) {
   return `scrypt-v1$${salt}$${(await derive(value, salt)).toString('hex')}`;
 }
 export async function verifyPassword(value: string, stored: string | null, allocation?: string, signal?: AbortSignal) {
-  const [version, salt, expected] = (stored || `scrypt-v1$${'0'.repeat(32)}$${'0'.repeat(128)}`).split('$');
-  if (signal?.aborted || version !== 'scrypt-v1' || !salt || !/^[a-f0-9]{128}$/i.test(expected ?? '')) return false;
-  // Unknown accounts can use an idle verification slot without taking a queue entry from a real account.
-  if (stored === null && (verifyingPassword || waitingVerifications.size || activeHashes >= 2)) return false;
+  if (!stored || signal?.aborted) return false;
+  const [version, salt, expected] = stored.split('$');
+  if (version !== 'scrypt-v1' || !salt || !/^[a-f0-9]{128}$/i.test(expected ?? '')) return false;
   // All password checks share one slot and each allocation may queue one check.
   if (waitingVerifications.has(allocation) || waitingVerifications.size >= 8) throw hashBusy();
   const actual = await new Promise<Buffer | null>((resolve, reject) => {
@@ -84,7 +83,7 @@ export async function verifyPassword(value: string, stored: string | null, alloc
     waitingVerifications.set(allocation, start);
     startNextVerification();
   });
-  return actual !== null && !signal?.aborted && timingSafeEqual(actual, Buffer.from(expected, 'hex')) && stored !== null;
+  return actual !== null && !signal?.aborted && timingSafeEqual(actual, Buffer.from(expected, 'hex'));
 }
 export const token = () => randomBytes(32).toString('hex');
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');

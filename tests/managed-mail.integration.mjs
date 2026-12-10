@@ -312,6 +312,56 @@ test('unmatched recovery requests leave managed delivery capacity for an eligibl
   }
 });
 
+test('busy managed recovery returns the same retry response before spending recipient quota', {timeout:10000}, async t => {
+  const hooks=registerHooks({
+    resolve(specifier, context, next) { return next(specifier==='next/server'?'next/server.js':specifier,context); },
+  });
+  t.after(()=>hooks.deregister());
+  const {POST}=await import('../app/api/actions/[operation]/route.ts');
+  const {NextRequest}=await import('next/server.js');
+  const scope=new AsyncLocalStorage();
+  const release=Promise.withResolvers(), started=Promise.withResolvers();
+  const db=database(), connect=db.connect.bind(db);
+  const addresses=Array.from({length:9},(_,i)=>`busy-recovery-${i}@example.invalid`);
+  const target=people.users.agent.workspace;
+  const {rows:[business]}=await db.query('SELECT id FROM businesses WHERE slug=$1',[target]);
+  for(const address of addresses){
+    await db.query("INSERT INTO users(id,tenant_id,name,email,role) VALUES($1,$2,'Recovery fixture',$3,'customer')",
+      [randomUUID(),business.id,address]);
+  }
+  let occupied=0;
+  t.mock.method(db,'connect',callback=>{
+    if(typeof callback==='function')return connect(callback);
+    const dispatch=scope.getStore();
+    if(!dispatch||++dispatch.transactions!==2)return connect();
+    if(++occupied===8)started.resolve();
+    return release.promise.then(()=>connect());
+  });
+  const post=address=>POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/recover',{
+    method:'POST',headers:{origin:process.env.APP_ORIGIN},
+    body:new URLSearchParams({workspace:target,email:address}),
+  }),{params:Promise.resolve({operation:'recover'})});
+  const waiting=addresses.slice(0,8).map(address=>scope.run({transactions:0},()=>post(address)));
+  try {
+    await Promise.race([started.promise,Promise.all(waiting).then(()=>assert.fail('Expected immediate dispatch slots to be occupied'))]);
+    const address=addresses[8];
+    const recipientRateKey=createHash('sha256').update(`recovery:${target}:${address}`).digest('hex');
+    const [known,unknown]=await Promise.all([post(address),post('missing-busy-recovery@example.invalid')]);
+    assert.equal(known.status,429);
+    assert.equal(unknown.status,429);
+    assert.deepEqual(await known.json(),await unknown.json());
+    assert.equal((await db.query('SELECT 1 FROM rate_limits WHERE key=$1',[recipientRateKey])).rowCount,0);
+    assert.equal((await db.query('SELECT 1 FROM managed_mail_jobs WHERE recipient=$1',[address])).rowCount,0);
+    release.resolve();
+    for(const response of await Promise.all(waiting))assert.equal(response.status,200);
+    assert.equal((await post(address)).status,200);
+    assert.equal((await db.query('SELECT 1 FROM managed_mail_jobs WHERE recipient=$1',[address])).rowCount,1);
+  } finally {
+    release.resolve();
+    await Promise.allSettled(waiting);
+  }
+});
+
 test('signed inbox advances empty pages, enforces route scope and sender authorization, and deduplicates replays', async () => {
   const customer = people.users.customer;
   await database().query('UPDATE users SET email=$1 WHERE id=$2', [customer.email, people.users.otherCustomer.id]);
