@@ -252,7 +252,7 @@ try {
       await invitePage.keyboard.press('Enter');
       await invitePage.waitForURL(origin+'/login?reset=done');
       await invitePage.close();
-      console.log('PASS: built-image shared setup and invitation controls, system font, 375px layout, keyboard focus, masked invite link and invite redemption.');
+      console.log('PASS: built-image shared setup and invitation controls, Inter font, 375px layout, keyboard focus, masked invite link and invite redemption.');
       assert.deepEqual(errors,[]);
       console.log('PASS: built-container health/404/static assets, real Postgres sign-in/intake/replies/notes/resolve/reopen, server isolation, origin checks, session revocation, restart persistence and responsive Chromium smoke. Email delivery simulated separately; no live provider, managed preview or actual phone certified.');
     }
