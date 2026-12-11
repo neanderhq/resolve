@@ -10,6 +10,8 @@ import { signIn, signOut, requestRecovery, resetPassword, bootstrap, rateLimit, 
 import { digest, token } from '../lib/security.ts';
 import { workspaceData, ticketData, directory, issueInvitation } from '../lib/resolve.ts';
 import { mutate } from './ticket-actions.mjs';
+import { startAuthEmulator } from '../scripts/test-native-auth.mjs';
+import { startPublisherFixture, readPublisherLink } from '../scripts/publisher-fixture.mjs';
 import { lifecycleCases } from './lifecycle-cases.mjs';
 import { permissionCases } from './permission-cases.mjs';
 import { mailCases } from './mail-cases.mjs';
@@ -316,21 +318,32 @@ test('merge preservation, read-only secondaries, incompatible access rejection a
 
 test('browser setup and one-use invitations keep account roles and workspace boundaries', async () => {
   const originalUrl = process.env.DATABASE_URL;
-  const originalKey = process.env.RESOLVE_SETUP_KEY;
+  const originalEnvironment = { ...process.env };
+  const auth = await startAuthEmulator();
+  const publisher = await startPublisherFixture();
   await database().query('CREATE SCHEMA launch_synthetic');
   await closeDatabase();
   const launchUrl = new URL(originalUrl);
   launchUrl.searchParams.set('options', '-csearch_path=launch_synthetic');
   process.env.DATABASE_URL = launchUrl.href;
-  process.env.RESOLVE_SETUP_KEY = token();
+  Object.assign(process.env, auth.environment, { NEANDER_AUTH_FIRST_PUBLISHER_URL: publisher.url, APP_ORIGIN: 'http://127.0.0.1:3000' });
   try {
-    const { completeFirstSetup, firstSetupAvailable } = await import('../lib/auth.ts');
+    const { completeFirstSetup, firstSetupAvailable, requestFirstSetupLink } = await import('../lib/auth.ts');
     await migrate();
     assert.equal(await firstSetupAvailable(), true);
     const input = { workspace: 'first-support', business: 'First Support', name: 'Admin', email: 'admin@example.invalid', password: 'Synthetic admin password' };
-    await rejected(completeFirstSetup({ ...input, setup_key: token() }), 403);
+    await rejected(requestFirstSetupLink(input), 409);
+    publisher.setEmail(input.email);
+    const unrelated = 'other@example.invalid';
+    await requestFirstSetupLink({ email: unrelated });
+    assert.equal(await readPublisherLink(unrelated), undefined);
+    await requestFirstSetupLink(input);
+    const code = (await readPublisherLink(input.email))?.oobCode;
+    assert.ok(code);
+    await rejected(completeFirstSetup({ ...input, email: unrelated, code }), 403);
+    await rejected(completeFirstSetup({ ...input, code: 'invalid-link' }), 401);
     assert.equal((await database().query('SELECT count(*)::int count FROM businesses')).rows[0].count, 0);
-    const create = () => completeFirstSetup({ ...input, setup_key: process.env.RESOLVE_SETUP_KEY });
+    const create = () => completeFirstSetup({ ...input, code });
     const result = await Promise.allSettled([create(), create()]);
     assert.equal(result.filter(item => item.status === 'fulfilled').length, 1);
     assert.equal(result.find(item => item.status === 'rejected').reason.status, 409);
@@ -364,7 +377,8 @@ test('browser setup and one-use invitations keep account roles and workspace bou
   } finally {
     await closeDatabase();
     process.env.DATABASE_URL = originalUrl;
-    if (originalKey === undefined) delete process.env.RESOLVE_SETUP_KEY;
-    else process.env.RESOLVE_SETUP_KEY = originalKey;
+    await publisher.close();
+    await auth.close();
+    process.env = originalEnvironment;
   }
 });
