@@ -13,7 +13,7 @@ export async function browserSla({ browser, fixture, origin, runJob }) {
     await page.getByLabel('Business workspace').fill(fixture.users[role].workspace);
     await page.getByLabel('Email address').fill(fixture.users[role].email);
     await page.getByLabel('Password', { exact: true }).fill(fixture.password);
-    await Promise.all([page.waitForURL(origin + '/'), page.getByRole('button', { name: 'Sign in to Resolve' }).click()]);
+    await Promise.all([page.waitForURL(origin + '/'), page.getByRole('button', { name: 'Sign in', exact: true }).click()]);
     return page;
   };
   const save = async (page, operation, button) => {

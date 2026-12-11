@@ -17,7 +17,7 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     await page.getByLabel('Business workspace', { exact: true }).fill(fixture.users[key].workspace);
     await page.getByLabel('Email address', { exact: true }).fill(fixture.users[key].email);
     await page.getByLabel('Password', { exact: true }).fill(fixture.password);
-    await Promise.all([page.waitForURL(origin + '/'), page.getByRole('button', { name: 'Sign in to Resolve', exact: false }).click()]);
+    await Promise.all([page.waitForURL(origin + '/'), page.getByRole('button', { name: 'Sign in', exact: true }).click()]);
   }
   async function action(page, key, operation, data, expected = 200) {
     const response = await page.request.post(origin + '/api/actions/' + operation, { headers: { origin }, form: { actor_id: fixture.users[key].id, ...data } });
