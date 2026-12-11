@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { workspaceData } from '../lib/resolve.ts';
 import { channels, pageSizes, priorities, sorts, workspaceHref } from '../lib/workspace.ts';
 import { ticketStatuses } from '../lib/lifecycle.ts';
-import { ActionForm } from './forms';
+import { ActionForm, WorkspaceTitle } from './forms';
 import { WorkspaceTickets } from './workspace-tickets';
 import { Shell, SignIn, sessionToken, handlePageError } from './ui';
 
@@ -10,12 +10,13 @@ export const dynamic = 'force-dynamic';
 export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const session = await sessionToken();
   if (!session) return <SignIn />;
-  const { user, tickets, counts, groups, filters, views, total, page, pages, pageSize, assignees } = await workspaceData(session, await searchParams).catch(handlePageError);
+  const query = await searchParams;
+  const { user, tickets, counts, groups, filters, views, total, page, pages, pageSize, assignees } = await workspaceData(session, query).catch(handlePageError);
   const staff = user.role !== 'customer';
   const tabs = staff ? [['open', 'All open'], ['mine', 'Assigned to me'], ['unassigned', 'Unassigned'], ['resolved', 'Resolved'], ['all', 'All tickets']] : [['open', 'Open'], ['resolved', 'Resolved'], ['all', 'All tickets']];
   return <Shell user={user}>
     {staff && <p><Link href="/notifications">Your private mentions ↗</Link></p>}
-    <div className="page-heading"><div><p className="eyebrow">A fresh perspective on support</p><h1>{staff ? 'Your inbox. A little clearer.' : 'How can we help?'}</h1><p className="muted">{staff ? 'Keep the conversation moving. Every request starts here.' : 'Create a request, follow the conversation, and find your next step.'}</p></div><Link className="primary button" href="/tickets/new">＋ New ticket</Link></div>
+    <div className="page-heading"><div><p className="eyebrow">A fresh perspective on support</p><WorkspaceTitle afterSetup={query.setup === 'complete'}>{staff ? 'Your inbox. A little clearer.' : 'How can we help?'}</WorkspaceTitle><p className="muted">{staff ? 'Keep the conversation moving. Every request starts here.' : 'Create a request, follow the conversation, and find your next step.'}</p></div><Link className="primary button" href="/tickets/new">＋ New ticket</Link></div>
     <section className="stat-grid" aria-label="Ticket summary"><div className="stat-card"><span className="stat-icon mint">▤</span><p>Open tickets</p><strong>{counts.open}</strong><small>In your permitted group scope</small></div><div className="stat-card"><span className="stat-icon lilac">↗</span><p>{staff ? 'Assigned to you' : 'Resolved tickets'}</p><strong>{staff ? counts.mine : counts.resolved}</strong><small>{staff ? 'Conversations in your care' : 'A little more sorted'}</small></div><div className="stat-card"><span className="stat-icon sand">✓</span><p>{staff ? 'Resolved tickets' : 'Your workspace'}</p><strong className={staff ? '' : 'business-stat'}>{staff ? counts.resolved : user.business_name}</strong><small>{staff ? 'Progress worth celebrating' : 'Private to your business'}</small></div></section>
     <section className="panel workspace-controls" aria-label="Filter conversations">
       <form method="get" className="workspace-filters"><input type="hidden" name="queue" value={filters.queue} />

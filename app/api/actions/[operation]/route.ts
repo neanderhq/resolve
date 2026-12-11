@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { completeFirstSetup, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
+import { completeFirstSetup, requestFirstSetupLink, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
 import { issueInvitation, mutate, slaPolicyData } from '../../../../lib/resolve.ts';
 import { enableManagedAutomation } from '../../../../lib/managed-automation.ts';
 import { AppError, cookieOptions, SESSION_COOKIE, trustedAuthSource, validateOrigin } from '../../../../lib/security.ts';
@@ -33,7 +33,11 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       newSession = await signIn(input, trustedAuthSource(request.headers));
       if (typeof input.return_to === 'string' && /^\/tickets\/[a-f0-9-]{36}$/.test(input.return_to)) redirect = input.return_to;
     }
-    else if (operation === 'setup') { newSession = await completeFirstSetup(input); }
+    else if (operation === 'setup') { newSession = await completeFirstSetup(input); redirect = '/?setup=complete'; }
+    else if (operation === 'setup-link') {
+      await requestFirstSetupLink(input);
+      return NextResponse.json({ message: 'If this is the publisher’s email, you’ll receive a sign-in link.' }, { headers: { 'Cache-Control': 'no-store' } });
+    }
     else if (operation === 'invite') {
       const invitation = await issueInvitation(session, input);
       return NextResponse.json({ invitation }, { headers: { 'Cache-Control': 'no-store' } });

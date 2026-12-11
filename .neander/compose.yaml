@@ -14,7 +14,7 @@ secrets:
 x-neander:
   contract_version: 2
   managed_services:
-    web: [scheduling, email]
+    web: [auth, scheduling, email]
   functions:
     automation:
       source: lambda
@@ -37,22 +37,16 @@ x-neander:
       source: provisioned
       provider: Neon
     - service: web
-      name: DEMO_PASSWORD
-      required: true
-      source: generated
-      provider: null
-      generator: opaque-random
-    - service: web
       name: APP_ORIGIN
       required: true
       source: provisioned
       provider: Neander
       binding: public_origin
     - service: web
-      name: RESOLVE_SETUP_KEY
+      name: NEANDER_AUTH_FIRST_PUBLISHER_URL
       required: false
-      source: user
-      provider: null
+      source: provisioned
+      provider: IdentityPlatform
     - service: web
       name: RESOLVE_AUTOMATION_KEY
       required: true

@@ -5,8 +5,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
-export function ActionForm({ operation, children, className = '' }: { operation: string; children: ReactNode; className?: string }) {
+export function ActionForm({ operation, children, className = '', focusFeedback = false }: { operation: string; children: ReactNode; className?: string; focusFeedback?: boolean }) {
   const [pending, setPending] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
+  const feedback = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (focusFeedback && (error || message)) feedback.current?.focus(); }, [focusFeedback, error, message]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const input = new URLSearchParams();
@@ -25,7 +27,18 @@ export function ActionForm({ operation, children, className = '' }: { operation:
     } catch { setError('Could not reach Resolve. Check your connection and try again.'); }
     finally { setPending(false); }
   }
-  return <form onSubmit={submit} className={className} aria-busy={pending}><fieldset disabled={pending}>{children}</fieldset><div aria-live="polite">{pending && <p className="muted">Saving…</p>}{error && <p className="notice error" role="alert">{error}</p>}{message && <p className="notice success">{message}</p>}</div></form>;
+  return <form onSubmit={submit} className={className} aria-busy={pending}><fieldset disabled={pending}>{children}</fieldset><div ref={feedback} tabIndex={focusFeedback ? -1 : undefined} aria-live="polite">{pending && <p className="muted">Saving…</p>}{error && <p className="notice error" role="alert">{error}</p>}{message && <p className="notice success" role={focusFeedback ? "status" : undefined}>{message}</p>}</div></form>;
+}
+export function WorkspaceTitle({ children, afterSetup }: { children: string; afterSetup: boolean }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!afterSetup) return;
+    const url = new URL(location.href);
+    url.searchParams.delete("setup");
+    history.replaceState(null, "", url);
+    title.current?.focus();
+  }, [afterSetup]);
+  return <h1 ref={title} tabIndex={afterSetup ? -1 : undefined}>{children}</h1>;
 }
 export function ResetForm({ invitation = false }: { invitation?: boolean }) {
   const secret = useRef<HTMLInputElement>(null);

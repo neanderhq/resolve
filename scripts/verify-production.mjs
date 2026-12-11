@@ -35,8 +35,7 @@ try {
   process.env.RESOLVE_ISOLATED_TEST='1';
   await migrate();
   await closeDatabase();
-  const setupKey=randomBytes(32).toString('hex');
-  execFileSync('docker',['run','--detach','--name',name,'--network',network,'-e',`DATABASE_URL=postgres://postgres:${password}@${db}:5432/resolve_synthetic`,'-e',`APP_ORIGIN=${origin}`,'-e',`RESOLVE_SETUP_KEY=${setupKey}`,'--publish',`127.0.0.1:${port}:8080`,image],{stdio:'pipe'});
+  execFileSync('docker',['run','--detach','--name',name,'--network',network,'-e',`DATABASE_URL=postgres://postgres:${password}@${db}:5432/resolve_synthetic`,'-e',`APP_ORIGIN=${origin}`,'--publish',`127.0.0.1:${port}:8080`,image],{stdio:'pipe'});
   await waitReady(origin);
   execFileSync('docker',['exec',name,'node','scripts/migrate.mjs'],{stdio:'pipe'});
   const response=await fetch(origin+'/api/health');assert.deepEqual(await response.json(),{status:'ok'});
@@ -47,14 +46,17 @@ try {
   await setupPage.getByRole('link',{name:'Set up Resolve',exact:true}).press('Enter');
   await setupPage.getByRole('heading',{name:'Set up your support workspace',exact:true}).waitFor();
   const setupCard=setupPage.locator('[data-slot="card"]');
-  assert.equal(await setupCard.locator('[data-slot="label"]').count(),6);
-  assert.equal(await setupCard.locator('[data-slot="input"]').count(),6);
-  const setupInput=setupPage.getByLabel('Setup key',{exact:true});
-  assert.equal(await setupInput.getAttribute('type'),'password');
+  assert.equal(await setupCard.locator('[data-slot="label"]').count(),1);
+  assert.equal(await setupCard.locator('[data-slot="input"]').count(),1);
+  await setupPage.getByRole('button',{name:'Send sign-in link',exact:true}).waitFor();
+  await setupPage.goto(origin+'/setup?oobCode=visual-fixture');
+  const setupInput=setupPage.getByLabel('Business name',{exact:true});
   await setupInput.focus();
   await setupPage.keyboard.press('Tab');
-  assert.ok(await setupPage.getByLabel('Business name',{exact:true}).evaluate(input=>
+  assert.ok(await setupPage.getByLabel('Workspace ID',{exact:true}).evaluate(input=>
     input === document.activeElement && input.matches(':focus-visible') && getComputedStyle(input).boxShadow !== 'none'));
+  assert.equal(await setupCard.locator('[data-slot="label"]').count(),5);
+  assert.equal(await setupCard.locator('[data-slot="input"]').count(),5);
   await setupPage.evaluate(()=>document.fonts.ready);
   assert.ok(await setupCard.evaluate(card=>{const family=getComputedStyle(card).fontFamily;return family.includes('system-ui') && !family.includes('Inter');}));
   assert.ok(await setupPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
