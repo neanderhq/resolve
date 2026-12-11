@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
-import { createHash, randomUUID } from 'node:crypto';
+import crypto, { createHash, randomUUID } from 'node:crypto';
+import { registerHooks, syncBuiltinESMExports } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
 import { migrate } from '../scripts/migrate.mjs';
 import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
 import { database, transaction, closeDatabase } from '../lib/db.ts';
 import { signIn, signOut, requestRecovery, resetPassword, bootstrap, rateLimit, RECOVERY_TOKEN_PREFIX } from '../lib/auth.ts';
-import { digest, token } from '../lib/security.ts';
+import { digest, hashPassword, token, trustedAuthSource, verifyPassword } from '../lib/security.ts';
 import { workspaceData, ticketData, directory, issueInvitation } from '../lib/resolve.ts';
 import { mutate } from './ticket-actions.mjs';
 import { startAuthEmulator } from '../scripts/test-native-auth.mjs';
@@ -293,6 +294,310 @@ test('database-backed rate limits survive transactions and reset only after the 
   await transaction(client => client.query('UPDATE rate_limits SET resets_at=now()-interval \'1 second\' WHERE key=$1', [digest(key)]));
   await rateLimit(key, 2);
 });
+test('concurrent public password checks leave a hash slot available for password updates', async () => {
+  const { rows: [user] } = await database().query('SELECT password_hash FROM users WHERE id=$1', [fixture.users.otherAdmin.id]);
+  const wrongPassword = 'Wrong synthetic password';
+  const results = await Promise.allSettled([
+    verifyPassword(wrongPassword, user.password_hash, '192.0.2.1'),
+    verifyPassword(wrongPassword, user.password_hash, '192.0.2.1'),
+    hashPassword(fixture.password),
+    verifyPassword(fixture.password, user.password_hash, '192.0.2.2'),
+  ]);
+  for (const result of results) assert.equal(result.status, 'fulfilled');
+  assert.equal(results[0].value, false);
+  assert.equal(results[1].value, false);
+  assert.match(results[2].value, /^scrypt-v1\$/);
+  assert.equal(results[3].value, true);
+});
+test('authentication quotas preserve capacity for independent clients', async t => {
+  const source = ip => trustedAuthSource(new Headers({ 'client-ip': ip }), 'client-ip');
+  assert.equal(trustedAuthSource(new Headers({ 'client-ip': '192.0.2.1' }), ''), undefined);
+  assert.equal(source('192.0.2.1, 192.0.2.2'), 'unknown');
+  const limitedSource = source('192.0.2.1'), independentSource = source('192.0.2.2');
+  const loginInput = { ...fixture.users.otherAdmin, password: fixture.password };
+  const recoveryInput = fixture.users.individualTwo;
+  const limitedAccount = { ...fixture.users.admin, password: fixture.password };
+  const limitedToken = token();
+  const limitedRecoveryGroup = `recovery:recipient:${fixture.businesses.harbor}`;
+  const independentRecoveryGroup = `recovery:recipient:${fixture.businesses.cedar}`;
+  const exhausted = [
+    ['login:global', 500], ['recovery:global', 100], ['reset:global', 100],
+    [limitedRecoveryGroup, 100],
+    [`login:source:${limitedSource}`, 25], [`recovery:source:${limitedSource}`, 10], [`reset:source:${limitedSource}`, 10],
+    [`login:${limitedAccount.workspace}:${limitedAccount.email}`, 10],
+    [`recovery:${limitedAccount.workspace}:${limitedAccount.email}`, 3], [`reset:${digest(limitedToken)}`, 5],
+  ];
+  const exhaustedKeys = exhausted.map(([key]) => digest(key));
+  t.after(() => database().query('DELETE FROM rate_limits WHERE key=ANY($1)', [exhaustedKeys]));
+  await database().query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at)
+    VALUES($1,$2,$3,now()+interval '10 minutes')`, [digest(limitedToken), fixture.businesses.harbor, fixture.users.otherAgent.id]);
+  t.after(() => database().query('DELETE FROM recovery_tokens WHERE token_hash=$1', [digest(limitedToken)]));
+  for (const [key, limit] of exhausted) {
+    await database().query(`INSERT INTO rate_limits(key,count,resets_at) VALUES($1,$2,now()+interval '15 minutes')
+      ON CONFLICT(key) DO UPDATE SET count=EXCLUDED.count,resets_at=EXCLUDED.resets_at`, [digest(key), limit]);
+  }
+
+  const reservedKeys = ['login:verified', limitedRecoveryGroup, independentRecoveryGroup, 'reset:verified'].map(digest);
+  const readCapacity = async keys => (await database().query('SELECT key,count FROM rate_limits WHERE key=ANY($1) ORDER BY key', [keys])).rows;
+  const originalFetch = globalThis.fetch;
+  const { RESEND_API_KEY, EMAIL_FROM } = process.env;
+  process.env.RESEND_API_KEY = 'synthetic-non-live-key';
+  process.env.EMAIL_FROM = 'Resolve <support@example.invalid>';
+  const delivered = [];
+  globalThis.fetch = async (_url, options) => {
+    delivered.push(JSON.parse(options.body));
+    return Response.json({ id: randomUUID() });
+  };
+  try {
+    const invalidLogin = error => error.status === 401 && error.message === 'Workspace, email or password is incorrect.';
+    const nonexistent = { workspace: recoveryInput.workspace, email: 'unknown-quota@example.invalid' };
+    const unenrolledAccount = { workspace: recoveryInput.workspace, email: 'new@example.invalid' };
+    for (const account of [loginInput, fixture.users.individual, unenrolledAccount, nonexistent]) {
+      await assert.rejects(signIn({ ...account, password: 'Wrong synthetic password' }), invalidLogin);
+    }
+    const derived = [];
+    const realScrypt = crypto.scrypt;
+    const scrypt = t.mock.method(crypto, 'scrypt', (secret, ...args) => {
+      derived.push(secret);
+      return realScrypt(secret, ...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const denied = [limitedAccount, nonexistent].map(account => assert.rejects(
+        signIn({ ...account, password: 'Wrong exhausted fixture password' }), invalidLogin,
+      ));
+      const eligible = signIn(loginInput);
+      await Promise.all([...denied, eligible.then(session => assert.match(session, /^[a-f0-9]{64}$/))]);
+      assert.deepEqual(derived, [fixture.password]);
+    } finally {
+      scrypt.mock.restore();
+      syncBuiltinESMExports();
+    }
+    await requestRecovery(nonexistent);
+    const unissuedToken = token();
+    await rejected(resetPassword({ token: unissuedToken, password: fixture.password }), 429);
+    const unallocatedKeys = [
+      `login:${nonexistent.workspace}:${nonexistent.email}`,
+      `recovery:${nonexistent.workspace}:${nonexistent.email}`,
+      `reset:${digest(unissuedToken)}`,
+    ].map(digest);
+    assert.equal((await database().query('SELECT key FROM rate_limits WHERE key=ANY($1)', [unallocatedKeys])).rowCount, 0);
+
+    for (const recipient of [fixture.users.otherAdmin, fixture.users.otherAgent]) {
+      await requestRecovery(recipient, independentSource);
+    }
+    assert.equal(delivered.length, 0);
+    await requestRecovery(recoveryInput, independentSource);
+    assert.equal(delivered.length, 1);
+    const linkToken = delivered[0].text.match(/token=([a-f0-9]{64})/)[1];
+    const resetInput = { token: linkToken, password: fixture.password };
+    const protectedKeys = [...reservedKeys, ...[
+      `login:${loginInput.workspace}:${loginInput.email}`,
+      `recovery:${recoveryInput.workspace}:${recoveryInput.email}`,
+      `reset:${digest(linkToken)}`,
+    ].map(digest)];
+    const capacity = await readCapacity(protectedKeys);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await rejected(signIn(loginInput, limitedSource), 429);
+      await rejected(requestRecovery(recoveryInput, limitedSource), 429);
+      await rejected(resetPassword(resetInput, limitedSource), 429);
+    }
+    await assert.rejects(signIn(limitedAccount, independentSource), invalidLogin);
+    const deliveriesBeforeLimit = delivered.length;
+    const linksBeforeLimit = await database().query('SELECT token_hash FROM recovery_tokens WHERE user_id=$1', [limitedAccount.id]);
+    assert.deepEqual(await requestRecovery(limitedAccount, independentSource), await requestRecovery(nonexistent, independentSource));
+    assert.equal(delivered.length, deliveriesBeforeLimit);
+    assert.deepEqual((await database().query('SELECT token_hash FROM recovery_tokens WHERE user_id=$1', [limitedAccount.id])).rows, linksBeforeLimit.rows);
+    await rejected(resetPassword({ ...resetInput, token: limitedToken }, independentSource), 429);
+    assert.deepEqual(await readCapacity(protectedKeys), capacity);
+    const { rows: [user] } = await database().query('SELECT password_hash FROM users WHERE id=$1', [loginInput.id]);
+    const concurrent = await Promise.allSettled([
+      verifyPassword('Wrong synthetic password', user.password_hash, '192.0.2.3'),
+      verifyPassword('Wrong synthetic password', user.password_hash, '192.0.2.3'),
+      resetPassword(resetInput, independentSource),
+      signIn(loginInput, independentSource),
+    ]);
+    for (const result of concurrent) assert.equal(result.status, 'fulfilled');
+    assert.equal(concurrent[0].value, false);
+    assert.equal(concurrent[1].value, false);
+    const used = await database().query('SELECT used_at FROM recovery_tokens WHERE token_hash=$1', [RECOVERY_TOKEN_PREFIX + digest(linkToken)]);
+    assert.ok(used.rows[0].used_at);
+    const session = concurrent[3].value;
+    assert.equal((await workspaceData(session)).user.id, loginInput.id);
+
+    const independentLogins = await Promise.all([login('agent'), login('customer'), login('individualTwo')]);
+    assert.deepEqual(await Promise.all(independentLogins.map(async session => (await workspaceData(session)).user.id)),
+      [fixture.users.agent.id, fixture.users.customer.id, fixture.users.individualTwo.id]);
+
+    const providerEntered = Promise.withResolvers(), releaseProvider = Promise.withResolvers();
+    const sendMail = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      if (JSON.parse(options.body).to[0] === fixture.users.agent.email) {
+        providerEntered.resolve();
+        await releaseProvider.promise;
+      }
+      return sendMail(url, options);
+    };
+    const first = requestRecovery(fixture.users.agent);
+    try {
+      await Promise.race([providerEntered.promise, first.then(() => assert.fail('The first request did not reach the mail fixture'))]);
+      await requestRecovery(fixture.users.customer);
+      assert.equal(delivered.at(-1).to[0], fixture.users.customer.email);
+    } finally {
+      releaseProvider.resolve();
+      await first;
+    }
+    assert.equal(delivered.at(-1).to[0], fixture.users.agent.email);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (RESEND_API_KEY === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = RESEND_API_KEY;
+    if (EMAIL_FROM === undefined) delete process.env.EMAIL_FROM;
+    else process.env.EMAIL_FROM = EMAIL_FROM;
+  }
+});
+test('verification timeout and unmatched logins share a generic failure without charging the account', async t => {
+  const hooks=registerHooks({
+    resolve(specifier, context, next) { return next(specifier==='next/server'?'next/server.js':specifier,context); },
+  });
+  t.after(()=>hooks.deregister());
+  const {POST}=await import('../app/api/actions/[operation]/route.ts');
+  const {NextRequest}=await import('next/server.js');
+  const request=(account,secret='Wrong fictional password')=>POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/login',{
+    method:'POST',headers:{origin:process.env.APP_ORIGIN},
+    body:new URLSearchParams({workspace:account.workspace,email:account.email,password:secret}),
+  }),{params:Promise.resolve({operation:'login'})});
+  const started=Promise.withResolvers();
+  let completeHash;
+  const hash=t.mock.method(crypto,'scrypt',(...args)=>{
+    completeHash=args.at(-1);
+    started.resolve();
+  });
+  syncBuiltinESMExports();
+  const active=request(fixture.users.agent);
+  try {
+    await started.promise;
+    const account=fixture.users.customer;
+    const quotaKey=digest(`login:${account.workspace}:${account.email}`);
+    const quota=async ()=>(await database().query('SELECT count FROM rate_limits WHERE key=$1',[quotaKey])).rows;
+    const before=await quota();
+    const check=async (candidate,secret)=>{
+      const startedAt=performance.now();
+      const response=await request(candidate,secret);
+      return {status:response.status,body:await response.json(),cookie:response.headers.get('set-cookie'),elapsed:performance.now()-startedAt};
+    };
+    const [known,unknown]=await Promise.all([
+      check(account,fixture.password),
+      check({workspace:fixture.users.customer.workspace,email:'unmatched-timing@example.invalid'}),
+    ]);
+    assert.equal(known.status,401);
+    assert.deepEqual({status:known.status,body:known.body,cookie:known.cookie},
+      {status:unknown.status,body:unknown.body,cookie:unknown.cookie});
+    assert.equal(known.cookie,null);
+    assert.ok(Math.abs(known.elapsed-unknown.elapsed)<200);
+    assert.equal(hash.mock.callCount(),1);
+    assert.deepEqual(await quota(),before);
+  } finally {
+    completeHash?.(null,Buffer.alloc(64));
+    await active;
+    hash.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('an unmatched login leaves verification available for a valid login', async t => {
+  const hooks=registerHooks({
+    resolve(specifier, context, next) { return next(specifier==='next/server'?'next/server.js':specifier,context); },
+  });
+  t.after(()=>hooks.deregister());
+  const {POST}=await import('../app/api/actions/[operation]/route.ts');
+  const {NextRequest}=await import('next/server.js');
+  const loginRequest=(account,secret)=>POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/login',{
+    method:'POST',headers:{origin:process.env.APP_ORIGIN},
+    body:new URLSearchParams({workspace:account.workspace,email:account.email,password:secret}),
+  }),{params:Promise.resolve({operation:'login'})});
+  const valid=fixture.users.otherAdmin;
+  const blocker=fixture.users.agent;
+  const missingAccounts=Array.from({length:8},(_,i)=>({workspace:valid.workspace,email:`unmatched-verification-${i}@example.invalid`}));
+  const heldSecret='Held fictional password';
+  const fixtureSecret='Unmatched fixture password';
+  const db=database();
+  await db.query('DELETE FROM rate_limits WHERE key=ANY($1::text[])',[
+    ['login:global',`login:${valid.workspace}:${valid.email}`,`login:${blocker.workspace}:${blocker.email}`].map(digest),
+  ]);
+  const examined=Promise.withResolvers(),firstVerification=Promise.withResolvers();
+  let observed=0;
+  const query=db.query.bind(db);
+  t.mock.method(db,'query',(...args)=>{
+    const result=query(...args);
+    if(String(args[0]).startsWith('SELECT u.id,u.tenant_id,u.password_hash')&&missingAccounts.some(account=>account.email===args[1]?.[1])) {
+      return result.then(row=>{
+        if(++observed===missingAccounts.length)setImmediate(examined.resolve);
+        return row;
+      });
+    }
+    return result;
+  });
+  const scrypt=crypto.scrypt;
+  let finishVerification;
+  const pending=[];
+  const mockedHash=t.mock.method(crypto,'scrypt',(secret,...args)=>{
+    if(secret===heldSecret){
+      finishVerification=args.at(-1);
+      firstVerification.resolve();
+    } else if(secret===fixtureSecret)pending.push(args.at(-1));
+    else return scrypt(secret,...args);
+  });
+  syncBuiltinESMExports();
+  const active=loginRequest(blocker,heldSecret);
+  let unknown=[],eligible;
+  try {
+    await firstVerification.promise;
+    unknown=missingAccounts.map(account=>loginRequest(account,fixtureSecret));
+    await Promise.race([examined.promise,Promise.all(unknown).then(()=>assert.fail('Expected the unmatched login lookups'))]);
+    eligible=loginRequest(valid,fixture.password);
+    await setTimeout(40);
+    finishVerification(null,Buffer.alloc(64));
+    finishVerification=undefined;
+    const response=await eligible;
+    assert.equal(response.status,200,await response.clone().text());
+    assert.ok(response.headers.get('set-cookie'));
+    assert.ok((await Promise.all(unknown)).every(response=>response.status===401));
+    assert.deepEqual(pending,[]);
+  } finally {
+    finishVerification?.(null,Buffer.alloc(64));
+    for(const callback of pending)callback(null,Buffer.alloc(64));
+    await Promise.allSettled([active,eligible,...unknown]);
+    mockedHash.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('a password check that finishes after the sign-in deadline cannot start a session', {timeout:10000}, async t => {
+  const account=fixture.users.otherAdmin;
+  const db=database();
+  const {rows:[user]}=await db.query('SELECT password_hash FROM users WHERE id=$1',[account.id]);
+  const sessions=async()=> (await db.query('SELECT count(*)::int AS count FROM sessions WHERE user_id=$1',[account.id])).rows[0].count;
+  const before=await sessions();
+  const started=Promise.withResolvers();
+  const hash=t.mock.method(crypto,'scrypt',(_password,...args)=>started.resolve(args.at(-1)));
+  syncBuiltinESMExports();
+  let finish;
+  try {
+    await db.query('DELETE FROM rate_limits WHERE key=$1',[digest(`login:${account.workspace}:${account.email}`)]);
+    const rejectedLogin=assert.rejects(signIn({...account,password:fixture.password}),{status:401});
+    finish=await started.promise;
+    await rejectedLogin;
+    finish(null,Buffer.from(user.password_hash.split('$')[2],'hex'));
+    finish=undefined;
+    assert.equal(await sessions(),before);
+  } finally {
+    finish?.(null,Buffer.alloc(64));
+    hash.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 test('complete group, record, organization-grant and revocation matrix for reads and writes', async () => {
   await permissionCases(fixture, sessions);
 });

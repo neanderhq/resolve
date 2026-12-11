@@ -1,4 +1,5 @@
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
+import { isIP } from 'node:net';
 
 export class AppError extends Error {
   status: number;
@@ -30,27 +31,74 @@ export function password(value: unknown) {
   if (typeof value !== 'string' || value.length < 12 || value.length > 128) throw new AppError('Use a password of 12–128 characters.');
   return value;
 }
-let activeHashes = 0;
+let activePasswordWrites = 0;
+let verifyingPassword = false;
+const waitingVerifications = new Map<string | undefined, () => void>();
+const hashBusy = () => new AppError('Resolve is busy securing another sign-in. Please try again shortly.', 429);
+
+function startNextVerification() {
+  if (verifyingPassword || activePasswordWrites >= 2) return;
+  const next = waitingVerifications.entries().next().value;
+  if (!next) return;
+  const [source, start] = next;
+  waitingVerifications.delete(source);
+  verifyingPassword = true;
+  start();
+}
+
 async function derive(secret: string, salt: string): Promise<Buffer> {
-  if (activeHashes >= 2) throw new AppError('Resolve is busy securing another sign-in. Please try again shortly.', 429);
-  activeHashes++;
-  try {
-    return await new Promise<Buffer>((resolve, reject) => scrypt(secret, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }, (error, key) => error ? reject(error) : resolve(key)));
-  } finally { activeHashes--; }
+  return new Promise<Buffer>((resolve, reject) => scrypt(secret, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }, (error, key) => error ? reject(error) : resolve(key)));
 }
 export async function hashPassword(value: string) {
   password(value);
   const salt = randomBytes(16).toString('hex');
-  return `scrypt-v1$${salt}$${(await derive(value, salt)).toString('hex')}`;
+  if (activePasswordWrites + Number(verifyingPassword) >= 2) throw hashBusy();
+  activePasswordWrites++;
+  try {
+    return `scrypt-v1$${salt}$${(await derive(value, salt)).toString('hex')}`;
+  } finally {
+    activePasswordWrites--;
+    startNextVerification();
+  }
 }
-export async function verifyPassword(value: string, stored: string | null) {
-  const [version, salt, expected] = (stored || `scrypt-v1$${'0'.repeat(32)}$${'0'.repeat(128)}`).split('$');
-  if (version !== 'scrypt-v1' || !salt || !expected || expected.length !== 128) return false;
-  const actual = await derive(value, salt);
-  return timingSafeEqual(actual, Buffer.from(expected, 'hex')) && stored !== null;
+export async function verifyPassword(value: string, stored: string | null, allocation?: string, signal?: AbortSignal, admit?: () => Promise<boolean>) {
+  if (!stored) return false;
+  // All password checks share one slot and each allocation may queue one check.
+  if (signal?.aborted || waitingVerifications.has(allocation) || waitingVerifications.size >= 8) throw hashBusy();
+  return new Promise<boolean>((resolve, reject) => {
+    const abort = () => {
+      if (waitingVerifications.get(allocation) === start) waitingVerifications.delete(allocation);
+      reject(hashBusy());
+    };
+    const verify = async () => {
+      if ((admit && !await admit()) || signal?.aborted) return false;
+      const [version, salt, expected] = stored.split('$');
+      if (version !== 'scrypt-v1' || !salt || !/^[a-f0-9]{128}$/i.test(expected ?? '')) return false;
+      return timingSafeEqual(await derive(value, salt), Buffer.from(expected, 'hex'));
+    };
+    const start = () => {
+      void verify().then(resolve, reject).finally(() => {
+        signal?.removeEventListener('abort', abort);
+        verifyingPassword = false;
+        startNextVerification();
+      });
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    waitingVerifications.set(allocation, start);
+    startNextVerification();
+  });
 }
 export const token = () => randomBytes(32).toString('hex');
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+export function trustedAuthSource(headers: Headers, header = process.env.RESOLVE_TRUSTED_CLIENT_IP_HEADER) {
+  // Configure this only when the ingress overwrites the header with a single client IP.
+  if (!header) return undefined;
+  const value = headers.get(header)?.trim() ?? '';
+  if (value.includes('%')) return 'unknown';
+  const family = isIP(value);
+  if (family === 6) return new URL(`http://[${value}]`).hostname;
+  return family === 4 ? value : 'unknown';
+}
 export function validateOrigin(origin: string | null, expected = process.env.APP_ORIGIN) {
   if (!expected) throw new AppError('APP_ORIGIN is not configured. Ask the administrator to finish setup.', 503);
   let canonical: URL;

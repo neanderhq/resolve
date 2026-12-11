@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { registerHooks } from 'node:module';
 import { after, before, test } from 'node:test';
 import { POST as automationTick } from '../app/api/automation/tick/route.ts';
 import { requestRecovery, resetPassword, signIn } from '../lib/auth.ts';
@@ -21,7 +23,7 @@ const sends = new Map();
 const paths = [];
 const nextPage = 'syntheticpage0000001';
 let server, people, tenant, legacy, legacyTicket, legacyRoute, activeTicket, replyAddress;
-let holdNext, pendingPost, conflictNext, page, nextSend = { status: 'queued' };
+let holdNext, pendingPost, holdRecovery, conflictNext, page, nextSend = { status: 'queued' };
 const uses = {};
 const firstPayload = id => JSON.parse(sends.get('reply:' + id).payload);
 const mailQuery = async id => (await database().query('SELECT * FROM managed_mail_jobs WHERE id=$1', [id])).rows[0];
@@ -64,6 +66,7 @@ async function fixtureRequest(req, res) {
   }
   sends.set(key, { payload: body, posts: 1, receipt: nextSend });
   nextSend = { status: 'queued' };
+  if (holdRecovery && input.to.startsWith('busy-recovery-')) await holdRecovery();
   if (holdNext) {
     holdNext = false;
     pendingPost();
@@ -268,6 +271,157 @@ test('password reset uses the same receipt model and keeps rejected and expired 
   assert.equal(rejected.error_code, 'MessageRejected');
   assert.ok(rejected.used_at);
   await assert.rejects(resetPassword({ token: resetToken(rejected.id), password: 'Another fictional password' }), { status: 400 });
+});
+
+test('unmatched recovery requests leave managed delivery capacity for an eligible account', {timeout:10000}, async t => {
+  const hooks=registerHooks({
+    resolve(specifier, context, next) { return next(specifier==='next/server'?'next/server.js':specifier,context); },
+  });
+  t.after(()=>hooks.deregister());
+  const {POST}=await import('../app/api/actions/[operation]/route.ts');
+  const {NextRequest}=await import('next/server.js');
+  const scope=new AsyncLocalStorage();
+  const release=Promise.withResolvers(), started=Promise.withResolvers();
+  const db=database(), query=db.query.bind(db);
+  let pendingLookups=0;
+  t.mock.method(db,'query',(...args)=>{
+    if(scope.getStore()!=='unknown'||!String(args[0]).startsWith('SELECT u.id,u.tenant_id'))return query(...args);
+    if(++pendingLookups===8)started.resolve();
+    return release.promise.then(()=>query(...args));
+  });
+  const post=address=>POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/recover',{
+    method:'POST',headers:{origin:process.env.APP_ORIGIN},
+    body:new URLSearchParams({workspace:people.users.agent.workspace,email:address}),
+  }),{params:Promise.resolve({operation:'recover'})});
+  const unknown=Array.from({length:8},(_,i)=>scope.run('unknown',()=>post(`unmatched-mail-${i}@example.invalid`)));
+  try {
+    await Promise.race([started.promise,Promise.all(unknown).then(()=>assert.fail('Expected unmatched lookups to wait'))]);
+    const before=sends.size;
+    const eligible=await post(people.users.agent.email);
+    assert.equal(eligible.status,200,await eligible.clone().text());
+    assert.equal(sends.size,before+1);
+    release.resolve();
+    for(const response of await Promise.all(unknown)) {
+      assert.equal(response.status,200);
+      assert.deepEqual(await response.json(),await eligible.clone().json());
+    }
+    assert.equal(sends.size,before+1);
+  } finally {
+    release.resolve();
+    await Promise.allSettled(unknown);
+  }
+});
+
+test('overlapping recovery requests for one recipient leave connections free for sign-in',{timeout:10000},async t=>{
+  const hooks=registerHooks({
+    resolve(specifier,context,next){return next(specifier==='next/server'?'next/server.js':specifier,context);},
+  });
+  t.after(()=>hooks.deregister());
+  const {POST}=await import('../app/api/actions/[operation]/route.ts');
+  const {NextRequest}=await import('next/server.js');
+  const action=(operation,input)=>POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/'+operation,{
+    method:'POST',headers:{origin:process.env.APP_ORIGIN},body:new URLSearchParams(input),
+  }),{params:Promise.resolve({operation})});
+  const started=Promise.withResolvers(), release=Promise.withResolvers();
+  holdRecovery=()=>{started.resolve();return release.promise;};
+  const account=people.users.agent;
+  const target={workspace:account.workspace,email:'busy-recovery-single@example.invalid'};
+  await database().query("INSERT INTO users(id,tenant_id,name,email,role) VALUES($1,$2,'Recovery fixture',$3,'customer')",
+    [randomUUID(),account.tenant,target.email]);
+  const waiting=action('recover',target);
+  const active=[];
+  try {
+    await Promise.race([started.promise,waiting.then(()=>assert.fail('Expected a held recovery dispatch'))]);
+    for(let i=0;i<8;i++)active.push(action('recover',target));
+    const independent=people.users.otherAdmin;
+    const response=await action('login',{workspace:independent.workspace,email:independent.email,password:people.password});
+    assert.equal(response.status,200);
+    assert.ok(response.headers.get('set-cookie'));
+    for(const duplicate of await Promise.all(active))assert.equal(duplicate.status,200);
+  } finally {
+    holdRecovery=undefined;
+    release.resolve();
+    await Promise.allSettled([waiting,...active]);
+  }
+  assert.equal((await waiting).status,200);
+});
+
+test('busy managed recovery queues valid requests and preserves the normal response', {timeout:10000}, async t => {
+  const hooks=registerHooks({
+    resolve(specifier, context, next) { return next(specifier==='next/server'?'next/server.js':specifier,context); },
+  });
+  t.after(()=>hooks.deregister());
+  const {POST}=await import('../app/api/actions/[operation]/route.ts');
+  const {NextRequest}=await import('next/server.js');
+  const release=Promise.withResolvers(), started=Promise.withResolvers();
+  const db=database();
+  const addresses=Array.from({length:4},(_,i)=>`busy-recovery-${i}@example.invalid`);
+  const target=people.users.agent.workspace;
+  const {rows:[business]}=await db.query('SELECT id FROM businesses WHERE slug=$1',[target]);
+  for(const address of addresses){
+    await db.query("INSERT INTO users(id,tenant_id,name,email,role) VALUES($1,$2,'Recovery fixture',$3,'customer')",
+      [randomUUID(),business.id,address]);
+  }
+  let occupied=0;
+  holdRecovery=()=>{
+    if(++occupied===3)started.resolve();
+    return release.promise;
+  };
+  const post=address=>POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/recover',{
+    method:'POST',headers:{origin:process.env.APP_ORIGIN},
+    body:new URLSearchParams({workspace:target,email:address}),
+  }),{params:Promise.resolve({operation:'recover'})});
+  const waiting=addresses.slice(0,3).map(post);
+  try {
+    await Promise.race([started.promise,Promise.all(waiting).then(()=>assert.fail('Expected immediate dispatch slots to be occupied'))]);
+    const address=addresses[3];
+    const account=people.users.otherAdmin;
+    const login=await POST(new NextRequest(process.env.APP_ORIGIN+'/api/actions/login',{
+      method:'POST',headers:{origin:process.env.APP_ORIGIN},
+      body:new URLSearchParams({workspace:account.workspace,email:account.email,password:people.password}),
+    }),{params:Promise.resolve({operation:'login'})});
+    assert.equal(login.status,200,await login.clone().text());
+    assert.ok(login.headers.get('set-cookie'));
+    const [known,unknown]=await Promise.all([post(address),post('missing-busy-recovery@example.invalid')]);
+    assert.equal(known.status,200);
+    assert.equal(unknown.status,200);
+    assert.deepEqual(await known.json(),await unknown.json());
+    const {rows:[queued]}=await db.query('SELECT id,status FROM managed_mail_jobs WHERE recipient=$1',[address]);
+    assert.equal(queued?.status,'unconfirmed');
+    assert.equal(sends.has(queued.id),false);
+    release.resolve();
+    for(const response of await Promise.all(waiting))assert.equal(response.status,200);
+    await runManagedMail(business.id);
+    assert.equal(sends.has(queued.id),true);
+  } finally {
+    holdRecovery=undefined;
+    release.resolve();
+    await Promise.allSettled(waiting);
+  }
+});
+
+test('recovery is queued while the requester has a workspace read in progress', {timeout:10000}, async () => {
+  const db=database();
+  const account=people.users.agent;
+  const userId=randomUUID();
+  const address='recovery-during-workspace-read@example.invalid';
+  await db.query("INSERT INTO users(id,tenant_id,name,email,role) VALUES($1,$2,'Recovery reader',$3,'customer')",
+    [userId,account.tenant,address]);
+  const read=await db.connect();
+  try {
+    await read.query('BEGIN');
+    await read.query('SELECT id FROM users WHERE id=$1 FOR SHARE',[userId]);
+    await requestRecovery({workspace:account.workspace,email:address});
+    const {rows:[queued]}=await db.query('SELECT id,status FROM managed_mail_jobs WHERE recipient=$1',[address]);
+    assert.equal(queued?.status,'unconfirmed');
+    assert.equal(sends.has(queued.id),false);
+  } finally {
+    await read.query('ROLLBACK');
+    read.release();
+  }
+  await runManagedMail(account.tenant);
+  const {rows:[queued]}=await db.query('SELECT id FROM managed_mail_jobs WHERE recipient=$1',[address]);
+  assert.equal(sends.has(queued.id),true);
 });
 
 test('signed inbox advances empty pages, enforces route scope and sender authorization, and deduplicates replays', async () => {

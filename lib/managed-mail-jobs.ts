@@ -57,13 +57,17 @@ export async function processManagedMail(client: PoolClient, id: string, permitt
   }
 }
 
-export async function dispatchManagedRecovery(id: string, tenant: string) {
-  return transaction(async client => {
+export async function dispatchManagedRecovery(id: string, tenant: string, { waitForUser = true } = {}) {
+  await transaction(async client => {
+    const lock = waitForUser ? 'FOR UPDATE OF u' : 'FOR UPDATE OF u NOWAIT';
     const { rows:[record] } = await client.query(
-      'SELECT u.active,u.email,j.recipient,j.recovery_hash FROM managed_mail_jobs j JOIN recovery_tokens r ON r.token_hash=j.recovery_hash AND r.tenant_id=j.tenant_id JOIN users u ON u.id=r.user_id AND u.tenant_id=r.tenant_id WHERE j.id=$1 AND j.tenant_id=$2 FOR UPDATE OF u',
+      `SELECT u.active,u.email,j.recipient,j.recovery_hash FROM managed_mail_jobs j JOIN recovery_tokens r ON r.token_hash=j.recovery_hash AND r.tenant_id=j.tenant_id JOIN users u ON u.id=r.user_id AND u.tenant_id=r.tenant_id WHERE j.id=$1 AND j.tenant_id=$2 ${lock}`,
       [id,tenant]);
     if (!record) return;
     const {rowCount} = await client.query('SELECT 1 FROM recovery_tokens WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now()',[record.recovery_hash]);
     await processManagedMail(client,id,Boolean(record.active && record.email===record.recipient && rowCount));
+  }).catch((error: unknown) => {
+    if (!waitForUser && (error as { code?: string })?.code === '55P03') return;
+    throw error;
   });
 }

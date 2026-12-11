@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync,spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { randomUUID,randomBytes } from 'node:crypto';
+import { createHash,randomUUID,randomBytes } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
 import { freePort,waitReady } from './test-server.mjs';
@@ -85,7 +85,28 @@ try {
   assert.equal((await fetch(origin+'/api/actions/login',{method:'POST',body:new URLSearchParams()})).status,403);
   assert.equal((await fetch(origin+'/api/actions/login',{method:'POST',headers:{origin,'content-type':'application/json'},body:'{}'})).status,415);
   assert.equal((await post('login',{password:'x'.repeat(256001)})).status,413);
+  const exhaustedLogin = createHash('sha256').update('login:global').digest('hex');
+  await database().query("INSERT INTO rate_limits(key,count,resets_at) VALUES($1,500,now()+interval '15 minutes')",[exhaustedLogin]);
+  const rejectedLogins = await Promise.all(['admin@example.invalid','unknown-login@example.invalid'].map(email =>
+    post('login',{workspace:'synthetic-cedar',email,password:'wrong-password'})));
+  assert.deepEqual(rejectedLogins.map(response => response.status),[401,401]);
+  assert.deepEqual(await rejectedLogins[0].json(),await rejectedLogins[1].json());
   assert.equal((await post('login',{workspace:'synthetic-cedar',email:'admin@example.invalid',password:'wrong-password'})).status,401);
+  const adminLogin = fixture.users.admin;
+  const exhaustedAccount = createHash('sha256').update(`login:${adminLogin.workspace}:${adminLogin.email}`).digest('hex');
+  await database().query(`INSERT INTO rate_limits(key,count,resets_at) VALUES($1,10,now()+interval '15 minutes')
+    ON CONFLICT(key) DO UPDATE SET count=EXCLUDED.count,resets_at=EXCLUDED.resets_at`,[exhaustedAccount]);
+  const independent = fixture.users.customer;
+  const [blockedAccount, blockedUnknown, allowedLogin] = await Promise.all([
+    post('login',{workspace:adminLogin.workspace,email:adminLogin.email,password:'fixture denied'}),
+    post('login',{workspace:adminLogin.workspace,email:'unknown-login@example.invalid',password:'fixture denied'}),
+    post('login',{workspace:independent.workspace,email:independent.email,password:fixture.password}),
+  ]);
+  assert.equal(blockedAccount.status,401);
+  assert.equal(blockedUnknown.status,401);
+  assert.deepEqual(await blockedAccount.json(),await blockedUnknown.json());
+  assert.ok(allowedLogin.headers.get('set-cookie')?.includes('resolve_session='), 'An independent eligible login succeeds');
+  await database().query('DELETE FROM rate_limits WHERE key=$1',[exhaustedAccount]);
   assert.equal((await post('recover',{workspace:'synthetic-cedar',email:'admin@example.invalid'})).status,503);
   assert.equal((await post('create-ticket',{subject:'Unauthorized',body:'No access'})).status,401);
   const login=async(key)=>{
@@ -194,7 +215,6 @@ try {
       assert.ok(!(await page.content()).includes('SYNTHETIC-PRIVATE-STAFF-ONLY'));
       await page.getByRole('button',{name:'Reopen ticket',exact:false}).click();await page.getByRole('button',{name:'Resolve ticket',exact:false}).waitFor();
       const recoverySecret=randomBytes(32).toString('hex');
-      const {createHash}=await import('node:crypto');
       await database().query("INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+interval '30 minutes')",[createHash('sha256').update(recoverySecret).digest('hex'),fixture.businesses.cedar,fixture.users.customer.id]);
       await page.goto(origin+'/reset#token='+recoverySecret);
       await page.getByLabel('New password',{exact:true}).fill(fixture.password);
