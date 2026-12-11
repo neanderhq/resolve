@@ -175,12 +175,13 @@ export async function resetPassword(input: Record<string, unknown>, source?: str
 }
 export async function bootstrap(input: Record<string, unknown>, confirmPublisher?: (address: string) => Promise<void>) {
   const slug = workspace(input.workspace), name = text(input.business, 'Business name'), address = email(input.email), person = text(input.name, 'Your name');
-  const hashed = await hashPassword(password(input.password));
+  const proposedPassword = password(input.password);
   return transaction(async client => {
     await client.query('SELECT pg_advisory_xact_lock(74283201)');
     const existing = await client.query('SELECT id FROM businesses LIMIT 1');
     if (existing.rowCount) throw new AppError('Bootstrap is disabled because this database already contains a business. Existing accounts are preserved.', 409);
     if (confirmPublisher) await confirmPublisher(address);
+    const hashed = await hashPassword(proposedPassword);
     const tenant = randomUUID();
     await client.query('INSERT INTO businesses(id,slug,name) VALUES($1,$2,$3)', [tenant, slug, name]);
     const user = randomUUID();
