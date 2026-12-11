@@ -21,7 +21,7 @@ export default function SetupForm() {
   }, [code]);
   return <div ref={section}>
     {code ? <>
-    <ActionForm operation="setup" focusFeedback>
+    <ActionForm key="claim" operation="setup" focusFeedback>
       <input type="hidden" name="code" value={code} />
       <div className="account-field">
         <Label htmlFor="setup-business">Business name</Label>
@@ -46,7 +46,7 @@ export default function SetupForm() {
       <Button type="submit">Create workspace</Button>
     </ActionForm>
     <Button type="button" variant="link" onClick={() => setCode("")}>Request a new sign-in link</Button>
-    </> : <ActionForm operation="setup-link" focusFeedback>
+    </> : <ActionForm key="request" operation="setup-link" focusFeedback>
       <div className="account-field">
         <Label htmlFor="publisher-email">Email address</Label>
         <Input id="publisher-email" name="email" type="email" autoComplete="username" maxLength={254} required />
