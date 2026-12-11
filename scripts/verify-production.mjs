@@ -72,7 +72,7 @@ try {
   const page=await browser.newPage();const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(origin,{waitUntil:'load'});
-  assert.equal(await page.title(),project.name);await page.getByRole('heading',{name:'Welcome back.'}).waitFor();
+  assert.equal(await page.title(),project.name);await page.getByRole('heading',{name:'Welcome back'}).waitFor();
   const assets=await page.locator('script[src]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('src')));
   assert.ok(assets.some(s=>s.startsWith('/_next/static/')));
   for(const asset of assets){const r=await fetch(new URL(asset,origin));assert.equal(r.status,200);}
@@ -93,7 +93,7 @@ try {
     await page.getByLabel('Business workspace').fill(fixture.users[key].workspace);
     await page.getByLabel('Email address').fill(fixture.users[key].email);
     await page.getByLabel('Password',{exact:true}).fill(fixture.password);
-    await page.getByRole('button',{name:'Sign in to Resolve'}).click();
+    await page.getByRole('button',{name:'Sign in',exact:true}).click();
     await page.waitForURL(origin+'/');
   };
   await login('customer');

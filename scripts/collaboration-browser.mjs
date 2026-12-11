@@ -16,7 +16,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await current.getByLabel('Business workspace', { exact: true }).fill(fixture.users[key].workspace);
     await current.getByLabel('Email address', { exact: true }).fill(fixture.users[key].email);
     await current.getByLabel('Password', { exact: true }).fill(fixture.password);
-    await current.getByRole('button', { name: 'Sign in to Resolve', exact: false }).click();
+    await current.getByRole('button', { name: 'Sign in', exact: true }).click();
     await current.waitForURL(url.includes('return_to=') ? /\/tickets\/[a-f0-9-]+$/ : origin + '/');
   }
   async function create(subject) {
