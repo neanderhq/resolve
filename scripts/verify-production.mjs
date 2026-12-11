@@ -58,7 +58,7 @@ try {
   assert.equal(await setupCard.locator('[data-slot="label"]').count(),5);
   assert.equal(await setupCard.locator('[data-slot="input"]').count(),5);
   await setupPage.evaluate(()=>document.fonts.ready);
-  assert.ok(await setupCard.evaluate(card=>{const family=getComputedStyle(card).fontFamily;return family.includes('system-ui') && !family.includes('Inter');}));
+  assert.ok(await setupCard.evaluate(card=>{const family=getComputedStyle(card).fontFamily;return family.includes('Inter');}));
   assert.ok(await setupPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   const submit=setupPage.getByRole('button',{name:'Create workspace',exact:true});
   assert.equal(await submit.getAttribute('data-slot'),'button');
