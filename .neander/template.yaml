@@ -33,4 +33,4 @@ commands:
   test: [pnpm, run, test]
   verify: [pnpm, run, test:template]
 seed:
-  command: [pnpm, run, db:seed:template]
+  command: [pnpm, run, db:seed:template, --initial-publish]

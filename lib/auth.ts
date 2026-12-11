@@ -1,4 +1,4 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { database, transaction } from './db.ts';
 import { AppError, digest, email, hashPassword, password, text, token, verifyPassword, workspace } from './security.ts';
@@ -6,6 +6,7 @@ import { sendProviderMail } from './mail-provider.ts';
 import { passwordResetMail } from './mail-template.ts';
 import { managedMailAvailable } from './managed-email-api.ts';
 import { dispatchManagedRecovery, saveManagedMail } from './managed-mail-jobs.ts';
+import { sendPublisherLink, verifyPublisher } from './publisher.ts';
 
 export type Actor = { id: string; tenant_id: string; organization_id: string | null; name: string; email: string; role: 'admin' | 'manager' | 'agent' | 'customer'; business_name: string; slug: string };
 export const INVITATION_TOKEN_PREFIX = 'invitation:';
@@ -106,41 +107,44 @@ export async function resetPassword(input: Record<string, unknown>) {
     await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [tenant, user]);
   });
 }
-export async function bootstrap(input: Record<string, unknown>, authenticate = false) {
+export async function bootstrap(input: Record<string, unknown>, confirmPublisher?: (address: string) => Promise<void>) {
   const slug = workspace(input.workspace), name = text(input.business, 'Business name'), address = email(input.email), person = text(input.name, 'Your name');
   const hashed = await hashPassword(password(input.password));
   return transaction(async client => {
     await client.query('SELECT pg_advisory_xact_lock(74283201)');
     const existing = await client.query('SELECT id FROM businesses LIMIT 1');
     if (existing.rowCount) throw new AppError('Bootstrap is disabled because this database already contains a business. Existing accounts are preserved.', 409);
+    if (confirmPublisher) await confirmPublisher(address);
     const tenant = randomUUID();
     await client.query('INSERT INTO businesses(id,slug,name) VALUES($1,$2,$3)', [tenant, slug, name]);
     const user = randomUUID();
     await client.query(`INSERT INTO users(id,tenant_id,email,name,role,password_hash) VALUES($1,$2,$3,$4,'admin',$5)`, [user, tenant, address, person, hashed]);
-    return authenticate ? startSession(client, tenant, user) : undefined;
+    return confirmPublisher ? startSession(client, tenant, user) : undefined;
   });
 }
 
-function setupKey() {
-  const value = process.env.RESOLVE_SETUP_KEY;
-  return value && value.length >= 32 && value.length <= 128 ? value : null;
-}
-
 export async function firstSetupAvailable() {
-  if (!setupKey() || !process.env.DATABASE_URL) return false;
+  if (!process.env.DATABASE_URL) return false;
   const result = await database().query('SELECT 1 FROM businesses LIMIT 1');
   return !result.rowCount;
 }
 
+export async function requestFirstSetupLink(input: Record<string, unknown>) {
+  const address = email(input.email);
+  await rateLimit('setup-link:global', 100);
+  await rateLimit(`setup-link:${address}`, 5);
+  if (!await firstSetupAvailable()) throw new AppError('This app already has a workspace. Sign in to continue.', 409);
+  if (!process.env.APP_ORIGIN) throw new AppError('Publish in Neander before setting up Resolve.', 503);
+  await sendPublisherLink(address, process.env.APP_ORIGIN);
+}
+
 export async function completeFirstSetup(input: Record<string, unknown>) {
-  await rateLimit('setup:global', 10);
-  const expected = setupKey();
-  const provided = input.setup_key;
-  if (!expected) throw new AppError('Ask your project owner to configure the Resolve setup key.', 503);
-  if (typeof provided !== 'string' || provided.length > 128 ||
-      !timingSafeEqual(Buffer.from(digest(provided), 'hex'), Buffer.from(digest(expected), 'hex'))) {
-    throw new AppError('Enter the setup key assigned by your project owner.', 403);
+  const address = email(input.email);
+  await rateLimit('setup:global', 100);
+  await rateLimit(`setup:${address}`, 8);
+  if (typeof input.code !== 'string' || !input.code || input.code.length > 2048) {
+    throw new AppError('Open the sign-in link sent to your email.', 401);
   }
-  // The existing bootstrap transaction owns the single-business creation guard.
-  return bootstrap(input, true);
+  const code = input.code;
+  return bootstrap(input, (verifiedAddress) => verifyPublisher(verifiedAddress, code));
 }

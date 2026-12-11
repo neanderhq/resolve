@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 
@@ -60,44 +60,83 @@ const ready = await app('/ready');
 assert.equal(await ready.text(), '');
 assert.equal(ready.headers.has('set-cookie'), false);
 
-const password = process.env.NEANDER_CERTIFICATION_DEMO_PASSWORD;
-assert.ok(password, 'Require the disposable seed admin credential');
-const workspace = 'juniper-support';
-const hex = createHash('sha256').update('resolve-template-v1:user:admin').digest('hex');
-const adminId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+const password = `Resolve-${randomUUID()}`;
+const workspace = 'resolve-staging';
 const action = (name, form = {}, options = {}) => app(`/api/actions/${name}`, { method: 'POST', form, ...options });
-const adminCookie = session(await action('login', { workspace, email: 'admin@example.invalid', password }));
+const seen = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
+await action('setup-link', { email: inbox });
+const deadline = Date.now() + 150_000;
+let code;
+while (!code && Date.now() < deadline) {
+  for (const listed of (await mailbox('/messages'))['hydra:member']) {
+    if (seen.has(listed.id)) continue;
+    const message = await mailbox(`/messages/${encodeURIComponent(listed.id)}`);
+    seen.add(listed.id);
+    if (!message.to.some(item => item.address === inbox)) continue;
+    for (const raw of message.text?.match(/https:\/\/[^\s<>]+/g) || []) {
+      const url = URL.parse(raw);
+      const link = url && URL.parse(url.searchParams.get('link') ?? raw);
+      const next = link && URL.parse(link.searchParams.get('continueUrl') ?? '');
+      if (next?.origin !== origin.origin || next.pathname !== '/setup') continue;
+      code = link.searchParams.get('oobCode');
+      if (code) break;
+    }
+    if (code) break;
+  }
+  if (!code) await pause(3_000);
+}
+assert.ok(code, 'The verified publisher receives the staging sign-in link');
+cookie = session(await action('setup', {
+  workspace, business: 'Fictional Resolve staging', name: 'Fictional support administrator',
+  email: inbox, password, code,
+}));
+await action('logout');
+const adminCookie = session(await action('login', { workspace, email: inbox, password }, { anonymous: true }));
 cookie = adminCookie;
 
 let ticketId;
 let messageId;
 try {
-  const schedule = await (await action('enable-schedule')).json();
-  assert.match(schedule.message, /scheduled sla checks enabled/i);
+  const customerEmail = 'fictional-resolve-customer@example.invalid';
   const customerPassword = `Resolve-${randomUUID()}`;
-  await action('contact', { name: 'Fictional Resolve user', email: inbox, role: 'customer', password: customerPassword });
-  cookie = session(await action('login', { workspace, email: inbox, password: customerPassword }, { anonymous: true }));
+  await action('contact', { name: 'Fictional Resolve customer', email: customerEmail, role: 'customer', password: customerPassword });
+  await action('sla-policy', {
+    name: 'Fictional staging service target', priority: '*', response_minutes: '1', resolution_minutes: '2',
+    timezone: 'UTC', weekly: JSON.stringify(Array.from({length:7}, () => [[0,1440]])),
+    holidays: '[]', enabled: 'yes', escalation_priority: 'urgent',
+  });
+  const customer = session(await action('login', { workspace, email: customerEmail, password: customerPassword }, { anonymous: true }));
+  cookie = customer;
   const subject = `Fictional service request ${randomUUID()}`;
   const created = await (await action('create-ticket', { subject, body: 'Fictional equipment report' })).json();
   assert.match(created.redirect, /^\/tickets\/[a-f0-9-]{36}$/);
   ticketId = created.redirect.split('/').at(-1);
   await action('logout');
+
   cookie = adminCookie;
   const saved = await (await app(created.redirect)).text();
   assert.ok(saved.includes(subject), 'Staff can read the stored customer ticket');
-  const version = saved.match(/name="version"[^>]*value="(\d+)"/)?.[1];
-  assert.ok(version, 'The ticket page exposes its current edit version');
-  const body = 'Fictional Resolve reply from the staging smoke check.';
-  await action('reply', { ticket_id: ticketId, actor_id: adminId, version, submission_id: randomUUID(), body });
-  messageId = await waitForMail(new RegExp(subject), `/tickets/${ticketId}`, 430_000);
+  const schedule = await (await action('enable-schedule')).json();
+  assert.match(schedule.message, /scheduled sla checks enabled/i);
+  await action('recover', { workspace, email: inbox }, { anonymous: true });
+  messageId = await waitForMail(/reset|password/i, '/reset#token=');
+
+  const deadline = Date.now() + 430_000;
+  let escalated = false;
+  while (!escalated && Date.now() < deadline) {
+    escalated = (await (await app(created.redirect)).text()).includes('SLA breach raised priority to urgent.');
+    if (!escalated) await pause(5_000);
+  }
+  assert.ok(escalated, 'The scheduled function applies the configured escalation after an SLA breach');
 } finally {
   cookie = adminCookie;
   await action('logout');
 }
 
 await writeFile(process.argv[2], JSON.stringify({
+  auth: { status: 'passed', reference: `workspace:${workspace}` },
   database: { status: 'passed', reference: `ticket:${ticketId}` },
   email: { status: 'passed', reference: `message:${messageId}` },
-  scheduling: { status: 'passed', reference: `scheduled-reply:${messageId}` },
-  functions: { status: 'passed', reference: `resolve-automation-delivery:${messageId}` },
+  scheduling: { status: 'passed', reference: `scheduled-sla:${ticketId}` },
+  functions: { status: 'passed', reference: `resolve-sla-escalation:${ticketId}` },
 }));
