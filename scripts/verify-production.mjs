@@ -58,7 +58,7 @@ try {
   assert.equal(await setupCard.locator('[data-slot="label"]').count(),5);
   assert.equal(await setupCard.locator('[data-slot="input"]').count(),5);
   await setupPage.evaluate(()=>document.fonts.ready);
-  assert.ok(await setupCard.evaluate(card=>{const family=getComputedStyle(card).fontFamily;return family.includes('system-ui') && !family.includes('Inter');}));
+  assert.ok(await setupCard.evaluate(card=>{const family=getComputedStyle(card).fontFamily;return family.includes('Inter');}));
   assert.ok(await setupPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   const submit=setupPage.getByRole('button',{name:'Create workspace',exact:true});
   assert.equal(await submit.getAttribute('data-slot'),'button');
@@ -252,7 +252,7 @@ try {
       await invitePage.keyboard.press('Enter');
       await invitePage.waitForURL(origin+'/login?reset=done');
       await invitePage.close();
-      console.log('PASS: built-image shared setup and invitation controls, system font, 375px layout, keyboard focus, masked invite link and invite redemption.');
+      console.log('PASS: built-image shared setup and invitation controls, Inter font, 375px layout, keyboard focus, masked invite link and invite redemption.');
       assert.deepEqual(errors,[]);
       console.log('PASS: built-container health/404/static assets, real Postgres sign-in/intake/replies/notes/resolve/reopen, server isolation, origin checks, session revocation, restart persistence and responsive Chromium smoke. Email delivery simulated separately; no live provider, managed preview or actual phone certified.');
     }
