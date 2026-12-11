@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp,readFile,writeFile,mkdir,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,16 +16,25 @@ import { attachmentFixtures } from '../tests/attachment-fixtures.mjs';
 const exec=promisify(execFile);
 async function json(response,status=200){assert.equal(response.status(),status,await response.text());return status>=400?undefined:response.json();}
 async function main(){
- const image=process.env.NEANDER_TEMPLATE_IMAGE,database=process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL,password=process.env.DEMO_PASSWORD;
- assert.ok(image&&database&&password);assert.ok(['127.0.0.1','localhost'].includes(new URL(database).hostname),'Use a disposable loopback DB.');
+ const image = process.env.NEANDER_TEMPLATE_IMAGE;
+ const database = process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL;
+ assert.ok(image && database, 'Use a built image and explicitly disposable database');
+ assert.ok(['127.0.0.1', 'localhost'].includes(new URL(database).hostname), 'Use a disposable loopback DB.');
+ const password = process.env.DEMO_PASSWORD ?? randomBytes(24).toString('hex');
  await exec('pnpm',['exec','playwright','install','--with-deps','chromium'],{timeout:300000,maxBuffer:4*1024*1024});
  const directory=await mkdtemp(join(tmpdir(),'resolve-template-')),name='resolve-template-'+randomUUID().slice(0,12),contexts=[];
  const db=new Client({connectionString:database});await db.connect();
  const hostPort=Number(new URL(process.env.NEANDER_TEMPLATE_TEST_ORIGIN||'http://127.0.0.1:8080').port||8080);
  let port=hostPort,browser,proxy,started=false;
  async function ready(){if(process.platform!=='linux')port=Number((await exec('docker',['port',name,'8080/tcp'])).stdout.trim().split(':').at(-1));for(let n=0;n<120;n++){try{if((await fetch(`http://127.0.0.1:${port}/api/health`)).ok)return;}catch{}await delay(500);}throw new Error('Resolve image did not become ready.');}
- async function seed(){await exec('pnpm',['db:seed:template'],{env:{...process.env,DATABASE_URL:database},timeout:120000});}
+ async function seed() {
+   await exec('pnpm', ['db:seed:template'], {
+     env: { ...process.env, DATABASE_URL: database, DEMO_PASSWORD: password },
+     timeout: 120000,
+   });
+ }
  try{
+  await seed();
   const key=join(directory,'key.pem'),cert=join(directory,'cert.pem');await exec('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1,DNS:localhost'],{timeout:30000});
   // Transparent TLS terminator preserves the shipped secure session cookie.
   proxy=https.createServer({key:await readFile(key),cert:await readFile(cert)},(incoming,outgoing)=>{const forwarded=http.request({hostname:'127.0.0.1',port,path:incoming.url,method:incoming.method,headers:incoming.headers},response=>{outgoing.writeHead(response.statusCode||502,response.headers);response.pipe(outgoing);});forwarded.on('error',()=>{if(!outgoing.headersSent)outgoing.writeHead(502);outgoing.end('Upstream unavailable');});incoming.pipe(forwarded);});
