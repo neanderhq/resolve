@@ -3,11 +3,13 @@ import { test, before, after } from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
+import { NextRequest } from 'next/server.js';
+import { POST as submitAction } from '../app/api/actions/[operation]/route.ts';
 import { migrate } from '../scripts/migrate.mjs';
 import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
 import { database, transaction, closeDatabase } from '../lib/db.ts';
 import { signIn, signOut, requestRecovery, resetPassword, bootstrap, rateLimit, RECOVERY_TOKEN_PREFIX } from '../lib/auth.ts';
-import { digest, token } from '../lib/security.ts';
+import { digest, SESSION_COOKIE, token } from '../lib/security.ts';
 import { workspaceData, ticketData, directory, issueInvitation } from '../lib/resolve.ts';
 import { mutate } from './ticket-actions.mjs';
 import { startAuthEmulator } from '../scripts/test-native-auth.mjs';
@@ -320,7 +322,8 @@ test('browser setup and one-use invitations keep account roles and workspace bou
   const originalUrl = process.env.DATABASE_URL;
   const originalEnvironment = { ...process.env };
   const auth = await startAuthEmulator();
-  const publisher = await startPublisherFixture();
+  let beforePublisherReply;
+  const publisher = await startPublisherFixture(() => beforePublisherReply?.());
   await database().query('CREATE SCHEMA launch_synthetic');
   await closeDatabase();
   const launchUrl = new URL(originalUrl);
@@ -343,19 +346,63 @@ test('browser setup and one-use invitations keep account roles and workspace bou
     await rejected(completeFirstSetup({ ...input, email: unrelated, code }), 403);
     await rejected(completeFirstSetup({ ...input, code: 'invalid-link' }), 401);
     assert.equal((await database().query('SELECT count(*)::int count FROM businesses')).rows[0].count, 0);
-    const create = () => completeFirstSetup({ ...input, code });
-    const result = await Promise.allSettled([create(), create()]);
-    assert.equal(result.filter(item => item.status === 'fulfilled').length, 1);
-    assert.equal(result.find(item => item.status === 'rejected').reason.status, 409);
-    const session = result.find(item => item.status === 'fulfilled').value;
-    assert.equal((await workspaceData(session)).user.role, 'admin');
+    await auth.auth.createUser({ email: input.email, emailVerified: true });
+    await requestFirstSetupLink(input);
+    const secondCode = (await readPublisherLink(input.email, code))?.oobCode;
+    assert.ok(secondCode);
+    const create = (workspace, claimCode) => submitAction(new NextRequest(`${process.env.APP_ORIGIN}/api/actions/setup`, {
+      method: 'POST', headers: { origin: process.env.APP_ORIGIN },
+      body: new URLSearchParams({ ...input, workspace, code: claimCode }),
+    }), { params: Promise.resolve({ operation: 'setup' }) });
+
+    const arrivals = [Promise.withResolvers(), Promise.withResolvers()];
+    const release = Promise.withResolvers();
+    let providerRequests = 0;
+    beforePublisherReply = () => {
+      arrivals[providerRequests++]?.resolve();
+      return release.promise;
+    };
+    const claims = [];
+    const waitAtProvider = (claim, arrival) => Promise.race([
+      arrival.promise,
+      claim.then(response => assert.fail(`Setup returned ${response.status} before reaching publisher verification.`)),
+    ]);
+    try {
+      claims.push(create(input.workspace, code));
+      await waitAtProvider(claims[0], arrivals[0]);
+      const pool = database();
+      assert.equal(pool.totalCount - pool.idleCount, 0, 'Waiting publisher verification must release the application connection.');
+      const { rows: [lock] } = await pool.query(`SELECT EXISTS (SELECT 1 FROM pg_locks
+        WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+        AND classid=0 AND objid=74283201 AND objsubid=1 AND granted) AS held`);
+      assert.equal(lock.held, false, 'Waiting publisher verification must leave the bootstrap lock free.');
+      claims.push(create('second-support', secondCode));
+      await waitAtProvider(claims[1], arrivals[1]);
+    } finally {
+      release.resolve();
+      await Promise.allSettled(claims);
+    }
+    const result = await Promise.all(claims);
+    assert.deepEqual(result.map(response => response.status).sort(), [200, 409]);
+    const { rows: [counts] } = await database().query(`SELECT
+      (SELECT count(*)::int FROM businesses) AS businesses,
+      (SELECT count(*)::int FROM users WHERE role='admin') AS admins,
+      (SELECT count(*)::int FROM sessions) AS sessions`);
+    assert.deepEqual(counts, { businesses: 1, admins: 1, sessions: 1 });
+    const winner = result.find(response => response.status === 200);
+    const session = winner.cookies.get(SESSION_COOKIE)?.value;
+    assert.ok(session);
+    const { user: administrator } = await workspaceData(session);
+    assert.equal(administrator.role, 'admin');
     assert.equal(await firstSetupAvailable(), false);
+    assert.equal((await create('another-support', code)).status, 409);
+    assert.equal(providerRequests, 2, 'Completed setup must reject claims before contacting the publisher.');
     await mutate(session, 'contact', { name: 'Support Agent', email: 'agent@example.invalid', role: 'agent' });
     const recipient = (await directory(session)).contacts.find(person => person.role === 'agent');
     assert.equal(recipient.can_invite, true);
     await rejected(issueInvitation(undefined, { user_id: recipient.id }), 401);
     const legacy = token(), managedRecovery = token();
-    const tenant = (await workspaceData(session)).user.tenant_id;
+    const tenant = administrator.tenant_id;
     await database().query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at)
       VALUES($1,$3,$4,now()+interval '30 minutes'),($2,$3,$4,now()+interval '30 minutes')`,
     [digest(legacy),digest(managedRecovery),tenant,recipient.id]);
@@ -369,7 +416,7 @@ test('browser setup and one-use invitations keep account roles and workspace bou
     await rejected(resetPassword({ token: oldLink, password: nextPassword }), 400);
     await resetPassword({ token: currentLink, password: nextPassword });
     await rejected(resetPassword({ token: currentLink, password: nextPassword }), 400);
-    const agent = await signIn({ workspace: input.workspace, email: recipient.email, password: nextPassword });
+    const agent = await signIn({ workspace: administrator.slug, email: recipient.email, password: nextPassword });
     assert.equal((await workspaceData(agent)).user.role, 'agent');
     assert.equal((await directory(session)).contacts.find(person => person.id === recipient.id).can_invite, false);
     await rejected(issueInvitation(agent, { user_id: recipient.id }), 403);

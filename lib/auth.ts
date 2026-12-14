@@ -107,14 +107,19 @@ export async function resetPassword(input: Record<string, unknown>) {
     await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [tenant, user]);
   });
 }
+const bootstrapClosed = () => new AppError('Bootstrap is disabled because this database already contains a business. Existing accounts are preserved.', 409);
+
 export async function bootstrap(input: Record<string, unknown>, confirmPublisher?: (address: string) => Promise<void>) {
   const slug = workspace(input.workspace), name = text(input.business, 'Business name'), address = email(input.email), person = text(input.name, 'Your name');
   const hashed = await hashPassword(password(input.password));
+  if (confirmPublisher) {
+    if (!await firstSetupAvailable()) throw bootstrapClosed();
+    await confirmPublisher(address);
+  }
   return transaction(async client => {
     await client.query('SELECT pg_advisory_xact_lock(74283201)');
     const existing = await client.query('SELECT id FROM businesses LIMIT 1');
-    if (existing.rowCount) throw new AppError('Bootstrap is disabled because this database already contains a business. Existing accounts are preserved.', 409);
-    if (confirmPublisher) await confirmPublisher(address);
+    if (existing.rowCount) throw bootstrapClosed();
     const tenant = randomUUID();
     await client.query('INSERT INTO businesses(id,slug,name) VALUES($1,$2,$3)', [tenant, slug, name]);
     const user = randomUUID();
