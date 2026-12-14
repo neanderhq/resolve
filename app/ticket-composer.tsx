@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { composerLogoutGeneration, onComposerLogout, onComposerRecoveryChange, readCurrentComposerRecovery, recoverComposer, type ComposerInput } from '../lib/composer-recovery.ts';
+import { composerLocalLogoutGeneration, composerLogoutGeneration, onComposerLogout, onComposerRecoveryChange, readCurrentComposerRecovery, recoverComposer, type ComposerInput } from '../lib/composer-recovery.ts';
 
 class RequestError extends Error {}
 type Draft = { body: string; version: number; base_version: number; mentions: string[] };
@@ -16,24 +16,32 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
   const redirecting = useRef(false);
   const signedOut = useRef(false);
   const logoutGeneration = useRef<string | null | undefined>(undefined);
+  const localLogoutGeneration = useRef<string | null | undefined>(undefined);
   const [cleared, setCleared] = useState(false);
   const storageKey = `resolve:composer:${actorId}:${ticketId}:${kind}`;
   const clearAfterLogout = useCallback(() => {
     signedOut.current = true;
     submission.current = saveAttempt.current = null;
+    try { window.sessionStorage.removeItem(storageKey); } catch { /* The generation still invalidates recovery. */ }
     setBody(''); setMentions([]); setNotice(''); setCleared(true);
-  }, []);
+  }, [storageKey]);
   const checkLogout = useCallback((current: string | null | undefined) => {
     if (!signedOut.current && current !== undefined && logoutGeneration.current !== undefined && current !== logoutGeneration.current) {
       clearAfterLogout();
     }
     return signedOut.current;
   }, [clearAfterLogout]);
+  const checkLocalLogout = useCallback(() => {
+    const current = composerLocalLogoutGeneration(actorId);
+    if (!signedOut.current && current !== undefined && localLogoutGeneration.current !== undefined && current !== localLogoutGeneration.current) {
+      clearAfterLogout();
+    }
+    return signedOut.current;
+  }, [actorId, clearAfterLogout]);
   function persist(currentBody = body, currentMentions = mentions) {
-    const current = composerLogoutGeneration(actorId);
-    if (checkLogout(current)) return false;
+    if (checkLocalLogout()) return false;
     setRecoveryState({ mode: submission.current ? 'sending' : saveAttempt.current ? 'saving' : 'draft', baseVersion: baseVersion.current });
-    if (current !== undefined && logoutGeneration.current !== undefined) {
+    if (composerLocalLogoutGeneration(actorId) !== undefined && logoutGeneration.current !== undefined) {
       try {
         window.sessionStorage.setItem(storageKey, JSON.stringify({ body: currentBody, mentions: currentMentions, baseVersion: baseVersion.current, draftVersion: draftVersion.current, submission: submission.current, saveAttempt: saveAttempt.current, logoutGeneration: logoutGeneration.current }));
         return true;
@@ -43,14 +51,17 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
     return false;
   }
   useEffect(() => {
-    logoutGeneration.current = composerLogoutGeneration(actorId);
+    let active = true;
+    localLogoutGeneration.current = composerLocalLogoutGeneration(actorId);
     const stopListening = onComposerLogout(actorId, clearAfterLogout);
-    const stopChecking = onComposerRecoveryChange(changedActorId => {
-      if (!changedActorId || changedActorId === actorId) checkLogout(composerLogoutGeneration(actorId));
+    const stopChecking = onComposerRecoveryChange(async changedActorId => {
+      if ((changedActorId && changedActorId !== actorId) || checkLocalLogout()) return;
+      const current = await composerLogoutGeneration(actorId);
+      if (active) checkLogout(current);
     });
-    const timeout = window.setTimeout(() => {
-      const current = composerLogoutGeneration(actorId);
-      if (checkLogout(current)) return;
+    async function restore() {
+      const current = await composerLogoutGeneration(actorId);
+      if (!active || checkLocalLogout() || checkLogout(current)) return;
       try {
         if (current === undefined) {
           setNotice('Device recovery is unavailable. Account drafts still work.');
@@ -66,14 +77,15 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
         }
       } catch { setNotice('Device recovery is unavailable. Account drafts still work.'); }
       finally { setReady(true); }
-    }, 0);
-    return () => { window.clearTimeout(timeout); stopListening(); stopChecking(); };
-  }, [storageKey, ticketId, actorId, kind, checkLogout, clearAfterLogout]);
+    }
+    void restore();
+    return () => { active = false; stopListening(); stopChecking(); };
+  }, [storageKey, ticketId, actorId, kind, checkLocalLogout, checkLogout, clearAfterLogout]);
   async function request(operation: string, input: Record<string, string>) {
-    if (checkLogout(composerLogoutGeneration(actorId))) throw new RequestError('Please sign in to continue.');
+    if (checkLocalLogout() || checkLogout(await composerLogoutGeneration(actorId))) throw new RequestError('Please sign in to continue.');
     const response = await fetch(`/api/actions/${operation}`, { method: 'POST', body: new URLSearchParams(input) });
     const result = await response.json();
-    if (checkLogout(composerLogoutGeneration(actorId))) throw new RequestError('Please sign in to continue.');
+    if (checkLocalLogout() || checkLogout(await composerLogoutGeneration(actorId))) throw new RequestError('Please sign in to continue.');
     if (!response.ok) {
       if (response.status === 401) setExpired(true);
       if (!recoveryOnly && response.status === 409 && (String(result.error).startsWith('This conversation changed.') || String(result.error).startsWith('Mentioned staff no longer'))) {
@@ -86,7 +98,7 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
     return result;
   }
   async function save(send: boolean) {
-    if (checkLogout(composerLogoutGeneration(actorId)) || locked.current || !ready) return;
+    if (checkLocalLogout() || locked.current || !ready) return;
     locked.current = true; setPending(true); setNotice('');
     const input = { ticket_id: ticketId, actor_id: actorId, kind, body, mentions: JSON.stringify([...mentions].sort()), version: String(baseVersion.current) };
     try {

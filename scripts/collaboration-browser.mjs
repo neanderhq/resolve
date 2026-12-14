@@ -39,6 +39,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     const draftKey = recoveryKey(draftTicket.split('/').pop(), 'note');
     const sendKey = recoveryKey(sendTicket.split('/').pop(), 'note');
     const managerKey = recoveryKey(draftTicket.split('/').pop(), 'note', 'manager');
+    const managerOffscreenKey = recoveryKey(sendTicket.split('/').pop(), 'note', 'manager');
     const otherTab = await context.newPage();
     const awayTab = await context.newPage();
     for (const tab of [otherTab, awayTab]) tab.on('pageerror', error => errors.push(error.message));
@@ -104,7 +105,14 @@ export async function browserCollaboration({ browser, fixture, origin }) {
 
       await login(page, 'manager');
       await (await openNote(page, draftTicket)).fill('Private note with shared storage restricted ' + marker);
+      await (await openNote(otherTab, sendTicket)).fill('Private note on a previous ticket with shared storage restricted ' + marker);
+      await (await openNote(otherTab, draftTicket)).fill('Private note in an open tab with shared storage restricted ' + marker);
+      await (await openNote(awayTab, draftTicket)).fill('Private note in a returning tab with shared storage restricted ' + marker);
       assert.ok(await recovery(page, managerKey));
+      assert.ok(await recovery(otherTab, managerKey));
+      assert.ok(await recovery(otherTab, managerOffscreenKey));
+      assert.ok(await recovery(awayTab, managerKey));
+      await awayTab.goto('about:blank');
       await page.evaluate(() => {
         const setItem = Storage.prototype.setItem;
         Storage.prototype.setItem = function (key, value) {
@@ -115,6 +123,19 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       await page.getByRole('button', { name: 'Sign out', exact: true }).click();
       await page.waitForURL(origin + '/login');
       assert.equal(await recovery(page, managerKey), null);
+      await otherTab.getByRole('textbox', { name: 'Private note', exact: true, includeHidden: true }).waitFor({ state: 'detached' });
+      assert.equal(await recovery(otherTab, managerKey), null);
+      await otherTab.waitForFunction(key => sessionStorage.getItem(key) === null, managerOffscreenKey);
+
+      await login(page, 'manager');
+      await awayTab.addInitScript(key => {
+        window.hadManagerComposerRecoveryOnLoad = sessionStorage.getItem(key) !== null;
+      }, managerKey);
+      const returningManagerEditor = await openNote(awayTab, draftTicket);
+      await returningManagerEditor.waitFor();
+      assert.equal(await awayTab.evaluate(() => window.hadManagerComposerRecoveryOnLoad), true);
+      assert.equal(await returningManagerEditor.inputValue(), '');
+      assert.equal(await recovery(awayTab, managerKey), null);
     } finally { await Promise.all([otherTab.close(), awayTab.close()]); }
   }
   try {
@@ -133,6 +154,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal(await editor.inputValue(), privateText);
     await page.reload();
     await page.getByText('Add a private note', { exact: true }).click();
+    await noteForm.getByRole('status').filter({ hasText: 'Recovered your draft from this browser tab.' }).waitFor();
     assert.equal(await editor.inputValue(), privateText);
     const savePayloads = [];
     await page.route('**/api/actions/save-draft', async route => {
@@ -181,6 +203,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await editor.fill(editedText);
     await page.reload();
     await page.getByText('Add a private note', { exact: true }).click();
+    await noteForm.getByRole('status').filter({ hasText: 'Recovered an unconfirmed send.' }).waitFor();
     assert.equal(await editor.inputValue(), editedText);
     assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).submission, recoveryKey(sourceId, 'note')), unconfirmed.submission);
     await noteForm.getByRole('button', { name: 'Save private note', exact: true }).click();
@@ -195,6 +218,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).submission, recoveryKey(sourceId, 'note')), unconfirmed.submission);
     await login(page, 'admin', '/login?return_to=' + encodeURIComponent(source));
     await page.getByText('Add a private note', { exact: true }).click();
+    await noteForm.getByRole('status').filter({ hasText: 'Recovered an unconfirmed send.' }).waitFor();
     assert.equal(await editor.inputValue(), privateText);
     await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), noteForm.getByRole('button', { name: 'Save private note', exact: true }).click()]);
     assert.equal(sends.length, 3); assert.equal(sends[1], sends[0]); assert.equal(sends[2], sends[0]); assert.equal(savePayloads.length, savesBeforeReplay);
@@ -267,6 +291,6 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal((await customer.request.get(origin + '/notifications')).status(), 404);
     await checkLogoutRecovery();
     assert.deepEqual(errors, []);
-    console.log('PASS: collaboration Chromium journey covers personal canned text, private mentions, presence, lost draft-save response, expired-session re-login, explicit sign-out recovery cleanup in the current tab, open and returning tabs, and stale-account pages, same-tab cleanup with shared storage writes denied, reload-safe original-send replay, confirmed public/note draft clearing in DB/tab/composer after navigation/reload, and private merge-file preservation with read-only/customer exclusions and no duplicates.');
+    console.log('PASS: collaboration Chromium journey covers personal canned text, private mentions, presence, lost draft-save response, expired-session re-login, explicit sign-out recovery cleanup in stale-account pages and across current, open and returning tabs with normal or denied shared storage writes, reload-safe original-send replay, confirmed public/note draft clearing in DB/tab/composer after navigation/reload, and private merge-file preservation with read-only/customer exclusions and no duplicates.');
   } finally { await Promise.all([context.close(), managerContext.close(), customerContext.close()]); }
 }

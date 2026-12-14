@@ -26,8 +26,10 @@ export function ActionForm({ operation, children, className = '', focusFeedback 
       else if (result.redirect) {
         if (operation === 'logout') {
           const revokedActorId = result.signedOutActorId;
-          if (logoutActorId) publishComposerLogout(logoutActorId);
-          if (typeof revokedActorId === 'string' && revokedActorId !== logoutActorId) publishComposerLogout(revokedActorId);
+          await Promise.all([
+            logoutActorId ? publishComposerLogout(logoutActorId) : undefined,
+            typeof revokedActorId === 'string' && revokedActorId !== logoutActorId ? publishComposerLogout(revokedActorId) : undefined,
+          ]);
         }
         window.location.assign(result.redirect);
       }

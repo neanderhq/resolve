@@ -3,11 +3,40 @@ export type ComposerRecovery = { body: string; mentions: string[]; baseVersion: 
 const composerPrefix = 'resolve:composer:';
 const composerLogoutPrefix = 'resolve:composer-logout:';
 const composerLogoutEvent = 'resolve:composer-logout';
+const logoutStore = 'generations';
 const maxRecoveryLength = 150000;
 
-export function composerLogoutGeneration(actorId: string) {
+export function composerLocalLogoutGeneration(actorId: string) {
   try { return window.localStorage.getItem(composerLogoutPrefix + actorId); }
   catch { return undefined; }
+}
+
+async function storedFallbackGeneration(actorId: string, generation?: string) {
+  const database = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = window.indexedDB.open(composerLogoutEvent, 1);
+    request.onupgradeneeded = () => { request.result.createObjectStore(logoutStore); };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try {
+    return await new Promise<string | null>((resolve, reject) => {
+      const transaction = database.transaction(logoutStore, generation === undefined ? 'readonly' : 'readwrite');
+      const store = transaction.objectStore(logoutStore);
+      const request = generation === undefined ? store.get(actorId) : store.put(generation, actorId);
+      transaction.oncomplete = () => resolve(typeof request.result === 'string' ? request.result : null);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally { database.close(); }
+}
+
+export async function composerLogoutGeneration(actorId: string) {
+  try {
+    const fallback = await storedFallbackGeneration(actorId);
+    const local = composerLocalLogoutGeneration(actorId);
+    if (local === undefined) return undefined;
+    // Either store can advance independently, and both invalidate earlier recovery.
+    return fallback === null ? local : `fallback:${fallback}:${local ?? ''}`;
+  } catch { return undefined; }
 }
 
 export function readCurrentComposerRecovery(storage: Storage, key: string, generation: string | null | undefined) {
@@ -22,22 +51,24 @@ export function readCurrentComposerRecovery(storage: Storage, key: string, gener
   return null;
 }
 
-export function pruneComposerRecovery(actorId?: string) {
+export async function pruneComposerRecovery(actorId?: string) {
   const prefix = actorId ? `${composerPrefix}${actorId}:` : composerPrefix;
   try {
     const storage = window.sessionStorage;
-    for (const key of Object.keys(storage)) {
-      if (key.startsWith(prefix)) {
-        const owner = actorId ?? key.slice(composerPrefix.length).split(':', 1)[0];
-        readCurrentComposerRecovery(storage, key, composerLogoutGeneration(owner));
+    const generations = new Map<string, ReturnType<typeof composerLogoutGeneration>>();
+    await Promise.all(Object.keys(storage).filter(key => key.startsWith(prefix)).map(async key => {
+      const owner = actorId ?? key.slice(composerPrefix.length).split(':', 1)[0];
+      let generation = generations.get(owner);
+      if (!generation) {
+        generation = composerLogoutGeneration(owner);
+        generations.set(owner, generation);
       }
-    }
+      readCurrentComposerRecovery(storage, key, await generation);
+    }));
   } catch { /* Storage may be unavailable. */ }
 }
 
-export function publishComposerLogout(actorId: string) {
-  try { window.localStorage.setItem(composerLogoutPrefix + actorId, crypto.randomUUID()); }
-  catch { /* Still clear the current tab when shared storage is unavailable. */ }
+export async function publishComposerLogout(actorId: string) {
   try {
     const storage = window.sessionStorage;
     const prefix = `${composerPrefix}${actorId}:`;
@@ -46,6 +77,22 @@ export function publishComposerLogout(actorId: string) {
     }
   } catch { /* Still clear active composers when tab storage is unavailable. */ }
   window.dispatchEvent(new CustomEvent(composerLogoutEvent, { detail: actorId }));
+
+  let generation: string | undefined;
+  try {
+    generation = crypto.randomUUID();
+    window.localStorage.setItem(composerLogoutPrefix + actorId, generation);
+  } catch {
+    if (!generation) return;
+    // Wait for the durable write before notifying other tabs or navigating away.
+    try { await storedFallbackGeneration(actorId, generation); }
+    catch { return; }
+    try {
+      const channel = new BroadcastChannel(composerLogoutEvent);
+      try { channel.postMessage(actorId); }
+      finally { channel.close(); }
+    } catch { /* Returning tabs still check the stored generation. */ }
+  }
 }
 
 export function onComposerRecoveryChange(check: (actorId?: string) => void) {
@@ -61,10 +108,16 @@ export function onComposerRecoveryChange(check: (actorId?: string) => void) {
   window.addEventListener('storage', onStorage);
   window.addEventListener('pageshow', onPageShow);
   document.addEventListener('visibilitychange', onVisibilityChange);
+  let channel: BroadcastChannel | undefined;
+  try {
+    channel = new BroadcastChannel(composerLogoutEvent);
+    channel.onmessage = event => { if (typeof event.data === 'string') check(event.data); };
+  } catch { /* Storage and page lifecycle checks still apply. */ }
   return () => {
     window.removeEventListener('storage', onStorage);
     window.removeEventListener('pageshow', onPageShow);
     document.removeEventListener('visibilitychange', onVisibilityChange);
+    channel?.close();
   };
 }
 
