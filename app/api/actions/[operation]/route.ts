@@ -29,6 +29,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
     const session = request.cookies.get(SESSION_COOKIE)?.value;
     let redirect = '/';
     let newSession: string | undefined;
+    let signedOutActorId: string | undefined;
     if (operation === 'login') {
       newSession = await signIn(input);
       if (typeof input.return_to === 'string' && /^\/tickets\/[a-f0-9-]{36}$/.test(input.return_to)) redirect = input.return_to;
@@ -47,14 +48,14 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       await enableManagedAutomation(user.tenant_id);
       return NextResponse.json({ message: 'Scheduled SLA checks enabled. Neander runs them every five minutes.' }, { headers: { 'Cache-Control': 'no-store' } });
     }
-    else if (operation === 'logout') { await signOut(session); redirect = '/login'; }
+    else if (operation === 'logout') { signedOutActorId = await signOut(session); redirect = '/login'; }
     else if (operation === 'recover') { await requestRecovery(input); return NextResponse.json({ message: 'If an active account matches, a recovery email has been requested. Check your inbox; delivery depends on your mail provider.' }, { headers: { 'Cache-Control': 'no-store' } }); }
     else if (operation === 'reset') { await resetPassword(input); redirect = '/login?reset=done'; }
     else {
       redirect = await mutate(session, operation, input);
       if (operation === 'save-draft') return NextResponse.json({ message: 'Draft saved to your account.', version: Number(input.draft_version) + 1 }, { headers: { 'Cache-Control': 'no-store' } });
     }
-    const response = NextResponse.json({ redirect }, { headers: { 'Cache-Control': 'no-store' } });
+    const response = NextResponse.json({ redirect, signedOutActorId }, { headers: { 'Cache-Control': 'no-store' } });
     if (newSession) response.cookies.set(SESSION_COOKIE, newSession, cookieOptions());
     if (operation === 'logout' || operation === 'reset') response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });
     return response;

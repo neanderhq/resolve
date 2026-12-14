@@ -1,5 +1,33 @@
 export type ComposerInput = Record<string, string>;
 export type ComposerRecovery = { body: string; mentions: string[]; baseVersion: number; draftVersion: number; submission: ComposerInput | null; saveAttempt: ComposerInput | null };
+export const composerLogoutPrefix = 'resolve:composer-logout:';
+const composerLogoutEvent = 'resolve:composer-logout';
+
+export function clearComposerRecovery(actorId: string) {
+  const prefix = `resolve:composer:${actorId}:`;
+  try {
+    const storage = window.sessionStorage;
+    for (const key of Object.keys(storage)) {
+      if (key.startsWith(prefix)) storage.removeItem(key);
+    }
+  } catch { /* Storage may be unavailable. */ }
+  window.dispatchEvent(new CustomEvent(composerLogoutEvent, { detail: actorId }));
+}
+
+export function publishComposerLogout(actorId: string) {
+  clearComposerRecovery(actorId);
+  try { window.localStorage.setItem(composerLogoutPrefix + actorId, crypto.randomUUID()); }
+  catch { /* The current tab has already been cleared. */ }
+}
+
+export function onComposerLogout(actorId: string, clear: () => void) {
+  function onLogout(event: Event) {
+    if ((event as CustomEvent<string>).detail === actorId) clear();
+  }
+  window.addEventListener(composerLogoutEvent, onLogout);
+  return () => window.removeEventListener(composerLogoutEvent, onLogout);
+}
+
 const validId = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
 export function recoverComposer(raw: string | null, ticket: string, actor: string, kind: string): ComposerRecovery | null {
   if (!raw || raw.length > 150000) return null;

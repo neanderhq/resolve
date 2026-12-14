@@ -4,8 +4,9 @@ import { useState, useEffect, useId, useRef, type FormEvent, type ReactNode } fr
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { publishComposerLogout } from '../lib/composer-recovery.ts';
 
-export function ActionForm({ operation, children, className = '', focusFeedback = false }: { operation: string; children: ReactNode; className?: string; focusFeedback?: boolean }) {
+export function ActionForm({ operation, children, className = '', focusFeedback = false, logoutActorId }: { operation: string; children: ReactNode; className?: string; focusFeedback?: boolean; logoutActorId?: string }) {
   const [pending, setPending] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
   const feedback = useRef<HTMLDivElement>(null);
   useEffect(() => { if (focusFeedback && (error || message)) feedback.current?.focus(); }, [focusFeedback, error, message]);
@@ -22,7 +23,13 @@ export function ActionForm({ operation, children, className = '', focusFeedback 
       const response = await fetch(`/api/actions/${operation}`, { method: 'POST', body: input });
       const result = await response.json();
       if (!response.ok) setError(result.error || 'Something went wrong. Please try again.');
-      else if (result.redirect) window.location.assign(result.redirect);
+      else if (result.redirect) {
+        if (operation === 'logout') {
+          const actorId = result.signedOutActorId ?? logoutActorId;
+          if (actorId) publishComposerLogout(actorId);
+        }
+        window.location.assign(result.redirect);
+      }
       else setMessage(result.message);
     } catch { setError('Could not reach Resolve. Check your connection and try again.'); }
     finally { setPending(false); }

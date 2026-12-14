@@ -34,6 +34,49 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal((await drafts(ticketId, kind)).rowCount, 0);
     assert.equal(await page.evaluate(key => sessionStorage.getItem(key), recoveryKey(ticketId, kind)), null);
   }
+  async function checkLogoutRecovery() {
+    const draftTicket = await create(marker + ' logout draft'), sendTicket = await create(marker + ' logout send');
+    const draftKey = recoveryKey(draftTicket.split('/').pop(), 'note');
+    const sendKey = recoveryKey(sendTicket.split('/').pop(), 'note');
+    const otherTab = await context.newPage();
+    otherTab.on('pageerror', error => errors.push(error.message));
+    async function openNote(tab, ticket) {
+      await tab.goto(origin + ticket);
+      await tab.getByText('Add a private note', { exact: true }).click();
+      return tab.getByRole('textbox', { name: 'Private note', exact: true }).and(tab.locator(':enabled'));
+    }
+    try {
+      await (await openNote(page, draftTicket)).fill('Unsent private note ' + marker);
+      const otherEditor = await openNote(otherTab, draftTicket);
+      await otherEditor.fill('Private note in another tab ' + marker);
+      await (await openNote(page, sendTicket)).fill('Private note awaiting confirmation ' + marker);
+      await page.route('**/api/actions/note', async route => {
+        const response = await route.fetch();
+        assert.equal(response.status(), 200);
+        await route.abort('failed');
+      });
+      await page.getByRole('button', { name: 'Save private note', exact: true }).click();
+      await page.getByRole('status').filter({ hasText: 'Send not confirmed.' }).waitFor();
+      await page.unroute('**/api/actions/note');
+      const recovery = (tab, key) => tab.evaluate(key => JSON.parse(sessionStorage.getItem(key)), key);
+      assert.equal((await recovery(page, draftKey)).body, 'Unsent private note ' + marker);
+      assert.ok((await recovery(page, sendKey)).submission?.submission_id);
+      assert.equal((await recovery(otherTab, draftKey)).body, 'Private note in another tab ' + marker);
+
+      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+      await page.waitForURL(origin + '/login');
+      assert.equal(await recovery(page, draftKey), null);
+      assert.equal(await recovery(page, sendKey), null);
+      await otherTab.getByRole('textbox', { name: 'Private note', exact: true }).waitFor({ state: 'detached' });
+      assert.equal(await recovery(otherTab, draftKey), null);
+
+      await login(page, 'admin');
+      for (const ticket of [draftTicket, sendTicket]) {
+        await openNote(page, ticket);
+        await cleanComposer(ticket.split('/').pop(), 'note');
+      }
+    } finally { await otherTab.close(); }
+  }
   try {
     await login(page, 'admin');
     const primary = await create(marker + ' primary'), source = await create(marker + ' secondary'), sourceId = source.split('/').pop();
@@ -62,6 +105,8 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await noteForm.getByRole('status').filter({ hasText: 'Could not reach Resolve.' }).waitFor();
     await page.reload();
     await page.getByText('Add a private note', { exact: true }).click();
+    const browserOnlyText = 'Unsaved private note edit ' + marker;
+    await editor.fill(browserOnlyText);
     const session = (await context.cookies()).find(cookie => cookie.name === SESSION_COOKIE);
     await database().query("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token_hash=$1", [digest(session.value)]);
     await page.unroute('**/api/actions/save-draft');
@@ -69,7 +114,9 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await noteForm.getByRole('link', { name: 'Sign in again and return to this conversation', exact: true }).waitFor();
     await login(page, 'admin', '/login?return_to=' + encodeURIComponent(source));
     await page.getByText('Add a private note', { exact: true }).click();
-    assert.equal(await editor.inputValue(), privateText);
+    await noteForm.getByRole('status').filter({ hasText: 'Recovered your draft from this browser tab.' }).waitFor();
+    assert.equal(await editor.inputValue(), browserOnlyText);
+    await editor.fill(privateText);
     await page.route('**/api/actions/save-draft', async route => { savePayloads.push(route.request().postData()); await route.continue(); });
     await noteForm.getByRole('button', { name: 'Save private draft', exact: true }).click();
     await noteForm.getByRole('status').filter({ hasText: 'Draft saved to your account.' }).waitFor();
@@ -178,6 +225,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.ok(!html.includes(privateText)); assert.ok(!html.includes(file.id)); assert.ok(!html.includes('Notify staff privately')); assert.ok(!html.includes('Personal canned'));
     assert.equal((await customer.request.get(origin + '/api/files/' + file.id)).status(), 404);
     assert.equal((await customer.request.get(origin + '/notifications')).status(), 404);
+    await checkLogoutRecovery();
     assert.deepEqual(errors, []);
     console.log('PASS: collaboration Chromium journey covers personal canned text, private mentions, presence, lost draft-save response, expired-session re-login, reload-safe original-send replay, confirmed public/note draft clearing in DB/tab/composer after navigation/reload, and private merge-file preservation with read-only/customer exclusions and no duplicates. Repeated private text is saved canned text, not a revived composer draft.');
   } finally { await Promise.all([context.close(), managerContext.close(), customerContext.close()]); }
