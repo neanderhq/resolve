@@ -1,6 +1,6 @@
 'use client';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { onComposerLogout, recoverComposer, type ComposerInput } from '../lib/composer-recovery.ts';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { composerLogoutGeneration, onComposerLogout, onComposerRecoveryChange, readCurrentComposerRecovery, recoverComposer, type ComposerInput } from '../lib/composer-recovery.ts';
 
 class RequestError extends Error {}
 type Draft = { body: string; version: number; base_version: number; mentions: string[] };
@@ -15,24 +15,49 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
   const locked = useRef(false);
   const redirecting = useRef(false);
   const signedOut = useRef(false);
+  const logoutGeneration = useRef<string | null | undefined>(undefined);
   const [cleared, setCleared] = useState(false);
   const storageKey = `resolve:composer:${actorId}:${ticketId}:${kind}`;
+  const clearAfterLogout = useCallback(() => {
+    signedOut.current = true;
+    submission.current = saveAttempt.current = null;
+    setBody(''); setMentions([]); setNotice(''); setCleared(true);
+  }, []);
+  const checkLogout = useCallback((current: string | null | undefined) => {
+    if (!signedOut.current && current !== undefined && logoutGeneration.current !== undefined && current !== logoutGeneration.current) {
+      clearAfterLogout();
+    }
+    return signedOut.current;
+  }, [clearAfterLogout]);
   function persist(currentBody = body, currentMentions = mentions) {
-    if (signedOut.current) return false;
+    const current = composerLogoutGeneration(actorId);
+    if (checkLogout(current)) return false;
     setRecoveryState({ mode: submission.current ? 'sending' : saveAttempt.current ? 'saving' : 'draft', baseVersion: baseVersion.current });
-    try { window.sessionStorage.setItem(storageKey, JSON.stringify({ body: currentBody, mentions: currentMentions, baseVersion: baseVersion.current, draftVersion: draftVersion.current, submission: submission.current, saveAttempt: saveAttempt.current })); return true; }
-    catch { setNotice('Device recovery is unavailable. Save a draft to your account before leaving.'); return false; }
+    if (current !== undefined && logoutGeneration.current !== undefined) {
+      try {
+        window.sessionStorage.setItem(storageKey, JSON.stringify({ body: currentBody, mentions: currentMentions, baseVersion: baseVersion.current, draftVersion: draftVersion.current, submission: submission.current, saveAttempt: saveAttempt.current, logoutGeneration: logoutGeneration.current }));
+        return true;
+      } catch { /* Report unavailable device recovery below. */ }
+    }
+    setNotice('Device recovery is unavailable. Save a draft to your account before leaving.');
+    return false;
   }
   useEffect(() => {
-    const stopListening = onComposerLogout(actorId, () => {
-      signedOut.current = true;
-      submission.current = saveAttempt.current = null;
-      setBody(''); setMentions([]); setNotice(''); setCleared(true);
+    logoutGeneration.current = composerLogoutGeneration(actorId);
+    const stopListening = onComposerLogout(actorId, clearAfterLogout);
+    const stopChecking = onComposerRecoveryChange(changedActorId => {
+      if (!changedActorId || changedActorId === actorId) checkLogout(composerLogoutGeneration(actorId));
     });
     const timeout = window.setTimeout(() => {
-      if (signedOut.current) return;
+      const current = composerLogoutGeneration(actorId);
+      if (checkLogout(current)) return;
       try {
-        const recovered = recoverComposer(window.sessionStorage.getItem(storageKey), ticketId, actorId, kind);
+        if (current === undefined) {
+          setNotice('Device recovery is unavailable. Account drafts still work.');
+          return;
+        }
+        logoutGeneration.current = current;
+        const recovered = recoverComposer(readCurrentComposerRecovery(window.sessionStorage, storageKey, current), ticketId, actorId, kind);
         if (recovered) {
           setBody(recovered.body); setMentions(recovered.mentions); baseVersion.current = recovered.baseVersion; draftVersion.current = recovered.draftVersion;
           submission.current = recovered.submission; saveAttempt.current = recovered.saveAttempt;
@@ -40,14 +65,15 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
           setNotice(recovered.submission ? 'Recovered an unconfirmed send. Retry its original text and mentions to safely recover the result before editing.' : 'Recovered your draft from this browser tab. Review the conversation before sending.');
         }
       } catch { setNotice('Device recovery is unavailable. Account drafts still work.'); }
-      setReady(true);
+      finally { setReady(true); }
     }, 0);
-    return () => { window.clearTimeout(timeout); stopListening(); };
-  }, [storageKey, ticketId, actorId, kind]);
+    return () => { window.clearTimeout(timeout); stopListening(); stopChecking(); };
+  }, [storageKey, ticketId, actorId, kind, checkLogout, clearAfterLogout]);
   async function request(operation: string, input: Record<string, string>) {
+    if (checkLogout(composerLogoutGeneration(actorId))) throw new RequestError('Please sign in to continue.');
     const response = await fetch(`/api/actions/${operation}`, { method: 'POST', body: new URLSearchParams(input) });
     const result = await response.json();
-    if (signedOut.current) throw new RequestError('Please sign in to continue.');
+    if (checkLogout(composerLogoutGeneration(actorId))) throw new RequestError('Please sign in to continue.');
     if (!response.ok) {
       if (response.status === 401) setExpired(true);
       if (!recoveryOnly && response.status === 409 && (String(result.error).startsWith('This conversation changed.') || String(result.error).startsWith('Mentioned staff no longer'))) {
@@ -60,7 +86,7 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
     return result;
   }
   async function save(send: boolean) {
-    if (signedOut.current || locked.current || !ready) return;
+    if (checkLogout(composerLogoutGeneration(actorId)) || locked.current || !ready) return;
     locked.current = true; setPending(true); setNotice('');
     const input = { ticket_id: ticketId, actor_id: actorId, kind, body, mentions: JSON.stringify([...mentions].sort()), version: String(baseVersion.current) };
     try {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mentionIds } from '../lib/collaboration.ts';
-import { recoverComposer } from '../lib/composer-recovery.ts';
+import { readCurrentComposerRecovery, recoverComposer } from '../lib/composer-recovery.ts';
 
 const actor = '12345678-1234-1234-1234-123456789012', ticket = '22345678-1234-1234-1234-123456789012';
 test('mentions reject invalid, duplicate and oversized selections', () => {
@@ -18,4 +18,23 @@ test('composer recovery preserves original version, payload and send key across 
   for (const input of ['no json', 'null', JSON.stringify({ ...saved, baseVersion: 0 }), JSON.stringify({ ...saved, body: 'x'.repeat(20001) }), JSON.stringify({ ...saved, submission: { ...submission, submission_id: 'bad' } })]) assert.equal(recoverComposer(input, ticket, actor, 'reply'), null);
   const saveAttempt = { ...submission, draft_version: '2', draft_save_id: ticket };
   assert.deepEqual(recoverComposer(JSON.stringify({ ...saved, submission: null, saveAttempt }), ticket, actor, 'reply').saveAttempt, saveAttempt);
+});
+test('composer recovery discards entries from before the current logout generation', () => {
+  const key = `resolve:composer:${actor}:${ticket}:note`;
+  const entries = new Map();
+  const storage = { getItem: item => entries.get(item) ?? null, removeItem: item => entries.delete(item) };
+  const legacy = JSON.stringify({ body: 'Legacy unsent note' });
+  const current = JSON.stringify({ body: 'New unsent note', logoutGeneration: 'current-generation' });
+
+  entries.set(key, legacy);
+  assert.equal(readCurrentComposerRecovery(storage, key, null), legacy);
+  assert.equal(readCurrentComposerRecovery(storage, key, 'current-generation'), null);
+  assert.equal(entries.has(key), false);
+
+  entries.set(key, current);
+  assert.equal(readCurrentComposerRecovery(storage, key, 'current-generation'), current);
+  assert.equal(readCurrentComposerRecovery(storage, key, undefined), null);
+  assert.equal(entries.get(key), current);
+  assert.equal(readCurrentComposerRecovery(storage, key, 'next-generation'), null);
+  assert.equal(entries.has(key), false);
 });

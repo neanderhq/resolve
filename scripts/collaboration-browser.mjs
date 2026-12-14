@@ -24,7 +24,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal(response.status(), 200);
     return (await response.json()).redirect;
   }
-  const recoveryKey = (ticketId, kind) => `resolve:composer:${fixture.users.admin.id}:${ticketId}:${kind}`;
+  const recoveryKey = (ticketId, kind, actor = 'admin') => `resolve:composer:${fixture.users[actor].id}:${ticketId}:${kind}`;
   const drafts = (ticketId, kind) => database().query('SELECT body FROM ticket_drafts WHERE ticket_id=$1 AND user_id=$2 AND kind=$3', [ticketId, fixture.users.admin.id, kind]);
   async function cleanComposer(ticketId, kind) {
     const editor = page.getByRole('textbox', { name: kind === 'note' ? 'Private note' : 'Public reply', exact: true });
@@ -38,8 +38,10 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     const draftTicket = await create(marker + ' logout draft'), sendTicket = await create(marker + ' logout send');
     const draftKey = recoveryKey(draftTicket.split('/').pop(), 'note');
     const sendKey = recoveryKey(sendTicket.split('/').pop(), 'note');
+    const managerKey = recoveryKey(draftTicket.split('/').pop(), 'note', 'manager');
     const otherTab = await context.newPage();
-    otherTab.on('pageerror', error => errors.push(error.message));
+    const awayTab = await context.newPage();
+    for (const tab of [otherTab, awayTab]) tab.on('pageerror', error => errors.push(error.message));
     async function openNote(tab, ticket) {
       await tab.goto(origin + ticket);
       await tab.getByText('Add a private note', { exact: true }).click();
@@ -49,6 +51,8 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       await (await openNote(page, draftTicket)).fill('Unsent private note ' + marker);
       const otherEditor = await openNote(otherTab, draftTicket);
       await otherEditor.fill('Private note in another tab ' + marker);
+      await (await openNote(awayTab, draftTicket)).fill('Private note in the tab leaving Resolve ' + marker);
+      await awayTab.goto('about:blank');
       await (await openNote(page, sendTicket)).fill('Private note awaiting confirmation ' + marker);
       await page.route('**/api/actions/note', async route => {
         const response = await route.fetch();
@@ -75,7 +79,43 @@ export async function browserCollaboration({ browser, fixture, origin }) {
         await openNote(page, ticket);
         await cleanComposer(ticket.split('/').pop(), 'note');
       }
-    } finally { await otherTab.close(); }
+      await awayTab.addInitScript(key => {
+        window.hadComposerRecoveryOnLoad = sessionStorage.getItem(key) !== null;
+      }, draftKey);
+      const returningEditor = await openNote(awayTab, draftTicket);
+      await returningEditor.waitFor();
+      assert.equal(await awayTab.evaluate(() => window.hadComposerRecoveryOnLoad), true);
+      assert.equal(await returningEditor.inputValue(), '');
+      assert.equal(await recovery(awayTab, draftKey), null);
+
+      await (await openNote(page, draftTicket)).fill('Private note on the stale staff page ' + marker);
+      await login(otherTab, 'manager');
+      const managerEditor = await openNote(otherTab, draftTicket);
+      await managerEditor.fill('Private note for the current session ' + marker);
+      assert.ok(await recovery(page, draftKey));
+      assert.ok(await recovery(otherTab, managerKey));
+      assert.equal(await page.locator('.profile strong').textContent(), fixture.users.admin.name);
+
+      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+      await page.waitForURL(origin + '/login');
+      assert.equal(await recovery(page, draftKey), null);
+      await otherTab.getByRole('textbox', { name: 'Private note', exact: true }).waitFor({ state: 'detached' });
+      assert.equal(await recovery(otherTab, managerKey), null);
+
+      await login(page, 'manager');
+      await (await openNote(page, draftTicket)).fill('Private note with shared storage restricted ' + marker);
+      assert.ok(await recovery(page, managerKey));
+      await page.evaluate(() => {
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (this === window.localStorage) throw new DOMException('Shared storage write denied', 'SecurityError');
+          setItem.call(this, key, value);
+        };
+      });
+      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+      await page.waitForURL(origin + '/login');
+      assert.equal(await recovery(page, managerKey), null);
+    } finally { await Promise.all([otherTab.close(), awayTab.close()]); }
   }
   try {
     await login(page, 'admin');
@@ -227,6 +267,6 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal((await customer.request.get(origin + '/notifications')).status(), 404);
     await checkLogoutRecovery();
     assert.deepEqual(errors, []);
-    console.log('PASS: collaboration Chromium journey covers personal canned text, private mentions, presence, lost draft-save response, expired-session re-login, reload-safe original-send replay, confirmed public/note draft clearing in DB/tab/composer after navigation/reload, and private merge-file preservation with read-only/customer exclusions and no duplicates. Repeated private text is saved canned text, not a revived composer draft.');
+    console.log('PASS: collaboration Chromium journey covers personal canned text, private mentions, presence, lost draft-save response, expired-session re-login, explicit sign-out recovery cleanup in the current tab, open and returning tabs, and stale-account pages, same-tab cleanup with shared storage writes denied, reload-safe original-send replay, confirmed public/note draft clearing in DB/tab/composer after navigation/reload, and private merge-file preservation with read-only/customer exclusions and no duplicates.');
   } finally { await Promise.all([context.close(), managerContext.close(), customerContext.close()]); }
 }

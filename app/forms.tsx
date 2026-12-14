@@ -25,8 +25,9 @@ export function ActionForm({ operation, children, className = '', focusFeedback 
       if (!response.ok) setError(result.error || 'Something went wrong. Please try again.');
       else if (result.redirect) {
         if (operation === 'logout') {
-          const actorId = result.signedOutActorId ?? logoutActorId;
-          if (actorId) publishComposerLogout(actorId);
+          const revokedActorId = result.signedOutActorId;
+          if (logoutActorId) publishComposerLogout(logoutActorId);
+          if (typeof revokedActorId === 'string' && revokedActorId !== logoutActorId) publishComposerLogout(revokedActorId);
         }
         window.location.assign(result.redirect);
       }
