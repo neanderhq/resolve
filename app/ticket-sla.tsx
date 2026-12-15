@@ -4,7 +4,7 @@ import type { refreshSla } from '../lib/sla.ts';
 export function TicketSla({ state, admin }: { state: Awaited<ReturnType<typeof refreshSla>>; admin: boolean }) {
   return <section className="panel" aria-label="Service targets"><h2>Service targets</h2>
     {state?.asOf && <p>Calculated at <time dateTime={state.asOf}>{state.asOf}</time>.</p>}
-    {!state ? <p>Service targets are pending an SLA automation run.</p> : state.policy ? <>
+    {!state ? <p>Service targets are still being calculated.</p> : state.policy ? <>
       <p>{state.policy.name} · {state.policy.timezone}</p>
       <p>{state.paused ? 'Paused — waiting for customer' : state.completed ? 'Stopped — completed or merged' : 'Running in business hours'}</p>
       <p>First human response: {(state.responseElapsed / 60000).toFixed(1)} / {state.policy.response_minutes} business minutes</p>

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import type { PoolClient } from 'pg';
+import { afterCommit, database, transaction } from './db.ts';
 import { AppError, choice, text, uuid } from './security.ts';
 import { expectedVersion } from './lifecycle.ts';
 import { validateCalendar, type Calendar } from './sla-calendar.ts';
@@ -12,13 +13,15 @@ type SlaState = ReturnType<typeof calculateSla>;
 type StoredSla = (SlaState & { checkpoint: { deferred: boolean; eventId: string | null } }) |
   { checkpoint: { deferred: true; eventId: null } };
 type TicketKey = [tenant: string, ticket: string];
-type DeferredSla = { state: StoredSla; calculated_at: Date; event_id: string | null };
+type DeferredSla = { state: StoredSla; calculated_at: Date; event_id: string | null; time: Date };
 const slaRequestWorkLimit = 2048;
+const deferredQueueLimit = 32;
+const deferredQueue = new Map<string, TicketKey>();
 const exhausted = Symbol('SLA work budget exhausted');
 const historyHead = 'SELECT id FROM sla_events WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY id DESC LIMIT 1';
 
 async function readDeferredSla(client: PoolClient, key: TicketKey) {
-  return (await client.query<DeferredSla>(`SELECT state,calculated_at,(${historyHead}) AS event_id
+  return (await client.query<DeferredSla>(`SELECT state,calculated_at,(${historyHead}) AS event_id,clock_timestamp() AS time
     FROM ticket_sla WHERE tenant_id=$1 AND ticket_id=$2 AND state->'checkpoint'->>'deferred'='true'`, key)).rows[0];
 }
 
@@ -28,7 +31,29 @@ function deferredSnapshot({ state, calculated_at, event_id }: DeferredSla) {
   return checkpoint.eventId === event_id ? { ...snapshot, asOf: calculated_at.toISOString() } : null;
 }
 
-async function computeSla(client: PoolClient, key: TicketKey, eventId: string | null, time: number, background: boolean) {
+function needsDeferredRefresh(snapshot: NonNullable<ReturnType<typeof deferredSnapshot>>, time: number) {
+  if (!snapshot.policy || snapshot.paused || snapshot.completed) return false;
+  const checkedAt = Date.parse(snapshot.asOf);
+  return (['response', 'resolution'] as const).some(metric => {
+    if (metric === 'response' && snapshot.responseAt) return false;
+    if (snapshot.breaches.some(breach => breach.metric === metric)) return false;
+    const deadline = metric === 'response' ? snapshot.responseDue : snapshot.resolutionDue;
+    const due = deadline ? Date.parse(deadline) : null;
+    if (due !== null && checkedAt < due) return time >= due;
+    // A clock can still be at its target when the calendar is closed.
+    return time - checkedAt >= 60_000 && (due === null || time >= due);
+  });
+}
+
+type Queryable = Pick<PoolClient, 'query'>;
+
+async function readSlaHead(client: Queryable, key: TicketKey) {
+  const { event_id, time } = (await client.query<{ event_id: string | null; time: Date }>(
+    `SELECT (${historyHead}) AS event_id,clock_timestamp() AS time`, key)).rows[0];
+  return { eventId: event_id, time: time.getTime() };
+}
+
+async function computeSla(client: Queryable, key: TicketKey, eventId: string | null, time: number, background: boolean) {
   const replay = replaySla(time);
   // One unit for the history head, then charge rows loaded, events replayed,
   // calendar setup, and every two-day span visited, including cache hits.
@@ -68,47 +93,96 @@ async function computeSla(client: PoolClient, key: TicketKey, eventId: string | 
   return { state, deferred };
 }
 
-async function refresh(client: PoolClient, key: TicketKey, background: boolean, now?: number): Promise<(SlaState & { asOf?: string }) | null> {
-  // Reads of deferred tickets can use the last committed snapshot while
-  // automation holds the ticket lock.
-  if (!background) {
-    const cached = await readDeferredSla(client, key);
-    if (cached) return deferredSnapshot(cached);
-  }
-  await client.query('SELECT id FROM tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE', key);
-  const cached = await readDeferredSla(client, key);
-  if (cached && !background) return deferredSnapshot(cached);
+export async function calculateBackgroundSla(tenant: string, ticket: string) {
+  const key: TicketKey = [tenant, ticket];
+  const db = database();
+  const { eventId, time } = await readSlaHead(db, key);
+  return { eventId, time, ...await computeSla(db, key, eventId, time, true) };
+}
 
-  const eventId = cached ? cached.event_id : (await client.query<{ id: string }>(historyHead, key)).rows[0]?.id ?? null;
-  const time = now ?? (await client.query<{ time: Date }>('SELECT clock_timestamp() AS time')).rows[0].time.getTime();
-  let calculation: Awaited<ReturnType<typeof computeSla>>;
+type Calculation = Awaited<ReturnType<typeof calculateBackgroundSla>>;
+
+// The caller holds the ticket lock when checking the head and writing the result.
+export async function slaHeadMatches(client: PoolClient, tenant: string, ticket: string, eventId: string | null) {
+  const head = (await client.query<{ id: string }>(historyHead, [tenant, ticket])).rows[0]?.id ?? null;
+  return head === eventId;
+}
+
+export async function persistSla(client: PoolClient, tenant: string, ticket: string, { eventId, time, state, deferred }: Calculation, background = false) {
+  const saved = await client.query(`INSERT INTO ticket_sla(tenant_id,ticket_id,calculated_at,state) VALUES($1,$2,$3,$4)
+    ON CONFLICT(tenant_id,ticket_id) DO UPDATE SET calculated_at=EXCLUDED.calculated_at,state=EXCLUDED.state
+    WHERE NOT $5::boolean OR ticket_sla.calculated_at<=EXCLUDED.calculated_at
+      OR (ticket_sla.state->'checkpoint'->>'eventId') IS DISTINCT FROM (EXCLUDED.state->'checkpoint'->>'eventId')`,
+  [tenant, ticket, new Date(time), { ...state, checkpoint: { deferred, eventId } }, background]);
+  if (!saved.rowCount) return;
+  for (const breach of state.breaches) await client.query(`INSERT INTO sla_breaches(tenant_id,ticket_id,metric,breached_at,policy_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, [tenant, ticket, breach.metric, breach.breached_at, breach.policy_id]);
+}
+
+function queueDeferredSla(client: PoolClient, key: TicketKey) {
+  afterCommit(client, () => {
+    const id = key.join(':');
+    if (deferredQueue.has(id) || deferredQueue.size >= deferredQueueLimit) return;
+    deferredQueue.set(id, key);
+    if (deferredQueue.size === 1) void drainDeferredSla();
+  });
+}
+
+async function drainDeferredSla() {
+  for (const [id, [tenant, ticket]] of deferredQueue) {
+    try {
+      // Run a single replay at a time per process. A changed head can be
+      // replayed once more before yielding the worker to the next ticket.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await setImmediate();
+        const result = await calculateBackgroundSla(tenant, ticket);
+        const current = await transaction(async client => {
+          const locked = await client.query('SELECT id FROM tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [tenant, ticket]);
+          if (!locked.rowCount) return true;
+          if (!await slaHeadMatches(client, tenant, ticket, result.eventId)) return false;
+          await persistSla(client, tenant, ticket, result, true);
+          return true;
+        });
+        if (current) break;
+      }
+    } catch {
+      console.error('Resolve could not finish a deferred SLA calculation.');
+    } finally {
+      // The durable marker remains available for the next authorized read if
+      // the worker was interrupted or the history changed during both tries.
+      deferredQueue.delete(id);
+    }
+  }
+}
+
+export async function refreshSla(client: PoolClient, tenant: string, ticket: string, now?: number): Promise<(SlaState & { asOf?: string }) | null> {
+  const key: TicketKey = [tenant, ticket];
+  const reuse = (cached: DeferredSla) => {
+    const snapshot = deferredSnapshot(cached);
+    if (!snapshot || needsDeferredRefresh(snapshot, now ?? cached.time.getTime())) queueDeferredSla(client, key);
+    return snapshot;
+  };
+  const cached = await readDeferredSla(client, key);
+  if (cached) return reuse(cached);
+  await client.query('SELECT id FROM tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE', key);
+  const lockedCache = await readDeferredSla(client, key);
+  if (lockedCache) return reuse(lockedCache);
+
+  const head = await readSlaHead(client, key);
+  const time = now ?? head.time;
   try {
-    calculation = await computeSla(client, key, eventId, time, background);
+    const result = await computeSla(client, key, head.eventId, time, false);
+    await persistSla(client, tenant, ticket, { ...result, eventId: head.eventId, time });
+    return result.state;
   } catch (error) {
     if (error !== exhausted) throw error;
-    // Retain the last exact snapshot. A checkpoint without a snapshot awaits its first run.
+    // Retain the last exact snapshot while recording the need for a replay.
     await client.query(`INSERT INTO ticket_sla(tenant_id,ticket_id,calculated_at,state)
       VALUES($1,$2,$3,'{"checkpoint":{"deferred":true,"eventId":null}}')
       ON CONFLICT(tenant_id,ticket_id) DO UPDATE SET state=ticket_sla.state ||
         jsonb_build_object('checkpoint',COALESCE(ticket_sla.state->'checkpoint','{}'::jsonb) || '{"deferred":true}'::jsonb)`, [...key, new Date(time)]);
+    queueDeferredSla(client, key);
     return null;
   }
-  const { state, deferred } = calculation;
-  await client.query(`INSERT INTO ticket_sla(tenant_id,ticket_id,calculated_at,state) VALUES($1,$2,$3,$4)
-    ON CONFLICT(tenant_id,ticket_id) DO UPDATE SET calculated_at=EXCLUDED.calculated_at,state=EXCLUDED.state`,
-  [...key, new Date(time), { ...state, checkpoint: { deferred: deferred || Boolean(cached), eventId } }]);
-  for (const breach of state.breaches) await client.query(`INSERT INTO sla_breaches(tenant_id,ticket_id,metric,breached_at,policy_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, [...key, breach.metric, breach.breached_at, breach.policy_id]);
-  return state;
-}
-
-export function refreshSla(client: PoolClient, tenant: string, ticket: string, now?: number) {
-  return refresh(client, [tenant, ticket], false, now);
-}
-
-export async function refreshSlaInAutomation(client: PoolClient, tenant: string, ticket: string) {
-  const state = await refresh(client, [tenant, ticket], true);
-  if (!state) throw new Error('Automation did not complete the SLA refresh.');
-  return state;
 }
 
 export async function saveSlaPolicy(client: PoolClient, tenant: string, input: Record<string, unknown>) {
