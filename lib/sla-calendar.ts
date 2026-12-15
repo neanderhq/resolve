@@ -1,8 +1,12 @@
 import { AppError } from './security.ts';
 
 export type Calendar = { timezone: string; weekly: [number, number][][]; holidays: string[] };
-const dayMilliseconds = 86400000;
-const intervalCache = new Map<string, [number, number][]>();
+const minuteMilliseconds = 60000;
+const dayMilliseconds = 1440 * minuteMilliseconds;
+const blockMilliseconds = 2 * dayMilliseconds;
+const forecastDays = 3660;
+type OffsetSpan = [start: number, end: number, offset: number];
+const offsetCache = new Map<string, OffsetSpan[]>();
 
 export function validateCalendar(value: Calendar) {
   try { new Intl.DateTimeFormat('en', { timeZone: value.timezone }).format(); }
@@ -22,46 +26,82 @@ export function validateCalendar(value: Calendar) {
   return value;
 }
 
-function intervals(calendar: Calendar, day: number) {
-  const key = JSON.stringify([calendar.timezone, calendar.weekly, calendar.holidays, day]);
-  const cached = intervalCache.get(key);
-  if (cached) return cached;
-  const formatter = new Intl.DateTimeFormat('en-CA', { timeZone: calendar.timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  const result: [number, number][] = [];
-  for (let minute = 0; minute < 1440; minute++) {
-    const instant = day + minute * 60000;
-    const parts = Object.fromEntries(formatter.formatToParts(instant).map(part => [part.type, part.value]));
-    const date = `${parts.year}-${parts.month}-${parts.day}`;
-    const weekday = new Date(date + 'T00:00:00Z').getUTCDay();
-    const localMinute = Number(parts.hour) * 60 + Number(parts.minute);
-    if (!calendar.holidays.includes(date) && calendar.weekly[weekday].some(([start, end]) => localMinute >= start && localMinute < end)) {
-      const last = result.at(-1);
-      if (last?.[1] === instant) last[1] += 60000;
-      else result.push([instant, instant + 60000]);
+function offsetAt(formatter: Intl.DateTimeFormat, instant: number) {
+  const zone = formatter.formatToParts(instant).find(part => part.type === 'timeZoneName')!.value;
+  if (zone === 'GMT') return 0;
+  const [, sign, hours, minutes, seconds = '0'] = /^GMT([+-])(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(zone)!;
+  const offsetMinutes = Number(hours) * 60 + Number(minutes) + Number(seconds) / 60;
+  // Calendar windows have always been evaluated at the start of each UTC minute.
+  return Math.floor(sign === '-' ? -offsetMinutes : offsetMinutes) * minuteMilliseconds;
+}
+
+function offsetSpans(timezone: string, formatter: Intl.DateTimeFormat, block: number) {
+  const key = `${timezone}:${block}`;
+  const cached = offsetCache.get(key);
+  if (cached) {
+    offsetCache.delete(key);
+    offsetCache.set(key, cached);
+    return cached;
+  }
+
+  const end = block + blockMilliseconds;
+  const firstOffset = offsetAt(formatter, block);
+  const lastOffset = offsetAt(formatter, end - minuteMilliseconds);
+  const spans: OffsetSpan[] = [];
+  if (firstOffset === lastOffset) {
+    spans.push([block, end, firstOffset]);
+  } else {
+    // IANA offset changes are more than two days apart. Find the first UTC
+    // minute at the new offset, preserving both sides of gaps and repeats.
+    let low = 0, high = blockMilliseconds / minuteMilliseconds - 1;
+    while (high - low > 1) {
+      const middle = Math.floor((low + high) / 2);
+      if (offsetAt(formatter, block + middle * minuteMilliseconds) === firstOffset) low = middle;
+      else high = middle;
+    }
+    const transition = block + high * minuteMilliseconds;
+    spans.push([block, transition, firstOffset], [transition, end, lastOffset]);
+  }
+  // Keep a full forecast reusable for both metrics even when the cache is full.
+  if (offsetCache.size >= 4096) offsetCache.delete(offsetCache.keys().next().value!);
+  offsetCache.set(key, spans);
+  return spans;
+}
+
+function* businessIntervals(calendar: Calendar, start: number, end: number): Generator<[number, number]> {
+  if (start >= end) return;
+  const formatter = new Intl.DateTimeFormat('en', { timeZone: calendar.timezone, hour: 'numeric', timeZoneName: 'longOffset' });
+  const holidays = new Set(calendar.holidays.map(holiday => Date.parse(holiday)));
+  for (let block = Math.floor(start / blockMilliseconds) * blockMilliseconds; block < end; block += blockMilliseconds) {
+    for (const [spanStart, spanEnd, offset] of offsetSpans(calendar.timezone, formatter, block)) {
+      const from = Math.max(start, spanStart) + offset;
+      const to = Math.min(end, spanEnd) + offset;
+      if (from >= to) continue;
+      for (let day = Math.floor(from / dayMilliseconds) * dayMilliseconds; day < to; day += dayMilliseconds) {
+        if (holidays.has(day)) continue;
+        for (const [opening, closing] of calendar.weekly[new Date(day).getUTCDay()]) {
+          const open = Math.max(from, day + opening * minuteMilliseconds);
+          const close = Math.min(to, day + closing * minuteMilliseconds);
+          if (open < close) yield [open - offset, close - offset];
+        }
+      }
     }
   }
-  if (intervalCache.size >= 512) intervalCache.delete(intervalCache.keys().next().value!);
-  intervalCache.set(key, result);
-  return result;
 }
 
 export function businessMilliseconds(calendar: Calendar, start: number, end: number) {
   let elapsed = 0;
-  for (let day = Math.floor(start / dayMilliseconds) * dayMilliseconds; day < end; day += dayMilliseconds) {
-    for (const [opening, closing] of intervals(calendar, day)) elapsed += Math.max(0, Math.min(end, closing) - Math.max(start, opening));
-  }
+  for (const [opening, closing] of businessIntervals(calendar, start, end)) elapsed += closing - opening;
   return elapsed;
 }
 
 export function businessDeadline(calendar: Calendar, start: number, remaining: number): string | null {
   if (remaining <= 0) return new Date(start).toISOString();
   const firstDay = Math.floor(start / dayMilliseconds) * dayMilliseconds;
-  for (let offset = 0; offset < 3660; offset++) {
-    for (const [opening, closing] of intervals(calendar, firstDay + offset * dayMilliseconds)) {
-      const available = Math.max(0, closing - Math.max(start, opening));
-      if (available > 0 && available >= remaining) return new Date(Math.max(start, opening) + remaining).toISOString();
-      remaining -= available;
-    }
+  for (const [opening, closing] of businessIntervals(calendar, start, firstDay + forecastDays * dayMilliseconds)) {
+    const available = closing - opening;
+    if (available >= remaining) return new Date(opening + remaining).toISOString();
+    remaining -= available;
   }
   return null;
 }

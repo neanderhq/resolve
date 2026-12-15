@@ -221,3 +221,36 @@ test('automation rechecks the policy after escalation instead of issuing a stale
   assert.equal((await database().query("SELECT count(*)::int count FROM automation_actions WHERE ticket_id=$1 AND kind='escalation'", [id])).rows[0].count, 1);
   assert.equal((await database().query("SELECT count(*)::int count FROM automation_actions WHERE ticket_id=$1 AND kind='followup'", [id])).rows[0].count, 0);
 });
+
+test('cold customer ticket reads bound calendar work and preserve long SLA deadlines', async t => {
+  const tenant = fixture.businesses.cedar;
+  const policy = (await slaPolicyData(sessions.admin)).policies.find(item => item.name === policyInput.name);
+  const formatToParts = Intl.DateTimeFormat.prototype.formatToParts;
+  const probeBudget = 4000;
+  // These zones have the same rules for the fixture dates. Each read starts
+  // with a different zone so earlier reads cannot warm its forecast.
+  for (const timezone of ['America/New_York', 'America/Detroit', 'America/Toronto']) {
+    const path = await submit(sessions.customer, 'create-ticket', { subject: 'Synthetic service targets', body: 'Customer requests help.' });
+    const id = path.split('/').pop();
+    const calendar = {
+      ...policy, timezone, weekly: [[[60, 240]], [], [], [], [], [], []],
+      holidays: ['2025-03-09', '2025-12-28'], response_minutes: 31520, resolution_minutes: 43255
+    };
+    const snapshot = { status: 'new', merged: false, policy: calendar };
+    await database().query('UPDATE sla_events SET occurred_at=$1,snapshot=$2 WHERE tenant_id=$3 AND ticket_id=$4',
+      [new Date('2024-10-20T05:00:00Z'), snapshot, tenant, id]);
+
+    let probes = 0;
+    const probe = t.mock.method(Intl.DateTimeFormat.prototype, 'formatToParts', function (instant) {
+      assert.ok(++probes <= probeBudget, 'Calendar exceeded the per-read timezone probe budget');
+      return formatToParts.call(this, instant);
+    });
+    try {
+      const { sla } = await ticketData(sessions.customer, id);
+      assert.equal(sla.responseDue, '2028-03-05T07:20:00.000Z');
+      assert.equal(sla.resolutionDue, '2029-06-03T07:55:00.000Z');
+    } finally {
+      probe.mock.restore();
+    }
+  }
+});
