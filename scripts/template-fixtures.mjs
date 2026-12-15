@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 export function seedId(key){const hex=createHash('sha256').update('resolve-template-v1:'+key).digest('hex');return `${hex.slice(0,8)}-${hex.slice(8,12)}-4${hex.slice(13,16)}-a${hex.slice(17,20)}-${hex.slice(20,32)}`;}
 export const business=seedId('business'), workspace='juniper-support';
-export const people=[['admin','Avery Chen','admin'],['manager','Morgan Patel','manager'],['agent','Sam Rivera','agent'],['alex','Alex Kim','customer'],['jordan','Jordan Ellis','customer'],['bailey','Bailey Shaw','customer']].map(([key,name,role])=>({key,name,role,email:key+'@example.invalid',id:seedId('user:'+key)}));
+export const people=[['admin','Avery Chen','admin'],['manager','Morgan Patel','manager'],['agent','Sam Rivera','agent'],['alex','Alex Kim','customer'],['jordan','Jordan Ellis','customer'],['bailey','Bailey Shaw','customer']].map(([key,name,role])=>({
+ key,name,role,email:key+'@example.invalid',id:seedId('user:'+key),
+ passwordEnv: `DEMO_${key.toUpperCase()}_PASSWORD`,
+}));
 export const tickets=[
  ['Connect our new design workspace','We are preparing a new client workspace. Could you help us review the setup checklist?','open','high',3],
  ['Invoice export needs a project reference','Our finance team needs the project reference included in the next export.','pending_customer','normal',4],

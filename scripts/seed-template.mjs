@@ -5,15 +5,22 @@ import { transaction,closeDatabase } from '../lib/db.ts';
 import { hashPassword } from '../lib/security.ts';
 import { attachmentFixtures } from '../tests/attachment-fixtures.mjs';
 import { business,workspace,people,tickets,seedId } from './template-fixtures.mjs';
-export async function seedTemplate(password){return transaction(async db=>{
+export async function seedTemplate(env = process.env){return transaction(async db=>{
  await db.query("SELECT pg_advisory_xact_lock(hashtext('resolve-template-v1'))");
  if((await db.query("SELECT id FROM operation_events WHERE kind='template.initialized' LIMIT 1")).rowCount)return 'already_initialized';
  if((await db.query('SELECT id FROM businesses LIMIT 1')).rowCount)throw new Error('Template initialization requires an empty application database.');
- if(!password||password.length<16||password.length>128)throw new Error('Supply a generated DEMO_PASSWORD of 16–128 characters.');
- const hash=await hashPassword(password),group=seedId('group');
+ const passwords = people.map(p => env[p.passwordEnv]);
+ if (passwords.some(password => typeof password !== 'string' || password.length < 16 || password.length > 128) ||
+     new Set(passwords).size !== people.length) {
+   throw new Error('Supply a distinct generated password of 16–128 characters for each demo account.');
+ }
+ const group=seedId('group');
  await db.query('INSERT INTO businesses(id,slug,name) VALUES($1,$2,$3)',[business,workspace,'Juniper Support']);
  for(const [index,name] of ['Northstar Studio','Beacon Workshop'].entries())await db.query('INSERT INTO organizations(id,tenant_id,name) VALUES($1,$2,$3)',[seedId('org:'+index),business,name]);
- for(const p of people)await db.query('INSERT INTO users(id,tenant_id,organization_id,email,name,role,password_hash) VALUES($1,$2,$3,$4,$5,$6,$7)',[p.id,business,p.role==='customer'?seedId('org:'+(p.key==='bailey'?1:0)):null,p.email,p.name,p.role,hash]);
+ for (const [index, p] of people.entries()) {
+   const hash = await hashPassword(passwords[index]);
+   await db.query('INSERT INTO users(id,tenant_id,organization_id,email,name,role,password_hash) VALUES($1,$2,$3,$4,$5,$6,$7)',[p.id,business,p.role==='customer'?seedId('org:'+(p.key==='bailey'?1:0)):null,p.email,p.name,p.role,hash]);
+ }
  await db.query("INSERT INTO groups(id,tenant_id,name) VALUES($1,$2,'Customer care')",[group,business]);
  for(const p of people.filter(p=>p.role==='agent'||p.role==='manager'))await db.query('INSERT INTO group_members(tenant_id,group_id,user_id) VALUES($1,$2,$3)',[business,group,p.id]);
  for(const t of tickets){await db.query('INSERT INTO tickets(id,tenant_id,requester_id,organization_id,group_id,assignee_id,subject,status,priority,resolution_details,resolved_at,category,product,tags) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)',[t.id,business,people[t.person].id,seedId('org:'+(t.person===5?1:0)),group,people[2].id,t.subject,t.status,t.priority,t.status==='resolved'?'Reviewed with the customer.':'',t.status==='resolved'?new Date():null,'Workspace','Studio', ['sample']]);await db.query('INSERT INTO messages(id,tenant_id,ticket_id,author_id,body) VALUES($1,$2,$3,$4,$5)',[t.message,business,t.id,people[t.person].id,t.body]);}
@@ -24,4 +31,4 @@ export async function seedTemplate(password){return transaction(async db=>{
  await db.query("INSERT INTO operation_events(tenant_id,actor_id,kind,detail) VALUES($1,$2,'template.initialized','{\"fictional\":true,\"template\":\"resolve\"}')",[business,people[0].id]);return 'initialized';
 });}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){try{if (process.argv.includes('--initial-publish')) await transaction(db => db.query('SELECT id FROM businesses LIMIT 0'));
- else console.info('Resolve template: '+await seedTemplate(process.env.DEMO_PASSWORD));}catch{console.error('Resolve template initialization failed. Check migrations and generated DEMO_PASSWORD. No changes committed.');process.exitCode=1;}finally{await closeDatabase();}}
+ else console.info('Resolve template: '+await seedTemplate());}catch{console.error('Resolve template initialization failed. Check migrations and the per-account demo password settings in .env.example. No changes committed.');process.exitCode=1;}finally{await closeDatabase();}}
