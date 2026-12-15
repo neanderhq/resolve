@@ -254,3 +254,50 @@ test('cold customer ticket reads bound calendar work and preserve long SLA deadl
     }
   }
 });
+
+test('customer reads share one SLA budget across history and forecasts, then serve the exact automation result', async t => {
+  const tenant = fixture.businesses.cedar;
+  const policy = (await slaPolicyData(sessions.admin)).policies.find(item => item.name === policyInput.name);
+  const id = (await submit(sessions.customer, 'create-ticket', { subject: 'Synthetic SLA history', body: 'Service target history.' })).split('/').pop();
+  const calendar = {
+    ...policy, timezone: 'America/Indiana/Indianapolis', weekly: [[[60, 240]], [], [], [], [], [], []],
+    holidays: ['2025-03-09', '2025-12-28'], response_minutes: 31520, resolution_minutes: 43255
+  };
+  const snapshot = { status: 'open', merged: false, policy: calendar };
+  const origin = '2024-10-20T05:00:00Z';
+  await database().query('UPDATE sla_events SET occurred_at=$1,snapshot=$2 WHERE tenant_id=$3 AND ticket_id=$4',
+    [origin, snapshot, tenant, id]);
+  // Each stage fits independently. Together the history and the two forecasts
+  // exceed the shared limit, even though all historical snapshots agree.
+  await database().query(`INSERT INTO sla_events(tenant_id,ticket_id,occurred_at,snapshot)
+    SELECT $1,$2,$3,$4 FROM generate_series(1,650)`, [tenant, id, origin, snapshot]);
+  assert.equal((await ticketData(sessions.customer, id)).sla, null);
+  const probe = t.mock.method(Intl.DateTimeFormat.prototype, 'formatToParts', () => assert.fail('A pending read must reuse the deferral'));
+  try {
+    await transaction(async client => {
+      await client.query('SELECT id FROM tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [tenant, id]);
+      assert.equal((await ticketData(sessions.customer, id)).sla, null);
+    });
+  } finally {
+    probe.mock.restore();
+  }
+
+  await runAutomation(100, tenant);
+  const { sla } = await ticketData(sessions.customer, id);
+  assert.ok(sla.asOf);
+  assert.equal(sla.responseDue, '2028-03-05T07:20:00.000Z');
+  assert.equal(sla.resolutionDue, '2029-06-03T07:55:00.000Z');
+
+  const changed = { ...snapshot, policy: { ...calendar, response_minutes: 10, resolution_minutes: 20 } };
+  const changeTime = '2024-10-20T05:30:00.000Z';
+  await database().query('INSERT INTO sla_events(tenant_id,ticket_id,occurred_at,snapshot) VALUES($1,$2,$3,$4)',
+    [tenant, id, changeTime, changed]);
+  assert.equal((await ticketData(sessions.customer, id)).sla, null);
+  await runAutomation(100, tenant);
+  await runAutomation(100, tenant);
+  const refreshed = (await ticketData(sessions.customer, id)).sla;
+  assert.deepEqual(refreshed.breaches, ['response', 'resolution'].map(metric => ({ metric, breached_at: changeTime, policy_id: calendar.id })));
+  assert.equal(refreshed.responseDue, changeTime);
+  assert.equal(refreshed.resolutionDue, changeTime);
+  assert.equal((await database().query('SELECT count(*)::int AS count FROM sla_breaches WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id])).rows[0].count, 2);
+});

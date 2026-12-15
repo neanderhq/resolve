@@ -7,6 +7,16 @@ const blockMilliseconds = 2 * dayMilliseconds;
 const forecastDays = 3660;
 type OffsetSpan = [start: number, end: number, offset: number];
 const offsetCache = new Map<string, OffsetSpan[]>();
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+function offsetFormatter(timezone: string) {
+  const cached = formatters.get(timezone);
+  if (cached) return cached;
+  const formatter = new Intl.DateTimeFormat('en', { timeZone: timezone, hour: 'numeric', timeZoneName: 'longOffset' });
+  if (formatters.size >= 64) formatters.delete(formatters.keys().next().value!);
+  formatters.set(timezone, formatter);
+  return formatter;
+}
 
 export function validateCalendar(value: Calendar) {
   try { new Intl.DateTimeFormat('en', { timeZone: value.timezone }).format(); }
@@ -68,11 +78,13 @@ function offsetSpans(timezone: string, formatter: Intl.DateTimeFormat, block: nu
   return spans;
 }
 
-function* businessIntervals(calendar: Calendar, start: number, end: number): Generator<[number, number]> {
+function* businessIntervals(calendar: Calendar, start: number, end: number): Generator<[number, number] | null> {
   if (start >= end) return;
-  const formatter = new Intl.DateTimeFormat('en', { timeZone: calendar.timezone, hour: 'numeric', timeZoneName: 'longOffset' });
+  yield null;
+  const formatter = offsetFormatter(calendar.timezone);
   const holidays = new Set(calendar.holidays.map(holiday => Date.parse(holiday)));
   for (let block = Math.floor(start / blockMilliseconds) * blockMilliseconds; block < end; block += blockMilliseconds) {
+    yield null;
     for (const [spanStart, spanEnd, offset] of offsetSpans(calendar.timezone, formatter, block)) {
       const from = Math.max(start, spanStart) + offset;
       const to = Math.min(end, spanEnd) + offset;
@@ -89,19 +101,40 @@ function* businessIntervals(calendar: Calendar, start: number, end: number): Gen
   }
 }
 
-export function businessMilliseconds(calendar: Calendar, start: number, end: number) {
+export function* countBusinessMilliseconds(calendar: Calendar, start: number, end: number): Generator<void, number> {
   let elapsed = 0;
-  for (const [opening, closing] of businessIntervals(calendar, start, end)) elapsed += closing - opening;
+  for (const interval of businessIntervals(calendar, start, end)) {
+    if (interval) elapsed += interval[1] - interval[0];
+    else yield;
+  }
   return elapsed;
 }
 
-export function businessDeadline(calendar: Calendar, start: number, remaining: number): string | null {
+export function* findBusinessDeadline(calendar: Calendar, start: number, remaining: number): Generator<void, string | null> {
   if (remaining <= 0) return new Date(start).toISOString();
   const firstDay = Math.floor(start / dayMilliseconds) * dayMilliseconds;
-  for (const [opening, closing] of businessIntervals(calendar, start, firstDay + forecastDays * dayMilliseconds)) {
-    const available = closing - opening;
-    if (available >= remaining) return new Date(opening + remaining).toISOString();
-    remaining -= available;
+  for (const interval of businessIntervals(calendar, start, firstDay + forecastDays * dayMilliseconds)) {
+    if (interval) {
+      const available = interval[1] - interval[0];
+      if (available >= remaining) return new Date(interval[0] + remaining).toISOString();
+      remaining -= available;
+    } else {
+      yield;
+    }
   }
   return null;
+}
+
+export function finishCalendarWork<T>(work: Generator<void, T>): T {
+  for (let step = work.next(); ; step = work.next()) {
+    if (step.done) return step.value;
+  }
+}
+
+export function businessMilliseconds(calendar: Calendar, start: number, end: number) {
+  return finishCalendarWork(countBusinessMilliseconds(calendar, start, end));
+}
+
+export function businessDeadline(calendar: Calendar, start: number, remaining: number) {
+  return finishCalendarWork(findBusinessDeadline(calendar, start, remaining));
 }

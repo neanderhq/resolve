@@ -1,9 +1,10 @@
 import Link from 'next/link';
-import type { calculateSla } from '../lib/sla-clock.ts';
+import type { refreshSla } from '../lib/sla.ts';
 
-export function TicketSla({ state, admin }: { state: ReturnType<typeof calculateSla>; admin: boolean }) {
+export function TicketSla({ state, admin }: { state: Awaited<ReturnType<typeof refreshSla>>; admin: boolean }) {
   return <section className="panel" aria-label="Service targets"><h2>Service targets</h2>
-    {state.policy ? <>
+    {state?.asOf && <p>Calculated at <time dateTime={state.asOf}>{state.asOf}</time>.</p>}
+    {!state ? <p>Service targets are pending an SLA automation run.</p> : state.policy ? <>
       <p>{state.policy.name} · {state.policy.timezone}</p>
       <p>{state.paused ? 'Paused — waiting for customer' : state.completed ? 'Stopped — completed or merged' : 'Running in business hours'}</p>
       <p>First human response: {(state.responseElapsed / 60000).toFixed(1)} / {state.policy.response_minutes} business minutes</p>
@@ -13,7 +14,7 @@ export function TicketSla({ state, admin }: { state: ReturnType<typeof calculate
       {!state.paused && !state.completed && (!state.resolutionDue || (!state.responseAt && !state.responseDue)) && <p className="notice">A deadline is beyond the ten-year forecast. Elapsed time and breaches still track.</p>}
       {state.breaches.length ? state.breaches.map(breach => <p className="notice error" key={breach.metric}>{breach.metric === 'response' ? 'Response' : 'Resolution'} breached at <time dateTime={breach.breached_at}>{breach.breached_at}</time>. This record is permanent.</p>) : <p>No recorded breaches.</p>}
     </> : <p>No matching SLA policy yet.</p>}
-    <p className="muted">Auto-receipts and private notes never count as a response. Times shown in UTC; business hours use the policy time zone. Refresh to update elapsed time.</p>
+    <p className="muted">Auto-receipts and private notes never count as a response. Times shown in UTC; business hours use the policy time zone.{state && !state.asOf && ' Refresh to update elapsed time.'}</p>
     {admin && <Link href="/manage/sla">Manage SLA policies</Link>}
   </section>;
 }
