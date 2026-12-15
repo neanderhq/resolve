@@ -28,7 +28,7 @@ DATABASE_URL=postgresql://resolve:resolve_local_only@127.0.0.1:5439/resolve
 APP_ORIGIN=http://127.0.0.1:3000
 ```
 
-Generate a unique local sample password, keep it private, and add it as DEMO_PASSWORD in .env.local. One option is `openssl rand -hex 24`; do not reuse a personal password.
+Set the six per-account demo password variables shown in [.env.example](.env.example) in your ignored `.env.local`. Run `openssl rand -hex 24` separately for each account and share only that account's credential privately with its intended user.
 
 ```sh
 pnpm db:migrate
@@ -36,7 +36,7 @@ pnpm db:seed:template
 pnpm dev
 ```
 
-Open http://127.0.0.1:3000. Workspace **juniper-support** has admin@example.invalid (administrator), manager@example.invalid, agent@example.invalid and alex@example.invalid / jordan@example.invalid / bailey@example.invalid (customers). They use your generated DEMO_PASSWORD. The .invalid addresses do not receive mail. Replace fictional accounts and rotate credentials before accepting real customer data. Rerunning initialization preserves all edited records and password hashes; it refuses an unrelated populated database.
+Open http://127.0.0.1:3000. Sign in to **juniper-support** with admin@example.invalid (administrator), manager@example.invalid, agent@example.invalid or one of the three customer addresses (alex@example.invalid, jordan@example.invalid and bailey@example.invalid). Each account uses the password configured for that address. The .invalid addresses do not receive mail. Replace fictional accounts and rotate credentials before accepting real customer data. Rerunning initialization preserves all edited records and password hashes; it refuses an unrelated populated database.
 
 Publish Resolve in Neander and select **Set up Resolve** on its sign-in page. Enter the email address you used to publish, then open the sign-in link to create the first administrator. In **People & teams**, add a staff or customer record with no initial password, then create a setup link on the person’s record. Share the link, workspace ID and recipient email through a private channel. The link expires after 30 minutes, and issuing a replacement invalidates the previous one.
 
@@ -62,7 +62,7 @@ NEANDER_TEMPLATE_IMAGE=resolve:local pnpm test:production
 node scripts/verify-recovery.mjs --confirm-isolated
 ```
 
-The integration and recovery suites own disposable loopback PostgreSQL containers. Production checks install Chromium with `pnpm exec playwright install --with-deps chromium` first. Template smoke (`pnpm test:template`) takes NEANDER_TEMPLATE_IMAGE, NEANDER_TEMPLATE_TEST_DATABASE_URL and DEMO_PASSWORD after migrations/seeding; it tests the actual image over HTTPS, roles, attachments and persistent edits. Public CI runs the app, native image/browser tests, all-severity dependency/image audits and dependency review without cloud keys. The private Neander publisher verifies approved main revisions, publishes immutable images and registers metadata; public PRs cannot publish releases.
+The integration and recovery suites own disposable loopback PostgreSQL containers. Production checks install Chromium with `pnpm exec playwright install --with-deps chromium` first. Template smoke (`pnpm test:template`) takes NEANDER_TEMPLATE_IMAGE and NEANDER_TEMPLATE_TEST_DATABASE_URL for an empty, migrated, disposable loopback database. It generates its own demo credentials and tests the actual image over HTTPS for sign-in, credential isolation, roles, attachments and persistent edits. Public CI runs the app, native image/browser tests, all-severity dependency/image audits and dependency review without cloud keys. The private Neander publisher verifies approved main revisions, publishes immutable images and registers metadata; public PRs cannot publish releases.
 
 An administrator can enable Neander’s five-minute SLA routing, escalation and reminder checks under **People & teams → SLA policies & scheduled checks**. Outbound dispatch and inbound mail still use the existing optional mail setup.
 
