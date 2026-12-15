@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { setTimeout } from 'node:timers/promises';
+import { setImmediate as nextTurn, setTimeout } from 'node:timers/promises';
+import { getApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { GoogleAuth } from 'google-auth-library';
 import { NextRequest } from 'next/server.js';
 import { POST as submitAction } from '../app/api/actions/[operation]/route.ts';
 import { migrate } from '../scripts/migrate.mjs';
@@ -318,7 +321,7 @@ test('merge preservation, read-only secondaries, incompatible access rejection a
   await mergeCases(fixture, sessions);
 });
 
-test('browser setup and one-use invitations keep account roles and workspace boundaries', async () => {
+test('browser setup and one-use invitations keep account roles and workspace boundaries', async t => {
   const originalUrl = process.env.DATABASE_URL;
   const originalEnvironment = { ...process.env };
   const auth = await startAuthEmulator();
@@ -340,21 +343,126 @@ test('browser setup and one-use invitations keep account roles and workspace bou
     const unrelated = 'other@example.invalid';
     await requestFirstSetupLink({ email: unrelated });
     assert.equal(await readPublisherLink(unrelated), undefined);
-    await requestFirstSetupLink(input);
-    const code = (await readPublisherLink(input.email))?.oobCode;
-    assert.ok(code);
-    await rejected(completeFirstSetup({ ...input, email: unrelated, code }), 403);
+    let lastCode;
+    const freshCode = async () => {
+      await requestFirstSetupLink(input);
+      const code = (await readPublisherLink(input.email, lastCode))?.oobCode;
+      assert.ok(code);
+      lastCode = code;
+      return code;
+    };
+    const credentialCode = await freshCode();
+    await rejected(completeFirstSetup({ ...input, email: unrelated, code: credentialCode }), 403);
     await rejected(completeFirstSetup({ ...input, code: 'invalid-link' }), 401);
-    assert.equal((await database().query('SELECT count(*)::int count FROM businesses')).rows[0].count, 0);
     await auth.auth.createUser({ email: input.email, emailVerified: true });
-    await requestFirstSetupLink(input);
-    const secondCode = (await readPublisherLink(input.email, code))?.oobCode;
-    assert.ok(secondCode);
     const create = (workspace, claimCode) => submitAction(new NextRequest(`${process.env.APP_ORIGIN}/api/actions/setup`, {
       method: 'POST', headers: { origin: process.env.APP_ORIGIN },
       body: new URLSearchParams({ ...input, workspace, code: claimCode }),
     }), { params: Promise.resolve({ operation: 'setup' }) });
+    const setupCounts = async () => {
+      const { rows: [counts] } = await database().query(`SELECT
+        (SELECT count(*)::int FROM businesses) AS businesses,
+        (SELECT count(*)::int FROM users WHERE role='admin') AS admins,
+        (SELECT count(*)::int FROM sessions) AS sessions`);
+      return counts;
+    };
+    const emptySetup = { businesses: 0, admins: 0, sessions: 0 };
+    assert.deepEqual(await setupCounts(), emptySetup);
+    const waitAtProvider = (claim, arrival) => Promise.race([
+      arrival.promise,
+      claim.then(response => assert.fail(`Setup returned ${response.status} before reaching publisher verification.`)),
+    ]);
+    const assertSetupDeadline = async (testContext, claimCode, stubProvider) => {
+      const arrival = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      let sdkResult;
+      stubProvider(complete => {
+        // Start the virtual clock at SDK entry so database and HTTP setup use real timers.
+        testContext.mock.timers.enable({ apis: ['setTimeout'] });
+        sdkResult = release.promise.then(complete);
+        arrival.resolve();
+        return sdkResult;
+      });
 
+      let responded = false;
+      const claim = create(input.workspace, claimCode).then(response => {
+        responded = true;
+        return response;
+      });
+      try {
+        await waitAtProvider(claim, arrival);
+        testContext.mock.timers.tick(7999);
+        await nextTurn();
+        assert.equal(responded, false, 'Setup must still wait just before the SDK deadline.');
+        testContext.mock.timers.tick(1);
+        const response = await Promise.race([
+          claim,
+          nextTurn().then(() => assert.fail('Setup did not respond at the eight-second SDK deadline.')),
+        ]);
+        testContext.mock.timers.reset();
+        assert.equal(response.status, 503);
+        assert.equal(response.cookies.has(SESSION_COOKIE), false);
+        assert.deepEqual(await response.json(), {
+          error: 'Publisher verification is temporarily unavailable. Try again in a moment.',
+        });
+        assert.deepEqual(await setupCounts(), emptySetup, 'The timed-out claim must leave setup empty.');
+
+        release.resolve();
+        await sdkResult;
+        await nextTurn();
+        assert.deepEqual(await setupCounts(), emptySetup, 'A late SDK success must leave setup empty.');
+      } finally {
+        testContext.mock.timers.reset();
+        release.resolve();
+        await Promise.allSettled([claim, sdkResult]);
+      }
+    };
+
+    await t.test('setup returns 503 when Google credential acquisition reaches its deadline', async t => {
+      const managedPublisher = 'https://publisher.example.invalid/cloud/auth/first-publisher';
+      process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = managedPublisher;
+      const fetch = globalThis.fetch;
+      const fetchIdToken = t.mock.fn(async () => 'synthetic-identity-token');
+      let publisherRequests = 0;
+      t.mock.method(globalThis, 'fetch', (resource, options) => {
+        if (String(resource) !== managedPublisher) return fetch(resource, options);
+        publisherRequests++;
+        return Promise.resolve(Response.json({ email: input.email }));
+      });
+      try {
+        await assertSetupDeadline(t, credentialCode, hold => {
+          t.mock.method(GoogleAuth.prototype, 'getIdTokenClient', audience => {
+            assert.equal(audience, managedPublisher);
+            return hold(() => ({ idTokenProvider: { fetchIdToken } }));
+          });
+        });
+        assert.equal(fetchIdToken.mock.callCount(), 1, 'The credential chain must finish after release.');
+        assert.equal(publisherRequests, 0, 'Late credentials must not start a publisher lookup.');
+      } finally {
+        process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = publisher.url;
+      }
+    });
+    const verificationCode = await freshCode();
+    await t.test('setup returns 503 when revocation-aware Firebase verification reaches its deadline', async t => {
+      const tenantId = auth.environment.NEANDER_AUTH_TENANT_ID;
+      const tenantAuth = getAuth(getApp('resolve')).tenantManager().authForTenant(tenantId);
+      const verifyIdToken = tenantAuth.verifyIdToken.bind(tenantAuth);
+      await assertSetupDeadline(t, verificationCode, hold => {
+        t.mock.method(tenantAuth, 'verifyIdToken', (idToken, checkRevoked) => {
+          assert.equal(checkRevoked, true);
+          return hold(async () => {
+            const verified = await verifyIdToken(idToken, checkRevoked);
+            assert.equal(verified.email, input.email);
+            assert.equal(verified.email_verified, true);
+            assert.equal(verified.firebase.tenant, tenantId);
+            return verified;
+          });
+        });
+      });
+    });
+
+    const code = await freshCode();
+    const secondCode = await freshCode();
     const arrivals = [Promise.withResolvers(), Promise.withResolvers()];
     const release = Promise.withResolvers();
     let providerRequests = 0;
@@ -363,10 +471,6 @@ test('browser setup and one-use invitations keep account roles and workspace bou
       return release.promise;
     };
     const claims = [];
-    const waitAtProvider = (claim, arrival) => Promise.race([
-      arrival.promise,
-      claim.then(response => assert.fail(`Setup returned ${response.status} before reaching publisher verification.`)),
-    ]);
     try {
       claims.push(create(input.workspace, code));
       await waitAtProvider(claims[0], arrivals[0]);
@@ -384,11 +488,7 @@ test('browser setup and one-use invitations keep account roles and workspace bou
     }
     const result = await Promise.all(claims);
     assert.deepEqual(result.map(response => response.status).sort(), [200, 409]);
-    const { rows: [counts] } = await database().query(`SELECT
-      (SELECT count(*)::int FROM businesses) AS businesses,
-      (SELECT count(*)::int FROM users WHERE role='admin') AS admins,
-      (SELECT count(*)::int FROM sessions) AS sessions`);
-    assert.deepEqual(counts, { businesses: 1, admins: 1, sessions: 1 });
+    assert.deepEqual(await setupCounts(), { businesses: 1, admins: 1, sessions: 1 });
     const winner = result.find(response => response.status === 200);
     const session = winner.cookies.get(SESSION_COOKIE)?.value;
     assert.ok(session);
