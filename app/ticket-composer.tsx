@@ -1,13 +1,13 @@
 'use client';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { recoverComposer, type ComposerInput } from '../lib/composer-recovery.ts';
-import { currentComposerRecovery, readComposerLogouts, watchComposerLogout } from '../lib/composer-logout.ts';
+import { currentComposerRecovery, readComposerLogouts, watchComposerLogout, type ComposerLogoutSnapshot } from '../lib/composer-logout.ts';
 
 class RequestError extends Error {}
 type Draft = { body: string; version: number; base_version: number; mentions: string[] };
 type CannedReply = { id: string; title: string; body: string };
 
-export function TicketComposer({ ticketId, actorId, logoutGeneration, version, kind, draft, submissionId, canned = [], mentionChoices = [], recoveryOnly = false }: { ticketId: string; actorId: string; logoutGeneration: string | null; version: number; kind: 'reply' | 'note'; draft?: Draft; submissionId: string; canned?: CannedReply[]; mentionChoices?: { id: string; name: string }[]; recoveryOnly?: boolean }) {
+export function TicketComposer({ ticketId, actorId, browser, logoutGeneration, version, kind, draft, submissionId, canned = [], mentionChoices = [], recoveryOnly = false }: { ticketId: string; actorId: string; browser?: string; logoutGeneration: number; version: number; kind: 'reply' | 'note'; draft?: Draft; submissionId: string; canned?: CannedReply[]; mentionChoices?: { id: string; name: string }[]; recoveryOnly?: boolean }) {
   const [body, setBody] = useState(draft?.body || ''), [mentions, setMentions] = useState<string[]>(draft?.mentions || []);
   const [pending, setPending] = useState(false), [notice, setNotice] = useState(''), [ready, setReady] = useState(false), [expired, setExpired] = useState(false);
   const [recoveryState, setRecoveryState] = useState({ mode: 'draft', baseVersion: draft?.base_version ?? version });
@@ -15,39 +15,49 @@ export function TicketComposer({ ticketId, actorId, logoutGeneration, version, k
   const submission = useRef<ComposerInput | null>(null), saveAttempt = useRef<ComposerInput | null>(null), sendKey = useRef(submissionId);
   const locked = useRef(false);
   const redirecting = useRef(false);
+  const browserAtOpen = useRef(browser);
   const generationAtOpen = useRef(logoutGeneration);
   const signedOut = useRef(false);
   const [cleared, setCleared] = useState(false);
   const storageKey = `resolve:composer:${actorId}:${ticketId}:${kind}`;
   function persist(currentBody = body, currentMentions = mentions) {
-    if (signedOut.current) return;
+    if (signedOut.current || !browserAtOpen.current) return;
     setRecoveryState({ mode: submission.current ? 'sending' : saveAttempt.current ? 'saving' : 'draft', baseVersion: baseVersion.current });
-    try { window.sessionStorage.setItem(storageKey, JSON.stringify({ body: currentBody, mentions: currentMentions, baseVersion: baseVersion.current, draftVersion: draftVersion.current, submission: submission.current, saveAttempt: saveAttempt.current, logoutGeneration: generationAtOpen.current })); return true; }
+    try { window.sessionStorage.setItem(storageKey, JSON.stringify({ body: currentBody, mentions: currentMentions, baseVersion: baseVersion.current, draftVersion: draftVersion.current, submission: submission.current, saveAttempt: saveAttempt.current, logoutBrowser: browserAtOpen.current, logoutGeneration: generationAtOpen.current })); return true; }
     catch { setNotice('Device recovery is unavailable. Save a draft to your account before leaving.'); return false; }
   }
   useEffect(() => {
     let active = true;
     let initialized = false;
     let checkNumber = 0;
-    async function check() {
+    async function check(notice?: ComposerLogoutSnapshot) {
       if (signedOut.current) return;
-      const number = ++checkNumber;
-      let generation: string | null;
+      const binding = browserAtOpen.current;
+      if (notice && (notice.browser !== binding || notice.generations[actorId] === undefined)) return;
+      if (!binding) {
+        await Promise.resolve();
+        if (active) setReady(true);
+        return;
+      }
+      const number = notice ? checkNumber : ++checkNumber;
+      let generation: number;
       try {
-        generation = (await readComposerLogouts())[actorId] ?? null;
+        const snapshot = notice ?? await readComposerLogouts(binding);
+        if (snapshot.browser !== binding || snapshot.generations[actorId] === undefined) throw new Error('Browser binding is unavailable.');
+        generation = snapshot.generations[actorId];
       } catch {
         if (active && number === checkNumber && !initialized) {
           setNotice('Browser recovery could not be verified. Reload to try again.');
         }
         return;
       }
-      if (!active || number !== checkNumber) return;
-      if (generation !== generationAtOpen.current) {
+      if (!active || signedOut.current || number !== checkNumber || generation < generationAtOpen.current) return;
+      if (generation > generationAtOpen.current) {
         signedOut.current = true;
         submission.current = null;
         saveAttempt.current = null;
         sendKey.current = '';
-        try { currentComposerRecovery(storageKey, generation); } catch { /* Storage is unavailable. */ }
+        try { currentComposerRecovery(storageKey, binding, generation); } catch { /* Storage is unavailable. */ }
         setBody('');
         setMentions([]);
         setCleared(true);
@@ -57,7 +67,7 @@ export function TicketComposer({ ticketId, actorId, logoutGeneration, version, k
       initialized = true;
       setNotice('');
       try {
-        const recovered = recoverComposer(currentComposerRecovery(storageKey, generation), ticketId, actorId, kind);
+        const recovered = recoverComposer(currentComposerRecovery(storageKey, binding, generation), ticketId, actorId, kind);
         if (recovered) {
           setBody(recovered.body); setMentions(recovered.mentions); baseVersion.current = recovered.baseVersion; draftVersion.current = recovered.draftVersion;
           submission.current = recovered.submission; saveAttempt.current = recovered.saveAttempt;

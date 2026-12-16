@@ -99,6 +99,13 @@
       "when": 1700000000013,
       "tag": "014_composer_logout",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1700000000014,
+      "tag": "015_composer_browser_binding",
+      "breakpoints": true
     }
   ]
 }

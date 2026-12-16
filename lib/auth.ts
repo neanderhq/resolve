@@ -7,6 +7,7 @@ import { passwordResetMail } from './mail-template.ts';
 import { managedMailAvailable } from './managed-email-api.ts';
 import { dispatchManagedRecovery, saveManagedMail } from './managed-mail-jobs.ts';
 import { sendPublisherLink, verifyPublisher } from './publisher.ts';
+import { bindComposerBrowser } from './composer-logout-server.ts';
 
 export type Actor = { id: string; tenant_id: string; organization_id: string | null; name: string; email: string; role: 'admin' | 'manager' | 'agent' | 'customer'; business_name: string; slug: string };
 export const INVITATION_TOKEN_PREFIX = 'invitation:';
@@ -52,26 +53,33 @@ export async function signIn(input: Record<string, unknown>) {
   });
 }
 export async function signOut(session: string | undefined, browser?: string, pageActor?: unknown) {
+  if (!session && !browser) return null;
   return transaction(async client => {
-    const result = session ? await client.query<{ user_id: string }>(
-      'UPDATE sessions SET revoked_at=now() WHERE token_hash=$1 RETURNING user_id', [digest(session)],
+    // A pre-deployment session may reach the logout form before its first
+    // recovery check. Only a still-authenticated session can enroll here.
+    if (session && pageActor !== undefined) await bindComposerBrowser(client, session, browser);
+    const result = session ? await client.query<{ user_id: string; composer_browser_token: string | null }>(
+      'UPDATE sessions SET revoked_at=now() WHERE token_hash=$1 RETURNING user_id, composer_browser_token', [digest(session)],
     ) : undefined;
-    if (!browser) return [];
+    const revoked = result?.rows[0];
+    const binding = revoked?.composer_browser_token ?? browser;
+    if (!binding) return null;
     const actors = new Set<string>();
-    const sessionActor = result?.rows[0]?.user_id;
-    if (sessionActor) actors.add(sessionActor);
+    if (revoked) actors.add(revoked.user_id);
     if (typeof pageActor === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(pageActor)) {
       actors.add(pageActor.toLowerCase());
     }
-    const generation = randomUUID();
-    // Revoke and record cleanup in one transaction. Order actor writes consistently.
+    const generations: Record<string, number> = {};
+    // Existing registrations attest both the binding and accounts previously
+    // authenticated in it. Only these registrations can be invalidated.
     for (const actorId of [...actors].sort()) {
-      await client.query(`INSERT INTO composer_logouts(browser_hash, actor_id, generation)
-        SELECT $1,id,$3 FROM users WHERE id=$2
-        ON CONFLICT (browser_hash,actor_id) DO UPDATE SET generation=EXCLUDED.generation`,
-      [digest(browser), actorId, generation]);
+      const { rows: [row] } = await client.query<{ generation: number }>(
+        'UPDATE composer_logouts SET generation=generation+1 WHERE browser_hash=$1 AND actor_id=$2 RETURNING generation',
+        [digest(binding), actorId],
+      );
+      if (row) generations[actorId] = row.generation;
     }
-    return [...actors];
+    return Object.keys(generations).length ? { browser: binding, generations } : null;
   });
 }
 export function mailConfigured() {

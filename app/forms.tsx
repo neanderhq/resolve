@@ -4,7 +4,7 @@ import { useState, useEffect, useId, useRef, type FormEvent, type ReactNode } fr
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { notifyComposerLogout } from '../lib/composer-logout.ts';
+import { notifyComposerLogout, storedComposerBrowser } from '../lib/composer-logout.ts';
 
 export function ActionForm({ operation, children, className = '', focusFeedback = false }: { operation: string; children: ReactNode; className?: string; focusFeedback?: boolean }) {
   const [pending, setPending] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
@@ -18,13 +18,17 @@ export function ActionForm({ operation, children, className = '', focusFeedback 
       const target = new URLSearchParams(window.location.search).get('return_to');
       if (target && /^\/tickets\/[a-f0-9-]{36}$/.test(target)) input.set('return_to', target);
     }
+    if (operation === 'login' || operation === 'logout') {
+      const browser = storedComposerBrowser();
+      if (browser) input.set('composer_browser', browser);
+    }
     setPending(true); setError(''); setMessage('');
     try {
       const response = await fetch(`/api/actions/${operation}`, { method: 'POST', body: input });
       const result = await response.json();
       if (!response.ok) setError(result.error || 'Something went wrong. Please try again.');
       else if (result.redirect) {
-        if (operation === 'logout' && Array.isArray(result.clearedActors)) notifyComposerLogout(result.clearedActors);
+        if (operation === 'logout' && result.composerLogout) notifyComposerLogout(result.composerLogout);
         window.location.assign(result.redirect);
       }
       else setMessage(result.message);

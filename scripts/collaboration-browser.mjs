@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { database } from '../lib/db.ts';
+import { COMPOSER_BROWSER_COOKIE } from '../lib/composer-logout-server.ts';
 import { digest, SESSION_COOKIE } from '../lib/security.ts';
 import { requireIsolatedDatabase } from './fixtures.mjs';
 
@@ -121,6 +122,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await noteForm.getByRole('button', { name: 'Save private note', exact: true }).click();
     await noteForm.getByRole('link', { name: 'Sign in again and return to this conversation', exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).submission, recoveryKey(sourceId, 'note')), unconfirmed.submission);
+    await context.clearCookies({ name: COMPOSER_BROWSER_COOKIE });
     await login(page, 'admin', '/login?return_to=' + encodeURIComponent(source));
     await page.getByText('Add a private note', { exact: true }).click();
     await editor.and(page.locator(':enabled')).waitFor();
@@ -196,6 +198,19 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal((await customer.request.get(origin + '/api/files/' + file.id)).status(), 404);
     assert.equal((await customer.request.get(origin + '/notifications')).status(), 404);
 
+    const unbound = await browser.newContext();
+    try {
+      const rowCount = async () => (await database().query('SELECT count(*)::int AS count FROM composer_logouts')).rows[0].count;
+      const before = await rowCount();
+      const status = await unbound.request.get(origin + '/api/composer-logout');
+      assert.equal(status.status(), 409);
+      const logout = await unbound.request.post(origin + '/api/actions/logout', {
+        headers: { origin }, form: { composer_actor_id: fixture.users.admin.id },
+      });
+      assert.equal(logout.status(), 200);
+      assert.equal(await rowCount(), before);
+    } finally { await unbound.close(); }
+
     const open = await context.newPage(), returning = await context.newPage();
     for (const tab of [open, returning]) tab.on('pageerror', error => errors.push(error.message));
     const draftTicket = await create(marker + ' sign-out draft'), sendTicket = await create(marker + ' sign-out send');
@@ -210,6 +225,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     } };
     for (const tab of [page, open, returning]) {
       await tab.goto(origin + '/login');
+      await tab.waitForFunction(() => sessionStorage.getItem('resolve:composer-browser'));
       await tab.evaluate(entries => {
         for (const [key, record] of entries) sessionStorage.setItem(key, JSON.stringify(record));
       }, [[draftKey, draftRecord], [sendKey, pendingRecord], [unrelatedKey, draftRecord]]);
@@ -235,6 +251,8 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await page.getByRole('menuitem', { name: 'Sign out' }).waitFor({ state: 'hidden' });
     assert.equal(await editor.inputValue(), draftRecord.body + ' edited');
     await page.unroute(logoutPath);
+    await open.route('**/api/composer-logout', route => route.fulfill({ status: 503, json: {} }));
+    assert.equal(await open.evaluate(async () => (await fetch('/api/composer-logout')).status), 503);
 
     // A different account replaces the shared session while the admin page stays open.
     const switcher = await context.newPage();
@@ -253,6 +271,8 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await clickSignOut();
     await page.waitForURL(origin + '/login');
     await open.getByRole('textbox', { name: 'Private note', exact: true }).waitFor({ state: 'detached' });
+    await context.clearCookies({ name: COMPOSER_BROWSER_COOKIE });
+    assert.ok(!(await context.cookies(origin)).some(cookie => cookie.name === COMPOSER_BROWSER_COOKIE));
     await returning.goto(origin + '/login');
     for (const tab of [page, open, returning]) {
       await tab.waitForFunction(keys => keys.every(key => sessionStorage.getItem(key) === null), [draftKey, sendKey]);
@@ -260,8 +280,9 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     }
     await switcher.waitForFunction(key => sessionStorage.getItem(key) === null, managerKey);
     assert.equal((await database().query('SELECT revoked_at IS NOT NULL AS revoked FROM sessions WHERE token_hash=$1', [digest(managerSession.value)])).rows[0]?.revoked, true);
-    assert.deepEqual(await (await manager.request.get(origin + '/api/composer-logout')).json(), {});
-    console.log('PASS: explicit stale-page sign-out clears both accounts’ recovery across Chromium tabs and revokes the current session. Same-account expiry preserves the original note and send key with localStorage reads denied.');
+    const isolated = await (await manager.request.get(origin + '/api/composer-logout')).json();
+    assert.deepEqual(isolated.generations, { [fixture.users.manager.id]: 0 });
+    console.log('PASS: stale-page sign-out clears both accounts, including an open tab with status unavailable and a returning tab without the browser cookie. Unbound logout creates no registration. Session expiry preserves the original note and send key.');
     assert.deepEqual(errors, []);
     console.log('PASS: collaboration Chromium journey covers personal canned text, private mentions, presence, lost draft-save response, expired-session re-login, reload-safe original-send replay, confirmed public/note draft clearing in DB/tab/composer after navigation/reload, and private merge-file preservation with read-only/customer exclusions and no duplicates. Repeated private text is saved canned text, not a revived composer draft.');
   } finally { await Promise.all([context.close(), managerContext.close(), customerContext.close()]); }
