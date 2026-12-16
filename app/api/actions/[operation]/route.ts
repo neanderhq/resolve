@@ -1,7 +1,6 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { randomUUID } from 'node:crypto';
+import { type NextRequest, NextResponse } from 'next/server.js';
 import { completeFirstSetup, requestFirstSetupLink, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
-import { composerLogoutActors, composerLogoutCookie, composerLogoutMaxAge } from '../../../../lib/composer-logout.ts';
+import { composerLogoutActors, composerLogoutCookie, composerLogoutMaxAge, newComposerLogoutGeneration } from '../../../../lib/composer-logout.ts';
 import { issueInvitation, mutate, slaPolicyData } from '../../../../lib/resolve.ts';
 import { enableManagedAutomation } from '../../../../lib/managed-automation.ts';
 import { AppError, cookieOptions, SESSION_COOKIE, validateOrigin } from '../../../../lib/security.ts';
@@ -53,7 +52,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       const sessionActor = await signOut(session);
       // A stale page can show a different account from the shared session cookie.
       const clearedActors = composerLogoutActors(sessionActor, input.composer_actor_id);
-      const logoutGeneration = randomUUID();
+      const logoutGeneration = newComposerLogoutGeneration();
       const response = NextResponse.json({ redirect: '/login', clearedActors, logoutGeneration }, { headers: { 'Cache-Control': 'no-store' } });
       const options = cookieOptions();
       response.cookies.set(SESSION_COOKIE, '', { ...options, maxAge: 0 });

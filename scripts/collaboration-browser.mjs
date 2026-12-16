@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { database } from '../lib/db.ts';
+import { composerLogoutCookie } from '../lib/composer-logout.ts';
 import { digest, SESSION_COOKIE } from '../lib/security.ts';
 import { requireIsolatedDatabase } from './fixtures.mjs';
 
@@ -191,11 +192,14 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal((await customer.request.get(origin + '/api/files/' + file.id)).status(), 404);
     assert.equal((await customer.request.get(origin + '/notifications')).status(), 404);
 
-    const open = await context.newPage(), returning = await context.newPage();
-    for (const tab of [open, returning]) tab.on('pageerror', error => errors.push(error.message));
+    const open = await context.newPage(), returning = await context.newPage(), switcher = await context.newPage();
+    for (const tab of [open, returning, switcher]) tab.on('pageerror', error => errors.push(error.message));
     const draftTicket = await create(marker + ' sign-out draft'), sendTicket = await create(marker + ' sign-out send');
     const draftKey = recoveryKey(draftTicket.split('/').pop(), 'note');
     const sendTicketId = sendTicket.split('/').pop(), sendKey = recoveryKey(sendTicketId, 'note');
+    const managerId = fixture.users.manager.id;
+    const managerDraftKey = `resolve:composer:${managerId}:${draftTicket.split('/').pop()}:note`;
+    const managerSendKey = `resolve:composer:${managerId}:${sendTicketId}:note`;
     const unrelatedKey = `resolve:composer:${fixture.users.customer.id}:${sendTicketId}:reply`;
     const draftText = 'Unsent private note ' + marker, sendText = 'Unconfirmed private note ' + marker;
     const legacyDraft = { body: draftText, mentions: [], baseVersion: 1, draftVersion: 0, submission: null, saveAttempt: null };
@@ -203,11 +207,13 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       ticket_id: sendTicketId, actor_id: fixture.users.admin.id, kind: 'note',
       body: sendText, version: '1', submission_id: randomUUID(), mentions: '[]',
     } };
-    for (const tab of [page, open, returning]) {
+    const managerSend = { ...legacySend, submission: { ...legacySend.submission, actor_id: managerId, submission_id: randomUUID() } };
+    const recoveryEntries = [[draftKey, legacyDraft], [sendKey, legacySend], [managerDraftKey, legacyDraft], [managerSendKey, managerSend], [unrelatedKey, legacyDraft]];
+    for (const tab of [page, open, returning, switcher]) {
       await tab.goto(origin + '/login');
       await tab.evaluate(entries => {
         for (const [key, record] of entries) sessionStorage.setItem(key, JSON.stringify(record));
-      }, [[draftKey, legacyDraft], [sendKey, legacySend], [unrelatedKey, legacyDraft]]);
+      }, recoveryEntries);
     }
     await returning.goto('about:blank');
     await page.goto(origin + draftTicket);
@@ -229,9 +235,36 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await page.route('**/api/actions/logout', route => route.fulfill({ status: 503, json: { error: 'Synthetic sign-out failure' } }));
     await clickSignOut();
     await page.getByRole('alert').filter({ hasText: 'Synthetic sign-out failure' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('menuitem', { name: 'Sign out' }).waitFor({ state: 'hidden' });
     assert.equal(await editor.inputValue(), draftText + ' edited in this tab');
     assert.deepEqual(await open.evaluate(key => JSON.parse(sessionStorage.getItem(key)).submission, sendKey), legacySend.submission);
     await page.unroute('**/api/actions/logout');
+
+    // Replace the shared session while leaving the original admin page open.
+    await login(switcher, 'manager', '/login?return_to=' + encodeURIComponent(sendTicket));
+    const managerSession = (await context.cookies(origin)).find(cookie => cookie.name === SESSION_COOKIE);
+    assert.ok(managerSession);
+    await switcher.getByText('Add a private note', { exact: true }).click();
+    const managerEditor = switcher.getByRole('textbox', { name: 'Private note', exact: true });
+    await switcher.getByRole('button', { name: 'Restore original unconfirmed send', exact: true }).waitFor();
+    assert.equal(await managerEditor.inputValue(), sendText);
+
+    const secure = origin.startsWith('https:');
+    const rejectedMarkers = [fixture.users.admin.id, managerId].map(id => composerLogoutCookie(id, secure));
+    await page.route('**/api/actions/logout', async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      const cookies = response.headersArray().filter(header => header.name.toLowerCase() === 'set-cookie');
+      for (const name of rejectedMarkers) {
+        assert.ok(cookies.some(header => header.value.startsWith(name + '=')));
+        await context.clearCookies({ name });
+      }
+      // Retain session-cookie deletion while rejecting the composer markers.
+      const sessionDeletion = cookies.find(header => header.value.startsWith(SESSION_COOKIE + '='));
+      assert.ok(sessionDeletion);
+      await route.fulfill({ response, headers: { ...response.headers(), 'set-cookie': sessionDeletion.value } });
+    });
     await page.evaluate(() => {
       const setItem = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key, value) {
@@ -242,12 +275,16 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await clickSignOut();
     await page.waitForURL(origin + '/login');
     await openEditor.waitFor({ state: 'detached' });
+    await managerEditor.waitFor({ state: 'detached' });
+    assert.ok(!(await context.cookies(origin)).some(cookie => rejectedMarkers.includes(cookie.name) || cookie.name === SESSION_COOKIE));
+    assert.equal((await database().query('SELECT revoked_at IS NOT NULL AS revoked FROM sessions WHERE token_hash=$1', [digest(managerSession.value)])).rows[0]?.revoked, true);
     await returning.goto(origin + '/login');
-    for (const tab of [page, open, returning]) {
-      await tab.waitForFunction(keys => keys.every(key => sessionStorage.getItem(key) === null), [draftKey, sendKey]);
+    const affectedKeys = [draftKey, sendKey, managerDraftKey, managerSendKey];
+    for (const tab of [page, open, switcher, returning]) {
+      await tab.waitForFunction(keys => keys.every(key => sessionStorage.getItem(key) === null), affectedKeys);
       assert.ok(await tab.evaluate(key => sessionStorage.getItem(key), unrelatedKey));
     }
-    console.log('PASS: same-account expiry restores pre-deployment recovery and its original send key. Successful sign-out clears private drafts and pending sends in initiating, open, and returning Chromium tabs with the localStorage notification write denied.');
+    console.log('PASS: same-account expiry restores pre-deployment recovery and its original send key. Stale-page sign-out revokes the current session and clears both accounts’ private drafts and pending sends in initiating, open, and returning Chromium tabs despite a rejected marker cookie and denied notification write.');
     assert.deepEqual(errors, []);
     console.log('PASS: collaboration Chromium journey covers personal canned text, private mentions, presence, lost draft-save response, expired-session re-login, reload-safe original-send replay, confirmed public/note draft clearing in DB/tab/composer after navigation/reload, and private merge-file preservation with read-only/customer exclusions and no duplicates. Repeated private text is saved canned text, not a revived composer draft.');
   } finally { await Promise.all([context.close(), managerContext.close(), customerContext.close()]); }

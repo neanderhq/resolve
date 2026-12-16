@@ -1,6 +1,8 @@
 const recoveryPrefix = 'resolve:composer:';
 const logoutEvent = 'resolve:composer-logout';
+const logoutMarkerPrefix = logoutEvent + ':';
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const generationFormat = /^\d{16}-[a-f0-9-]{36}$/;
 export const composerLogoutMaxAge = 400 * 24 * 60 * 60;
 
 export function composerLogoutActors(...ids: unknown[]) {
@@ -11,10 +13,34 @@ export function composerLogoutCookie(actorId: string, secure: boolean) {
   return `${secure ? '__Host-' : ''}resolve_composer_logout_${actorId}`;
 }
 
+export function newComposerLogoutGeneration() {
+  return `${String(Date.now()).padStart(16, '0')}-${crypto.randomUUID()}`;
+}
+
+function newerGeneration(first: string | null, second: string | null) {
+  if (first === null) return second;
+  if (second === null) return first;
+  return first > second ? first : second;
+}
+
+function validGeneration(value: string | null | undefined) {
+  return value && generationFormat.test(value) ? value : null;
+}
+
+function storedLogoutGeneration(actorId: string) {
+  try { return validGeneration(localStorage.getItem(logoutMarkerPrefix + actorId)); }
+  catch { return null; }
+}
+
 export function composerLogoutGeneration(actorId: string): string | null {
   const prefix = composerLogoutCookie(actorId, location.protocol === 'https:') + '=';
-  return document.cookie.split(';').map(cookie => cookie.trim())
-    .find(cookie => cookie.startsWith(prefix))?.slice(prefix.length) ?? null;
+  let cookieGeneration: string | null = null;
+  try {
+    cookieGeneration = validGeneration(document.cookie.split(';').map(cookie => cookie.trim())
+      .find(cookie => cookie.startsWith(prefix))?.slice(prefix.length));
+  } catch { /* The persistent browser marker can still be read. */ }
+  // When both stores are readable, a stale value in either store must not hide a later logout.
+  return newerGeneration(cookieGeneration, storedLogoutGeneration(actorId));
 }
 
 export function currentComposerRecovery(key: string, generation: string | null) {
@@ -50,10 +76,14 @@ export function pruneComposerRecovery(forceActors: readonly string[] = []) {
 
 export function notifyComposerLogout(actors: string[], generation: string) {
   pruneComposerRecovery(actors);
-  // A live notification also clears open tabs if the browser rejects the cookie.
-  let forceActors = actors;
-  try { forceActors = actors.filter(actorId => composerLogoutGeneration(actorId) !== generation); }
-  catch { /* Use the live notification when cookies cannot be read. */ }
+  for (const actorId of actors) {
+    try {
+      const previous = storedLogoutGeneration(actorId);
+      if (newerGeneration(previous, generation) !== previous) localStorage.setItem(logoutMarkerPrefix + actorId, generation);
+    } catch { /* The server cookie can still be used by returning tabs. */ }
+  }
+  // Live notices also clear open tabs when neither persistent write succeeds.
+  const forceActors = actors.filter(actorId => composerLogoutGeneration(actorId) !== generation);
   window.dispatchEvent(new CustomEvent(logoutEvent, { detail: actors }));
   try {
     localStorage.setItem(logoutEvent, JSON.stringify({ generation, forceActors }));
@@ -74,6 +104,10 @@ export function watchComposerLogout(check: (forceActors?: string[]) => void) {
     if (Array.isArray(data?.forceActors)) check(data.forceActors);
   }
   function onStorage(event: StorageEvent) {
+    if (event.key?.startsWith(logoutMarkerPrefix) && event.newValue) {
+      check();
+      return;
+    }
     if (event.key !== logoutEvent || !event.newValue) return;
     try { onMessage(JSON.parse(event.newValue)); } catch { /* Ignore malformed notices. */ }
   }
@@ -86,7 +120,7 @@ export function watchComposerLogout(check: (forceActors?: string[]) => void) {
   try {
     channel = new BroadcastChannel(logoutEvent);
     channel.onmessage = event => onMessage(event.data);
-  } catch { /* Returning tabs check the cookie directly. */ }
+  } catch { /* Returning tabs read the persistent markers. */ }
   return () => {
     window.removeEventListener(logoutEvent, onLocal);
     window.removeEventListener('pageshow', onReturn);
