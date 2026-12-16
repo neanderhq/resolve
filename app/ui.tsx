@@ -26,7 +26,7 @@ export function Shell({ user, children, active = 'tickets' }: { user: Actor; chi
       <Drawer brand={brand}>{destinations}</Drawer>
       <nav aria-label="Breadcrumb"><Link href="/">Workspace</Link> / <span aria-current="page">{active === 'manage' ? 'People & teams' : active === 'help' ? 'Help centre' : active === 'knowledge' ? 'Knowledge base' : active === 'reports' ? 'Reports' : 'Tickets'}</span></nav>
       <Account name={user.name} detail={`${user.business_name} · ${user.role}`}>
-        <ActionForm operation="logout"><LogoutItem /></ActionForm>
+        <ActionForm operation="logout"><input type="hidden" name="composer_actor_id" value={user.id} /><LogoutItem /></ActionForm>
       </Account>
     </header><main className="content">{children}</main><footer>Made for moving things forward. <strong>Resolve</strong></footer></div></div>;
 }

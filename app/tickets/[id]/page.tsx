@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import Link from 'next/link';
+import { cookies } from 'next/headers';
+import { COMPOSER_BROWSER_COOKIE, composerBrowserToken } from '../../../lib/composer-logout-server.ts';
 import { notFound, redirect } from 'next/navigation';
 import { ticketData } from '../../../lib/resolve.ts';
 import { TicketGrants } from '../../ticket-grants';
@@ -27,8 +29,9 @@ const managedReceiptLabel: Record<string, string> = {
 
 export default async function TicketPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params, session = await sessionToken();
-  const data = await ticketData(session, id).catch(error => { if (error instanceof AppError && error.status === 401) redirect(`/login?session=ended&return_to=${encodeURIComponent(`/tickets/${id}`)}`); if (error instanceof AppError && [400, 404].includes(error.status)) notFound(); return handlePageError(error); });
-  const { user, ticket, messages, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices } = data;
+  const browser = composerBrowserToken((await cookies()).get(COMPOSER_BROWSER_COOKIE)?.value);
+  const data = await ticketData(session, id, browser).catch(error => { if (error instanceof AppError && error.status === 401) redirect(`/login?session=ended&return_to=${encodeURIComponent(`/tickets/${id}`)}`); if (error instanceof AppError && [400, 404].includes(error.status)) notFound(); return handlePageError(error); });
+  const { user, ticket, composerGeneration, messages, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices } = data;
   const writable = !ticket.merged_into;
   const staff = user.role !== 'customer', people = canAssign ? { groups: user.role === 'admin' ? groups : groups.filter(group => group.id === ticket.group_id), contacts: assignees } : null;
   const fields = <><input type="hidden" name="ticket_id" value={ticket.id} /><input type="hidden" name="actor_id" value={user.id} /><input type="hidden" name="version" value={ticket.version} /></>;
@@ -46,10 +49,10 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
       {ticket.followup_of && <p className="notice">This is a linked follow-up. Links do not grant access to the previous conversation.</p>}
       <div className="panel messages">{messages.map(message => <article id={`message-${message.id}`} key={message.id} className={`message ${message.private ? 'private-note' : ''}`}><header><span className="avatar">{message.author.slice(0, 1)}</span><div><strong>{message.author}</strong><small>{message.private ? 'Private note · staff only' : message.role === 'customer' ? 'Customer · public reply' : 'Staff · public reply'}</small></div><DateLabel date={message.created_at} /></header>{message.ticket_id !== ticket.id && <p className="muted">Preserved from a merged conversation. <Link href={`/tickets/${message.ticket_id}`}>View original</Link></p>}<p>{message.body}</p>{files.filter(file => file.message_id === message.id).map(file => <p key={file.id}><a href={`/api/files/${file.id}`}>Download {file.filename}</a></p>)}{writable && message.ticket_id === ticket.id && message.author_id === user.id && ticket.status !== 'closed' && <FileUpload ticket={ticket.id} message={message.id} id={randomUUID()} />}</article>)}</div>
       {writable && <div className="panel reply-panel"><h2>Keep the conversation moving.</h2><p className="muted">Replies appear in Resolve. With managed email and scheduled automation enabled, Resolve queues staff replies for email. Provider acceptance does not confirm inbox delivery. Files stay in Resolve behind sign-in. Late requester replies create an unshared triage follow-up.</p>
-        <TicketComposer ticketId={ticket.id} actorId={user.id} version={ticket.version} kind="reply" draft={drafts.find(draft => draft.kind === 'reply')} submissionId={randomUUID()} canned={canned} mentionChoices={mentionChoices} />
-        {staff && ticket.status !== 'closed' && <details><summary>Add a private note</summary><TicketComposer ticketId={ticket.id} actorId={user.id} version={ticket.version} kind="note" draft={drafts.find(draft => draft.kind === 'note')} submissionId={randomUUID()} canned={canned} mentionChoices={mentionChoices} /></details>}
+        <TicketComposer key={user.id + ticket.id + ":reply"} ticketId={ticket.id} actorId={user.id} logoutGeneration={composerGeneration} version={ticket.version} kind="reply" draft={drafts.find(draft => draft.kind === 'reply')} submissionId={randomUUID()} canned={canned} mentionChoices={mentionChoices} />
+        {staff && ticket.status !== 'closed' && <details><summary>Add a private note</summary><TicketComposer key={user.id + ticket.id + ":note"} ticketId={ticket.id} actorId={user.id} logoutGeneration={composerGeneration} version={ticket.version} kind="note" draft={drafts.find(draft => draft.kind === 'note')} submissionId={randomUUID()} canned={canned} mentionChoices={mentionChoices} /></details>}
       </div>}
-      {!writable && <><TicketComposer ticketId={ticket.id} actorId={user.id} version={ticket.version} kind="reply" submissionId={randomUUID()} recoveryOnly />{staff && <TicketComposer ticketId={ticket.id} actorId={user.id} version={ticket.version} kind="note" submissionId={randomUUID()} recoveryOnly />}</>}
+      {!writable && <><TicketComposer key={user.id + ticket.id + ":reply"} ticketId={ticket.id} actorId={user.id} logoutGeneration={composerGeneration} version={ticket.version} kind="reply" submissionId={randomUUID()} recoveryOnly />{staff && <TicketComposer key={user.id + ticket.id + ":note"} ticketId={ticket.id} actorId={user.id} logoutGeneration={composerGeneration} version={ticket.version} kind="note" submissionId={randomUUID()} recoveryOnly />}</>}
     </section><aside className="ticket-details" aria-label="Ticket details">
       <TicketSla state={data.sla} admin={user.role === 'admin'} />
       {staff && data.automation.length > 0 && <section className="panel"><h2>Automation activity</h2>{data.automation.map(action => <p key={action.id}>{action.detail} · <DateLabel date={action.created_at} /></p>)}</section>}

@@ -2,7 +2,8 @@ import { type NextRequest, NextResponse } from 'next/server.js';
 import { completeFirstSetup, requestFirstSetupLink, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
 import { issueInvitation, mutate, slaPolicyData } from '../../../../lib/resolve.ts';
 import { enableManagedAutomation } from '../../../../lib/managed-automation.ts';
-import { AppError, cookieOptions, SESSION_COOKIE, validateOrigin } from '../../../../lib/security.ts';
+import { AppError, cookieOptions, SESSION_COOKIE, token, validateOrigin } from '../../../../lib/security.ts';
+import { COMPOSER_BROWSER_COOKIE, composerBrowserMaxAge, composerBrowserToken } from '../../../../lib/composer-logout-server.ts';
 
 export const runtime = 'nodejs';
 export async function POST(request: NextRequest, context: { params: Promise<{ operation: string }> }) {
@@ -47,7 +48,15 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       await enableManagedAutomation(user.tenant_id);
       return NextResponse.json({ message: 'Scheduled SLA checks enabled. Neander runs them every five minutes.' }, { headers: { 'Cache-Control': 'no-store' } });
     }
-    else if (operation === 'logout') { await signOut(session); redirect = '/login'; }
+    else if (operation === 'logout') {
+      const browser = composerBrowserToken(request.cookies.get(COMPOSER_BROWSER_COOKIE)?.value) ?? token();
+      const clearedActors = await signOut(session, browser, input.composer_actor_id);
+      const options = cookieOptions();
+      const response = NextResponse.json({ redirect: '/login', clearedActors }, { headers: { 'Cache-Control': 'no-store' } });
+      response.cookies.set(SESSION_COOKIE, '', { ...options, maxAge: 0 });
+      response.cookies.set(COMPOSER_BROWSER_COOKIE, browser, { ...options, maxAge: composerBrowserMaxAge });
+      return response;
+    }
     else if (operation === 'recover') { await requestRecovery(input); return NextResponse.json({ message: 'If an active account matches, a recovery email has been requested. Check your inbox; delivery depends on your mail provider.' }, { headers: { 'Cache-Control': 'no-store' } }); }
     else if (operation === 'reset') { await resetPassword(input); redirect = '/login?reset=done'; }
     else {
@@ -55,8 +64,13 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       if (operation === 'save-draft') return NextResponse.json({ message: 'Draft saved to your account.', version: Number(input.draft_version) + 1 }, { headers: { 'Cache-Control': 'no-store' } });
     }
     const response = NextResponse.json({ redirect }, { headers: { 'Cache-Control': 'no-store' } });
-    if (newSession) response.cookies.set(SESSION_COOKIE, newSession, cookieOptions());
-    if (operation === 'logout' || operation === 'reset') response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });
+    if (newSession) {
+      const options = cookieOptions();
+      const browser = composerBrowserToken(request.cookies.get(COMPOSER_BROWSER_COOKIE)?.value) ?? token();
+      response.cookies.set(SESSION_COOKIE, newSession, options);
+      response.cookies.set(COMPOSER_BROWSER_COOKIE, browser, { ...options, maxAge: composerBrowserMaxAge });
+    }
+    if (operation === 'reset') response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });
     return response;
   } catch (error) {
     const duplicate = typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';

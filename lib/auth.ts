@@ -51,8 +51,28 @@ export async function signIn(input: Record<string, unknown>) {
     return startSession(client, user.tenant_id, user.id);
   });
 }
-export async function signOut(session: string | undefined) {
-  if (session) await transaction(client => client.query('UPDATE sessions SET revoked_at=now() WHERE token_hash=$1', [digest(session)]));
+export async function signOut(session: string | undefined, browser?: string, pageActor?: unknown) {
+  return transaction(async client => {
+    const result = session ? await client.query<{ user_id: string }>(
+      'UPDATE sessions SET revoked_at=now() WHERE token_hash=$1 RETURNING user_id', [digest(session)],
+    ) : undefined;
+    if (!browser) return [];
+    const actors = new Set<string>();
+    const sessionActor = result?.rows[0]?.user_id;
+    if (sessionActor) actors.add(sessionActor);
+    if (typeof pageActor === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(pageActor)) {
+      actors.add(pageActor.toLowerCase());
+    }
+    const generation = randomUUID();
+    // Revoke and record cleanup in one transaction. Order actor writes consistently.
+    for (const actorId of [...actors].sort()) {
+      await client.query(`INSERT INTO composer_logouts(browser_hash, actor_id, generation)
+        SELECT $1,id,$3 FROM users WHERE id=$2
+        ON CONFLICT (browser_hash,actor_id) DO UPDATE SET generation=EXCLUDED.generation`,
+      [digest(browser), actorId, generation]);
+    }
+    return [...actors];
+  });
 }
 export function mailConfigured() {
   const historicalFixture = process.env.RESOLVE_ISOLATED_TEST === '1' && process.env.RESEND_API_KEY && process.env.EMAIL_FROM;
