@@ -109,7 +109,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     // Use the record format written before logout tracking shipped.
     await page.evaluate(key => {
       const legacy = JSON.parse(sessionStorage.getItem(key));
-      delete legacy.logoutGeneration;
+      delete legacy.openedAt;
       sessionStorage.setItem(key, JSON.stringify(legacy));
     }, recoveryKey(sourceId, 'note'));
     const currentSession = (await context.cookies()).find(cookie => cookie.name === SESSION_COOKIE);
@@ -193,7 +193,8 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal((await customer.request.get(origin + '/notifications')).status(), 404);
 
     const open = await context.newPage(), returning = await context.newPage(), switcher = await context.newPage();
-    for (const tab of [open, returning, switcher]) tab.on('pageerror', error => errors.push(error.message));
+    const unverifiedReturning = await context.newPage();
+    for (const tab of [open, returning, switcher, unverifiedReturning]) tab.on('pageerror', error => errors.push(error.message));
     const draftTicket = await create(marker + ' sign-out draft'), sendTicket = await create(marker + ' sign-out send');
     const draftKey = recoveryKey(draftTicket.split('/').pop(), 'note');
     const sendTicketId = sendTicket.split('/').pop(), sendKey = recoveryKey(sendTicketId, 'note');
@@ -209,13 +210,17 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     } };
     const managerSend = { ...legacySend, submission: { ...legacySend.submission, actor_id: managerId, submission_id: randomUUID() } };
     const recoveryEntries = [[draftKey, legacyDraft], [sendKey, legacySend], [managerDraftKey, legacyDraft], [managerSendKey, managerSend], [unrelatedKey, legacyDraft]];
-    for (const tab of [page, open, returning, switcher]) {
+    const olderGeneration = String(Date.now() - 60_000).padStart(16, '0') + '-' + randomUUID();
+    for (const tab of [page, open, returning, switcher, unverifiedReturning]) {
       await tab.goto(origin + '/login');
       await tab.evaluate(entries => {
         for (const [key, record] of entries) sessionStorage.setItem(key, JSON.stringify(record));
-      }, recoveryEntries);
+      }, tab === unverifiedReturning ? recoveryEntries.map(([key, record]) => [
+        key, key === unrelatedKey ? record : { ...record, logoutGeneration: olderGeneration },
+      ]) : recoveryEntries);
     }
     await returning.goto('about:blank');
+    await unverifiedReturning.goto('about:blank');
     await page.goto(origin + draftTicket);
     await page.getByText('Add a private note', { exact: true }).click();
     await editor.and(page.locator(':enabled')).waitFor();
@@ -251,7 +256,16 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal(await managerEditor.inputValue(), sendText);
 
     const secure = origin.startsWith('https:');
-    const rejectedMarkers = [fixture.users.admin.id, managerId].map(id => composerLogoutCookie(id, secure));
+    const affectedActors = [fixture.users.admin.id, managerId];
+    const rejectedMarkers = affectedActors.map(id => composerLogoutCookie(id, secure));
+    const markerKeys = affectedActors.map(id => 'resolve:composer-logout:' + id);
+    const denyMarkerReads = (keys) => {
+      const getItem = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key) {
+        if (this === localStorage && keys.includes(key)) throw new DOMException('Synthetic marker read denial', 'SecurityError');
+        return getItem.call(this, key);
+      };
+    };
     await page.route('**/api/actions/logout', async route => {
       const response = await route.fetch();
       assert.equal(response.status(), 200);
@@ -279,12 +293,67 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.ok(!(await context.cookies(origin)).some(cookie => rejectedMarkers.includes(cookie.name) || cookie.name === SESSION_COOKIE));
     assert.equal((await database().query('SELECT revoked_at IS NOT NULL AS revoked FROM sessions WHERE token_hash=$1', [digest(managerSession.value)])).rows[0]?.revoked, true);
     await returning.goto(origin + '/login');
+    // This tab missed live delivery and can only read its older cookie marker.
+    await context.addCookies(rejectedMarkers.map(name => ({ name, value: olderGeneration, url: origin + '/' })));
+    await unverifiedReturning.addInitScript(denyMarkerReads, markerKeys);
+    await unverifiedReturning.goto(origin + '/login');
     const affectedKeys = [draftKey, sendKey, managerDraftKey, managerSendKey];
-    for (const tab of [page, open, switcher, returning]) {
+    for (const tab of [page, open, switcher, returning, unverifiedReturning]) {
       await tab.waitForFunction(keys => keys.every(key => sessionStorage.getItem(key) === null), affectedKeys);
       assert.ok(await tab.evaluate(key => sessionStorage.getItem(key), unrelatedKey));
     }
     console.log('PASS: same-account expiry restores pre-deployment recovery and its original send key. Stale-page sign-out revokes the current session and clears both accounts’ private drafts and pending sends in initiating, open, and returning Chromium tabs despite a rejected marker cookie and denied notification write.');
+    console.log('PASS: returning Chromium tab clears private drafts and pending sends when the store that recorded logout is unreadable.');
+
+    // A new authenticated page starts after the earlier logout. Its draft and
+    // send key must survive when that earlier marker becomes readable.
+    const fresh = await context.newPage();
+    fresh.on('pageerror', error => errors.push(error.message));
+    await fresh.bringToFront();
+    const managerMarkerKey = markerKeys[1];
+    await fresh.goto(origin + '/login');
+    const priorLogout = await fresh.evaluate(key => localStorage.getItem(key), managerMarkerKey);
+    assert.ok(priorLogout);
+    assert.ok(priorLogout > olderGeneration);
+    await fresh.addInitScript(key => {
+      if (!sessionStorage.getItem('deny-composer-marker')) return;
+      const getItem = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (name) {
+        if (this === localStorage && name === key && sessionStorage.getItem('deny-composer-marker')) {
+          throw new DOMException('Synthetic marker read denial', 'SecurityError');
+        }
+        return getItem.call(this, name);
+      };
+    }, managerMarkerKey);
+    await fresh.evaluate(() => sessionStorage.setItem('deny-composer-marker', '1'));
+    const returnToNote = '/login?return_to=' + encodeURIComponent(sendTicket);
+    await login(fresh, 'manager', returnToNote);
+    await fresh.getByText('Add a private note', { exact: true }).click();
+    const freshEditor = fresh.getByRole('textbox', { name: 'Private note', exact: true });
+    const freshForm = freshEditor.locator('xpath=ancestor::form');
+    await freshEditor.and(fresh.locator(':enabled')).waitFor();
+    const browserOnlyNote = 'Browser-only note after earlier logout ' + marker;
+    await freshEditor.fill(browserOnlyNote);
+    await fresh.route('**/api/actions/save-draft', route => route.fulfill({ status: 200, json: { version: 1 } }));
+    await fresh.route('**/api/actions/note', route => route.abort('failed'));
+    await freshForm.getByRole('button', { name: 'Save private note', exact: true }).click();
+    await freshForm.getByRole('status').filter({ hasText: 'Send not confirmed.' }).waitFor();
+    const pending = await fresh.evaluate(key => JSON.parse(sessionStorage.getItem(key)), managerSendKey);
+    assert.ok(pending.submission.submission_id);
+    assert.ok(pending.openedAt > Number(priorLogout.slice(0, 16)));
+    assert.equal((await database().query(
+      'SELECT 1 FROM ticket_drafts WHERE ticket_id=$1 AND user_id=$2 AND kind=$3', [sendTicketId, managerId, 'note'],
+    )).rowCount, 0);
+    const expiring = (await context.cookies(origin)).find(cookie => cookie.name === SESSION_COOKIE);
+    assert.ok(expiring);
+    await database().query("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token_hash=$1", [digest(expiring.value)]);
+    await fresh.evaluate(() => sessionStorage.removeItem('deny-composer-marker'));
+    await login(fresh, 'manager', returnToNote);
+    await fresh.getByText('Add a private note', { exact: true }).click();
+    await freshForm.getByRole('button', { name: 'Restore original unconfirmed send', exact: true }).waitFor();
+    assert.equal(await freshEditor.inputValue(), browserOnlyNote);
+    assert.deepEqual(await fresh.evaluate(key => JSON.parse(sessionStorage.getItem(key)).submission, managerSendKey), pending.submission);
+    console.log('PASS: expiry and same-account re-login restore a browser-only draft and original send key when an earlier logout marker becomes readable.');
     assert.deepEqual(errors, []);
     console.log('PASS: collaboration Chromium journey covers personal canned text, private mentions, presence, lost draft-save response, expired-session re-login, reload-safe original-send replay, confirmed public/note draft clearing in DB/tab/composer after navigation/reload, and private merge-file preservation with read-only/customer exclusions and no duplicates. Repeated private text is saved canned text, not a revived composer draft.');
   } finally { await Promise.all([context.close(), managerContext.close(), customerContext.close()]); }
