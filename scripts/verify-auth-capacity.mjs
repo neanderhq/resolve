@@ -24,6 +24,50 @@ const mailFixture = `
   }).listen(8091, '127.0.0.1');
 `;
 
+async function blockedQuotaChecks(db, pid) {
+  const blocked = await db.query(`SELECT 1 FROM pg_stat_activity
+    WHERE query LIKE 'INSERT INTO rate_limits%' AND $1::int=ANY(pg_blocking_pids(pid))`, [pid]);
+  return blocked.rowCount;
+}
+
+async function waitForQuotaChecks(db, pid, expected, message) {
+  const deadline = Date.now() + 5_000;
+  while (await blockedQuotaChecks(db, pid) < expected) {
+    assert.ok(Date.now() < deadline, message);
+    await delay(20);
+  }
+}
+
+async function verifyRecoveryAdmission({ db, post, seed, recover }) {
+  const sources = ['192.0.2.50', '192.0.2.51', '192.0.2.52'];
+  const keys = sources.map(source => `recovery:source:${source}`);
+  for (const key of keys) await seed(key, 9);
+  const controller = await db.connect();
+  const denials = [];
+  try {
+    await controller.query('BEGIN');
+    const { rows: [{ pid }] } = await controller.query('SELECT pg_backend_pid() AS pid');
+    // Model source counters reaching their limit while the independent recovery uses its own quota.
+    await controller.query('UPDATE rate_limits SET count=10 WHERE key=ANY($1::text[])', [keys.map(digest)]);
+    for (const source of sources) {
+      const response = post('recover', recover, source);
+      void response.catch(() => {});
+      denials.push(response);
+    }
+    await waitForQuotaChecks(db, pid, sources.length, 'Source quota checks reached their held counters');
+    assert.equal((await post('recover', recover)).status, 200);
+    assert.equal(await blockedQuotaChecks(db, pid), sources.length, 'Independent recovery finished while source checks were still pending');
+    await controller.query('COMMIT');
+  } catch (error) {
+    await controller.query('ROLLBACK');
+    throw error;
+  } finally {
+    controller.release();
+    await Promise.allSettled(denials);
+  }
+  for (const denial of await Promise.all(denials)) assert.equal(denial.status, 429);
+}
+
 async function verifyLoginOverload({ db, post, seed, count, fixture }) {
   const people = [fixture.users.otherAgent, fixture.users.outsideAgent, fixture.users.otherManager];
   const accounts = people.map(({ workspace, email }) => `login:${workspace}:${email}`);
@@ -46,14 +90,7 @@ async function verifyLoginOverload({ db, post, seed, count, fixture }) {
     const { rows: [{ pid }] } = await controller.query('SELECT pg_backend_pid() AS pid');
     await controller.query('SELECT 1 FROM rate_limits WHERE key=$1 FOR UPDATE', [digest(accounts[0])]);
     login(0);
-    const deadline = Date.now() + 5_000;
-    while (true) {
-      const blocked = await db.query(`SELECT 1 FROM pg_stat_activity
-        WHERE query LIKE 'INSERT INTO rate_limits%' AND $1::int=ANY(pg_blocking_pids(pid))`, [pid]);
-      if (blocked.rowCount) break;
-      assert.ok(Date.now() < deadline, 'First login reached its account charge with the verifier reserved');
-      await delay(20);
-    }
+    await waitForQuotaChecks(db, pid, 1, 'First login reached its account charge with the verifier reserved');
 
     // Either client can get the wait slot. The other must get a retry response before the lock opens.
     const contender = index => login(index).then(response => ({ index, response }));
@@ -130,7 +167,7 @@ export async function verifyAuthCapacity({ image, network, name, databaseUrl, fi
     await seed(`recovery:source:${blocked}`, 10);
     await seed(`reset:source:${blocked}`, 10);
     await seed(accountKey, 10);
-    await seed(tenantKey, 100);
+    await seed(tenantKey, 0);
     const verifiedBefore = await count('login:verified');
     const loginKey = `login:${recipient.workspace}:${recipient.email}`;
     const loginBefore = await count(loginKey);
@@ -143,7 +180,7 @@ export async function verifyAuthCapacity({ image, network, name, databaseUrl, fi
     assert.equal(await count('login:verified'), verifiedBefore);
     assert.equal(await count(loginKey), loginBefore);
     assert.equal(await count(recipientKey), recipientBefore);
-    assert.equal(await count(tenantKey), 100);
+    assert.equal(await count(tenantKey), 0);
     assert.equal(messages().length, 0);
 
     const [limited, valid] = await Promise.all([
@@ -155,14 +192,17 @@ export async function verifyAuthCapacity({ image, network, name, databaseUrl, fi
     assert.equal(valid.status, 200);
     assert.ok(valid.headers.get('set-cookie')?.startsWith('resolve_session='));
 
+    await seed(tenantKey, 100);
     assert.equal((await post('recover', recover)).status, 200);
     assert.equal(messages().length, 0);
     assert.equal(await count(recipientKey), recipientBefore, 'Tenant denial rolls back the recipient charge');
     await db.query('DELETE FROM rate_limits WHERE key=$1', [digest(tenantKey)]);
-    assert.equal((await post('recover', recover)).status, 200);
+    await verifyRecoveryAdmission({ db, post, seed, recover });
     const delivered = messages();
     assert.equal(delivered.length, 1, 'Recovery reached the provider without scheduled checks');
     assert.equal(delivered[0].to, recipient.email);
+    assert.equal(await count(recipientKey), recipientBefore + 1);
+    assert.equal(await count(tenantKey), 1);
     const token = delivered[0].text.match(/#token=([a-f0-9]{64})/)?.[1];
     assert.ok(token);
     const reset = { token, password: fixture.password };
@@ -173,6 +213,7 @@ export async function verifyAuthCapacity({ image, network, name, databaseUrl, fi
     assert.equal((await post('reset', reset)).status, 400);
     for (const key of legacyShared) assert.equal(await count(key), 500);
     console.log('PASS: built-image auth actions preserved independent login, recovery delivery and reset under quota contention.');
+    console.log('PASS: built-image recovery completed while other source-quota denials were pending.');
     await verifyLoginOverload({ db, post, seed, count, fixture });
   } finally {
     execFileSync('docker', ['rm', '--force', '--volumes', name], { stdio: 'pipe' });

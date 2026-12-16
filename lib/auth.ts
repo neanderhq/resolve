@@ -16,7 +16,10 @@ class RateLimitError extends AppError {
   constructor() { super('Too many attempts. Please try again in 15 minutes.', 429); }
 }
 export async function rateLimit(key: string, limit: number, minutes = 15, client?: PoolClient) {
-  const result = await (client ?? database()).query(`INSERT INTO rate_limits(key,count,resets_at) VALUES($1,1,now()+$2 * interval '1 minute')
+  // Skip locking an exhausted counter and keep the atomic check for concurrent charges.
+  const result = await (client ?? database()).query(`INSERT INTO rate_limits(key,count,resets_at)
+    SELECT $1,1,now()+$2 * interval '1 minute'
+    WHERE NOT EXISTS (SELECT 1 FROM rate_limits WHERE key=$1 AND count >= $3 AND resets_at > now())
     ON CONFLICT(key) DO UPDATE SET count=CASE WHEN rate_limits.resets_at<=now() THEN 1 ELSE rate_limits.count+1 END,
     resets_at=CASE WHEN rate_limits.resets_at<=now() THEN EXCLUDED.resets_at ELSE rate_limits.resets_at END
     WHERE rate_limits.resets_at<=now() OR rate_limits.count<$3 RETURNING count`, [digest(key), minutes, limit]);
@@ -30,19 +33,33 @@ const authLimits = {
   reset: { pending: 0, maxPending: 4, attemptsPerSource: 10, sources: new Set<string>() },
 };
 const authBusy = () => new AppError('Resolve is busy. Please try again shortly.', 429);
+// Each source check can hold one connection. Leave at least one of five for other work.
+const maxPendingSourceChecks = 4;
+let pendingSourceChecks = 0;
 
 async function authAttempt<T>(operation: keyof typeof authLimits, source: string | undefined, work: () => Promise<T>) {
   const limit = authLimits[operation];
   if (source && limit.sources.has(source)) throw authBusy();
-  if (limit.pending >= limit.maxPending) throw authBusy();
-  limit.pending++;
   if (source) limit.sources.add(source);
   try {
-    if (source) await rateLimit(`${operation}:source:${source}`, limit.attemptsPerSource);
-    return await work();
+    if (source) {
+      if (pendingSourceChecks >= maxPendingSourceChecks) throw authBusy();
+      pendingSourceChecks++;
+      try {
+        await rateLimit(`${operation}:source:${source}`, limit.attemptsPerSource);
+      } finally {
+        pendingSourceChecks--;
+      }
+    }
+    if (limit.pending >= limit.maxPending) throw authBusy();
+    limit.pending++;
+    try {
+      return await work();
+    } finally {
+      limit.pending--;
+    }
   } finally {
     if (source) limit.sources.delete(source);
-    limit.pending--;
   }
 }
 export async function actor(client: PoolClient, session: string | undefined): Promise<Actor> {
