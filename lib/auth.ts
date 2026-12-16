@@ -77,8 +77,7 @@ function finishLoginVerification() {
 }
 
 async function verifyLogin(account: string, secret: string, hash: string) {
-  const exhausted = await database().query('SELECT 1 FROM rate_limits WHERE key=$1 AND count>=$2 AND resets_at>now()', [digest(account), loginAccountLimit]);
-  if (exhausted.rowCount || verifyingAccount === account || waitingLogin) throw invalidLogin();
+  if (verifyingAccount === account) throw invalidLogin();
   // One verifier and one waiter bound contention and leave a scrypt slot for password changes.
   if (verifyingAccount) {
     await new Promise<void>(resume => { waitingLogin = { account, resume }; });
@@ -90,7 +89,7 @@ async function verifyLogin(account: string, secret: string, hash: string) {
     await rateLimit(account, loginAccountLimit);
     if (!await verifyPassword(secret, hash)) throw invalidLogin();
   } catch (error) {
-    if (error instanceof AppError && error.status === 429) throw invalidLogin();
+    if (error instanceof RateLimitError) throw invalidLogin();
     throw error;
   } finally {
     finishLoginVerification();
@@ -104,10 +103,16 @@ export async function signIn(input: Record<string, unknown>, source?: string) {
   const failureDeadline = performance.now() + 1600;
   try {
     return await authAttempt('login', source, async () => {
+      // Give all inputs the same retry response when the verification queue is full.
+      if (waitingLogin) throw authBusy();
+      const account = `login:${slug}:${address}`;
       const { rows: [user] } = await database().query(`SELECT u.id,u.tenant_id,u.password_hash FROM users u
-        JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 AND u.active`, [slug, address]);
+        JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 AND u.active
+        AND NOT EXISTS (SELECT 1 FROM rate_limits WHERE key=$3 AND count>=$4 AND resets_at>now())`,
+      [slug, address, digest(account), loginAccountLimit]);
+      if (waitingLogin) throw authBusy();
       if (!user?.password_hash) throw invalidLogin();
-      await verifyLogin(`login:${slug}:${address}`, secret, user.password_hash);
+      await verifyLogin(account, secret, user.password_hash);
 
       return transaction(async client => {
         const current = await client.query(`SELECT id FROM users WHERE id=$1 AND tenant_id=$2 AND email=$3

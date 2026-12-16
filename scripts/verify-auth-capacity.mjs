@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { freePort, waitReady } from './test-server.mjs';
 import { database } from '../lib/db.ts';
 import { digest } from '../lib/security.ts';
@@ -22,6 +23,66 @@ const mailFixture = `
     }
   }).listen(8091, '127.0.0.1');
 `;
+
+async function verifyLoginOverload({ db, post, seed, count, fixture }) {
+  const people = [fixture.users.otherAgent, fixture.users.outsideAgent, fixture.users.otherManager];
+  const accounts = people.map(({ workspace, email }) => `login:${workspace}:${email}`);
+  for (const account of accounts) await seed(account, 0);
+  const inputs = people.map(({ workspace, email }) => ({ workspace, email, password: fixture.password }));
+  const sources = ['192.0.2.40', '192.0.2.41', '192.0.2.42'];
+  const responses = [];
+  const login = index => {
+    const response = post('login', inputs[index], sources[index]);
+    responses.push(response);
+    // The first request can settle while the test is still observing its lock.
+    void response.catch(() => {});
+    return response;
+  };
+  const controller = await db.connect();
+  let overloaded;
+  try {
+    // Hold a synthetic account's charge after admission, without timing a password hash.
+    await controller.query('BEGIN');
+    const { rows: [{ pid }] } = await controller.query('SELECT pg_backend_pid() AS pid');
+    await controller.query('SELECT 1 FROM rate_limits WHERE key=$1 FOR UPDATE', [digest(accounts[0])]);
+    login(0);
+    const deadline = Date.now() + 5_000;
+    while (true) {
+      const blocked = await db.query(`SELECT 1 FROM pg_stat_activity
+        WHERE query LIKE 'INSERT INTO rate_limits%' AND $1::int=ANY(pg_blocking_pids(pid))`, [pid]);
+      if (blocked.rowCount) break;
+      assert.ok(Date.now() < deadline, 'First login reached its account charge with the verifier reserved');
+      await delay(20);
+    }
+
+    // Either client can get the wait slot. The other must get a retry response before the lock opens.
+    const contender = index => login(index).then(response => ({ index, response }));
+    const firstResult = await Promise.race([contender(1), contender(2)]);
+    overloaded = firstResult.index;
+    assert.equal(firstResult.response.status, 429);
+    assert.equal(firstResult.response.headers.get('set-cookie'), null);
+    assert.equal((await post('login', { ...inputs[0], email: 'unknown@example.invalid' }, '192.0.2.43')).status, 429);
+    assert.equal(await count(accounts[overloaded]), 0, 'A capacity denial does not charge the account');
+  } finally {
+    try {
+      await controller.query('ROLLBACK');
+    } finally {
+      controller.release();
+      await Promise.allSettled(responses);
+    }
+  }
+
+  const completed = await Promise.all(responses);
+  for (const [index, response] of completed.entries()) {
+    if (index === overloaded) continue;
+    assert.equal(response.status, 200);
+    assert.ok(response.headers.get('set-cookie')?.startsWith('resolve_session='));
+  }
+  const retry = await post('login', inputs[overloaded], sources[overloaded]);
+  assert.equal(retry.status, 200);
+  assert.ok(retry.headers.get('set-cookie')?.startsWith('resolve_session='));
+  console.log('PASS: built-image login returns a retryable response at verifier capacity and signs in after capacity opens.');
+}
 
 export async function verifyAuthCapacity({ image, network, name, databaseUrl, fixture }) {
   const port = await freePort();
@@ -112,6 +173,7 @@ export async function verifyAuthCapacity({ image, network, name, databaseUrl, fi
     assert.equal((await post('reset', reset)).status, 400);
     for (const key of legacyShared) assert.equal(await count(key), 500);
     console.log('PASS: built-image auth actions preserved independent login, recovery delivery and reset under quota contention.');
+    await verifyLoginOverload({ db, post, seed, count, fixture });
   } finally {
     execFileSync('docker', ['rm', '--force', '--volumes', name], { stdio: 'pipe' });
   }
