@@ -22,9 +22,21 @@ function managedAuth() {
 }
 
 const google = new GoogleAuth();
+const providerTimeout = 8000;
 
 function unavailable() {
   return new AppError("Publisher verification is temporarily unavailable. Try again in a moment.", 503);
+}
+
+// The SDK calls do not accept an abort signal at these entry points.
+async function withProviderDeadline<T>(request: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([request, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(unavailable()), providerTimeout);
+    })]);
+  } catch { throw unavailable(); }
+  finally { clearTimeout(timer); }
 }
 
 async function firstPublisherEmail() {
@@ -36,9 +48,10 @@ async function firstPublisherEmail() {
       url.username || url.password || url.search || url.hash) throw unavailable();
   let response: Response;
   try {
-    const token = local ? undefined : await (await google.getIdTokenClient(url.href)).idTokenProvider.fetchIdToken(url.href);
+    const token = local ? undefined : await withProviderDeadline(google.getIdTokenClient(url.href)
+      .then(client => client.idTokenProvider.fetchIdToken(url.href)));
     response = await fetch(url, { method: "POST", headers: token ? { authorization: `Bearer ${token}` } : undefined,
-      redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8000) });
+      redirect: "error", cache: "no-store", signal: AbortSignal.timeout(providerTimeout) });
   } catch { throw unavailable(); }
   if (response.status === 409) throw new AppError("The original publisher needs to verify their account in Neander.", 409);
   if (!response.ok) throw unavailable();
@@ -52,7 +65,7 @@ async function providerRequest(action: string, body: Record<string, unknown>) {
   const response = await fetch(`${root}/v1/accounts:${action}?key=${encodeURIComponent(apiKey)}`, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ ...body, tenantId }), redirect: "error", cache: "no-store",
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(providerTimeout),
   }).catch(() => { throw unavailable(); });
   if (response.status >= 500) throw unavailable();
   return response;
@@ -74,7 +87,7 @@ export async function verifyPublisher(email: string, code: string) {
   const body = await signedIn.json().catch(() => null);
   if (typeof body?.idToken !== "string") throw unavailable();
   const { auth, tenantId } = managedAuth();
-  const token = await auth.verifyIdToken(body.idToken, true).catch(() => { throw unavailable(); });
+  const token = await withProviderDeadline(auth.verifyIdToken(body.idToken, true));
   if (token.email?.toLowerCase() !== email || !token.email_verified || token.firebase.tenant !== tenantId) {
     throw publisherMismatch();
   }
