@@ -16,6 +16,7 @@ import { browserSla } from './sla-browser.mjs';
 import { browserKnowledge } from './knowledge-browser.mjs';
 import { browserAttachments } from './attachment-browser.mjs';
 import { browserOperations } from './operations-browser.mjs';
+import { verifyAuthCapacity } from './verify-auth-capacity.mjs';
 import project from '../project.json' with { type:'json' };
 const image=process.env.NEANDER_TEMPLATE_IMAGE||'neander-app-starter:ci';
 const name='resolve-check-'+randomUUID(),port=await freePort(),origin=`http://127.0.0.1:${port}`;
@@ -255,6 +256,7 @@ try {
       await invitePage.close();
       console.log('PASS: built-image shared setup and invitation controls, Inter font, 375px layout, keyboard focus, masked invite link and invite redemption.');
       assert.deepEqual(errors,[]);
+      await verifyAuthCapacity({ image, network, name: name + '-auth', databaseUrl: `postgres://postgres:${password}@${db}:5432/resolve_synthetic`, fixture });
       console.log('PASS: built-container health/404/static assets, real Postgres sign-in/intake/replies/notes/resolve/reopen, server isolation, origin checks, session revocation, restart persistence and responsive Chromium smoke. Email delivery simulated separately; no live provider, managed preview or actual phone certified.');
     }
   }

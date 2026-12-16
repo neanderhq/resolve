@@ -1,4 +1,5 @@
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
+import { isIP } from 'node:net';
 
 export class AppError extends Error {
   status: number;
@@ -63,3 +64,20 @@ export function cookieOptions() {
   return { httpOnly: true, secure: !process.env.APP_ORIGIN?.startsWith('http://'), sameSite: 'lax' as const, path: '/', maxAge: 60 * 60 * 24 * 7 };
 }
 export const SESSION_COOKIE = 'resolve_session';
+
+export function trustedAuthSource(headers: Headers) {
+  // Enable only when the ingress overwrites this header on every path to the app.
+  const header = process.env.RESOLVE_TRUSTED_CLIENT_IP_HEADER;
+  if (!header) return undefined;
+  const address = headers.get(header)?.trim() ?? '';
+  if (isIP(address) === 4) return address;
+  if (isIP(address) === 6 && !address.includes('%')) {
+    const canonical = new URL('http://[' + address + ']').hostname.slice(1, -1);
+    // Treat IPv4-mapped IPv6 addresses as the same source as their IPv4 address.
+    const mapped = /^::ffff:([a-f0-9]{1,4}):([a-f0-9]{1,4})$/.exec(canonical);
+    if (!mapped) return canonical;
+    const high = Number.parseInt(mapped[1], 16), low = Number.parseInt(mapped[2], 16);
+    return [high >> 8, high & 255, low >> 8, low & 255].join('.');
+  }
+  throw new AppError('Resolve could not establish a trusted request source.', 503);
+}
