@@ -145,7 +145,8 @@ try {
     await page.getByRole('button',{name:'Send public reply'}).click();
     await page.locator('article.message').getByText('<script>window.resolveXss=true</script> Customer follow-up.',{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>window.resolveXss),undefined);
-    await page.getByRole('button',{name:'Sign out'}).click();await page.waitForURL(origin+'/login');
+    await page.getByRole('button', { name: /Account menu/ }).click();
+    await page.getByRole('menuitem', { name: 'Sign out' }).click();await page.waitForURL(origin+'/login');
     assert.equal((await post('create-ticket',{subject:'Revoked',body:'No access'},{cookie:`resolve_session=${sessionCookie.value}`})).status,401);
     await login('admin');await page.goto(ticketUrl);
     await page.locator('select[name="group_id"]').selectOption(fixture.groups.cedar);
