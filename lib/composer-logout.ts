@@ -1,3 +1,5 @@
+import { readLegacyComposerLogouts, recordLegacyComposerLogout } from './composer-legacy-logout.ts';
+
 const recoveryPrefix = 'resolve:composer:';
 const browserKey = 'resolve:composer-browser';
 const logoutEvent = 'resolve:composer-logout';
@@ -42,22 +44,49 @@ function recoveryEntries() {
     .map(key => ({ key, actorId: key.slice(recoveryPrefix.length).split(':', 1)[0] }));
 }
 
+function isLegacyRecovery(raw: string | null) {
+  if (!raw || raw.length > 150000) return false;
+  try {
+    const record = JSON.parse(raw);
+    return Boolean(record && !record.logoutBrowser && (record.logoutGeneration ?? null) === null);
+  } catch { return false; }
+}
+
+export async function discardLegacyComposerRecovery(key: string, actorId: string) {
+  const raw = sessionStorage.getItem(key);
+  if (!isLegacyRecovery(raw)) return;
+  const signedOut = await readLegacyComposerLogouts([actorId]);
+  if (signedOut.has(actorId) && sessionStorage.getItem(key) === raw) sessionStorage.removeItem(key);
+}
+
 export async function pruneComposerRecovery(notice?: ComposerLogoutSnapshot) {
   try {
     const entries = recoveryEntries().map(entry => ({ ...entry, raw: sessionStorage.getItem(entry.key) }));
-    if (notice && notice.browser !== storedComposerBrowser()) return;
+    const legacy = entries.filter(({ raw }) => isLegacyRecovery(raw));
+    const signedOut = notice ? new Set(Object.keys(notice.generations)) : await readLegacyComposerLogouts(legacy.map(entry => entry.actorId));
+    for (const { key, actorId, raw } of legacy) {
+      if (signedOut.has(actorId) && sessionStorage.getItem(key) === raw) sessionStorage.removeItem(key);
+    }
     const { browser, generations } = notice ?? await readComposerLogouts();
     for (const { key, actorId, raw } of entries) {
       const generation = generations[actorId];
-      if (generation !== undefined && sessionStorage.getItem(key) === raw) currentComposerRecovery(key, browser, generation);
+      if (generation === undefined || sessionStorage.getItem(key) !== raw) continue;
+      if (notice && notice.browser !== storedComposerBrowser()) {
+        try { if (!raw || JSON.parse(raw)?.logoutBrowser !== browser) continue; }
+        catch { continue; }
+      }
+      currentComposerRecovery(key, browser, generation);
     }
   } catch { /* Preserve unverified recovery during storage or network failures. */ }
 }
 
-export function notifyComposerLogout(notice: ComposerLogoutSnapshot) {
-  try {
-    if (!storedComposerBrowser()) sessionStorage.setItem(browserKey, notice.browser);
-  } catch { /* The in-memory composer still receives the notice. */ }
+export async function notifyComposerLogout(notices: ComposerLogoutSnapshot[]) {
+  const evidence = recordLegacyComposerLogout([...new Set(notices.flatMap(notice => Object.keys(notice.generations)))]);
+  for (const notice of notices) publishComposerLogout(notice);
+  await evidence;
+}
+
+function publishComposerLogout(notice: ComposerLogoutSnapshot) {
   void pruneComposerRecovery(notice);
   window.dispatchEvent(new CustomEvent(logoutEvent, { detail: notice }));
   try {

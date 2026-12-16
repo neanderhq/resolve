@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { recoverComposer, type ComposerInput } from '../lib/composer-recovery.ts';
-import { currentComposerRecovery, readComposerLogouts, watchComposerLogout, type ComposerLogoutSnapshot } from '../lib/composer-logout.ts';
+import { currentComposerRecovery, discardLegacyComposerRecovery, readComposerLogouts, watchComposerLogout, type ComposerLogoutSnapshot } from '../lib/composer-logout.ts';
 
 class RequestError extends Error {}
 type Draft = { body: string; version: number; base_version: number; mentions: string[] };
@@ -64,6 +64,9 @@ export function TicketComposer({ ticketId, actorId, browser, logoutGeneration, v
         return;
       }
       if (initialized) return;
+      try { await discardLegacyComposerRecovery(storageKey, actorId); }
+      catch { /* Account drafts remain available. */ }
+      if (!active || signedOut.current || number !== checkNumber || initialized) return;
       initialized = true;
       setNotice('');
       try {

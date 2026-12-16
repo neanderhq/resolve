@@ -29,8 +29,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
     }
     const { operation } = await context.params;
     const session = request.cookies.get(SESSION_COOKIE)?.value;
-    const browser = composerBrowserToken(request.cookies.get(COMPOSER_BROWSER_COOKIE)?.value)
-      ?? composerBrowserToken(typeof input.composer_browser === 'string' ? input.composer_browser : undefined);
+    const browser = composerBrowserToken(request.cookies.get(COMPOSER_BROWSER_COOKIE)?.value);
+    const pageBrowser = composerBrowserToken(typeof input.composer_browser === 'string' ? input.composer_browser : undefined);
     let redirect = '/';
     let newSession: string | undefined;
     if (operation === 'login') {
@@ -52,11 +52,11 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       return NextResponse.json({ message: 'Scheduled SLA checks enabled. Neander runs them every five minutes.' }, { headers: { 'Cache-Control': 'no-store' } });
     }
     else if (operation === 'logout') {
-      const composerLogout = await signOut(session, browser, input.composer_actor_id ?? null);
+      const composerLogout = await signOut(session, browser, input.composer_actor_id ?? null, pageBrowser);
       const options = cookieOptions();
-      const response = NextResponse.json({ redirect: '/login', composerLogout }, { headers: { 'Cache-Control': 'no-store' } });
+      const response = NextResponse.json({ redirect: '/login', composerLogouts: composerLogout?.notices ?? [] }, { headers: { 'Cache-Control': 'no-store' } });
       response.cookies.set(SESSION_COOKIE, '', { ...options, maxAge: 0 });
-      if (composerLogout) response.cookies.set(COMPOSER_BROWSER_COOKIE, composerLogout.browser, { ...options, maxAge: composerBrowserMaxAge });
+      if (composerLogout?.browser) response.cookies.set(COMPOSER_BROWSER_COOKIE, composerLogout.browser, { ...options, maxAge: composerBrowserMaxAge });
       return response;
     }
     else if (operation === 'recover') { await requestRecovery(input); return NextResponse.json({ message: 'If an active account matches, a recovery email has been requested. Check your inbox; delivery depends on your mail provider.' }, { headers: { 'Cache-Control': 'no-store' } }); }
@@ -69,7 +69,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
     if (newSession) {
       const issuedSession = newSession;
       const options = cookieOptions();
-      const boundBrowser = await transaction(client => bindComposerBrowser(client, issuedSession, browser));
+      const boundBrowser = await transaction(client => bindComposerBrowser(client, issuedSession, browser ?? pageBrowser));
       response.cookies.set(SESSION_COOKIE, issuedSession, options);
       if (boundBrowser) response.cookies.set(COMPOSER_BROWSER_COOKIE, boundBrowser, { ...options, maxAge: composerBrowserMaxAge });
     }

@@ -20,7 +20,7 @@ export function ActionForm({ operation, children, className = '', focusFeedback 
     }
     if (operation === 'login' || operation === 'logout') {
       const browser = storedComposerBrowser();
-      if (browser) input.set('composer_browser', browser);
+      if (browser && !input.has('composer_browser')) input.set('composer_browser', browser);
     }
     setPending(true); setError(''); setMessage('');
     try {
@@ -28,7 +28,7 @@ export function ActionForm({ operation, children, className = '', focusFeedback 
       const result = await response.json();
       if (!response.ok) setError(result.error || 'Something went wrong. Please try again.');
       else if (result.redirect) {
-        if (operation === 'logout' && result.composerLogout) notifyComposerLogout(result.composerLogout);
+        if (operation === 'logout') await notifyComposerLogout(result.composerLogouts ?? []);
         window.location.assign(result.redirect);
       }
       else setMessage(result.message);

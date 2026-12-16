@@ -81,6 +81,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await page.unroute('**/api/actions/save-draft');
     await noteForm.getByRole('button', { name: 'Save private draft', exact: true }).click();
     await noteForm.getByRole('link', { name: 'Sign in again and return to this conversation', exact: true }).waitFor();
+    await context.clearCookies({ name: COMPOSER_BROWSER_COOKIE });
     await login(page, 'admin', '/login?return_to=' + encodeURIComponent(source));
     await page.getByText('Add a private note', { exact: true }).click();
     await editor.and(page.locator(':enabled')).waitFor();
@@ -122,6 +123,14 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await noteForm.getByRole('button', { name: 'Save private note', exact: true }).click();
     await noteForm.getByRole('link', { name: 'Sign in again and return to this conversation', exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).submission, recoveryKey(sourceId, 'note')), unconfirmed.submission);
+    // A legacy record has no browser binding or stored logout generation.
+    await page.evaluate(key => {
+      const record = JSON.parse(sessionStorage.getItem(key));
+      delete record.logoutBrowser;
+      delete record.logoutGeneration;
+      sessionStorage.setItem(key, JSON.stringify(record));
+      sessionStorage.removeItem('resolve:composer-browser');
+    }, recoveryKey(sourceId, 'note'));
     await context.clearCookies({ name: COMPOSER_BROWSER_COOKIE });
     await login(page, 'admin', '/login?return_to=' + encodeURIComponent(source));
     await page.getByText('Add a private note', { exact: true }).click();
@@ -211,8 +220,8 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       assert.equal(await rowCount(), before);
     } finally { await unbound.close(); }
 
-    const open = await context.newPage(), returning = await context.newPage();
-    for (const tab of [open, returning]) tab.on('pageerror', error => errors.push(error.message));
+    const open = await context.newPage(), returning = await context.newPage(), legacy = await context.newPage();
+    for (const tab of [open, returning, legacy]) tab.on('pageerror', error => errors.push(error.message));
     const draftTicket = await create(marker + ' sign-out draft'), sendTicket = await create(marker + ' sign-out send');
     const draftKey = recoveryKey(draftTicket.split('/').pop(), 'note');
     const sendTicketId = sendTicket.split('/').pop();
@@ -231,6 +240,24 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       }, [[draftKey, draftRecord], [sendKey, pendingRecord], [unrelatedKey, draftRecord]]);
     }
     await returning.goto('about:blank');
+    // Emulate a pre-deployment tab that never received a recovery binding.
+    await legacy.route('**/api/composer-logout', route => route.fulfill({ status: 409, json: {} }));
+    await legacy.goto(origin + '/login');
+    await legacy.evaluate(entries => {
+      sessionStorage.removeItem('resolve:composer-browser');
+      for (const [key, record] of entries) sessionStorage.setItem(key, JSON.stringify(record));
+    }, [[draftKey, draftRecord], [sendKey, pendingRecord], [unrelatedKey, draftRecord]]);
+    await legacy.goto('about:blank');
+    await legacy.unroute('**/api/composer-logout');
+    await legacy.addInitScript(() => {
+      const getItem = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key) {
+        if (this === localStorage && key.startsWith('resolve:composer-legacy-logout:')) {
+          throw new DOMException('Synthetic legacy evidence read denial', 'SecurityError');
+        }
+        return getItem.call(this, key);
+      };
+    });
     await page.goto(origin + draftTicket);
     await page.getByText('Add a private note', { exact: true }).click();
     await editor.and(page.locator(':enabled')).waitFor();
@@ -254,13 +281,23 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await open.route('**/api/composer-logout', route => route.fulfill({ status: 503, json: {} }));
     assert.equal(await open.evaluate(async () => (await fetch('/api/composer-logout')).status), 503);
 
-    // A different account replaces the shared session while the admin page stays open.
+    // Lose browser and session cookies, then sign in from a fresh tab while
+    // the original admin tabs still hold their old server-registered binding.
+    const staleBinding = await page.evaluate(() => sessionStorage.getItem('resolve:composer-browser'));
+    assert.ok(staleBinding);
+    await context.clearCookies({ name: COMPOSER_BROWSER_COOKIE });
+    await context.clearCookies({ name: SESSION_COOKIE });
     const switcher = await context.newPage();
     await login(switcher, 'manager');
+    await switcher.waitForFunction(() => sessionStorage.getItem('resolve:composer-browser'));
+    const currentBinding = await switcher.evaluate(() => sessionStorage.getItem('resolve:composer-browser'));
+    assert.notEqual(currentBinding, staleBinding);
     const managerSession = (await context.cookies(origin)).find(cookie => cookie.name === SESSION_COOKIE);
     assert.ok(managerSession);
     const managerKey = `resolve:composer:${fixture.users.manager.id}:${sendTicketId}:note`;
-    await switcher.evaluate(([key, record]) => sessionStorage.setItem(key, JSON.stringify(record)), [managerKey, draftRecord]);
+    await switcher.evaluate(([key, record]) => sessionStorage.setItem(key, JSON.stringify(record)), [
+      managerKey, { ...draftRecord, logoutBrowser: currentBinding, logoutGeneration: 0 },
+    ]);
     await page.evaluate(() => {
       const setItem = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key, value) {
@@ -274,7 +311,9 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await context.clearCookies({ name: COMPOSER_BROWSER_COOKIE });
     assert.ok(!(await context.cookies(origin)).some(cookie => cookie.name === COMPOSER_BROWSER_COOKIE));
     await returning.goto(origin + '/login');
-    for (const tab of [page, open, returning]) {
+    await legacy.goto(origin + '/login');
+    assert.equal(await legacy.evaluate(() => sessionStorage.getItem('resolve:composer-browser')), null);
+    for (const tab of [page, open, returning, legacy]) {
       await tab.waitForFunction(keys => keys.every(key => sessionStorage.getItem(key) === null), [draftKey, sendKey]);
       assert.ok(await tab.evaluate(key => sessionStorage.getItem(key), unrelatedKey));
     }
@@ -282,7 +321,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal((await database().query('SELECT revoked_at IS NOT NULL AS revoked FROM sessions WHERE token_hash=$1', [digest(managerSession.value)])).rows[0]?.revoked, true);
     const isolated = await (await manager.request.get(origin + '/api/composer-logout')).json();
     assert.deepEqual(isolated.generations, { [fixture.users.manager.id]: 0 });
-    console.log('PASS: stale-page sign-out clears both accounts, including an open tab with status unavailable and a returning tab without the browser cookie. Unbound logout creates no registration. Session expiry preserves the original note and send key.');
+    console.log('PASS: stale-page sign-out clears both registered bindings even when an open tab cannot reach status. Dormant legacy recovery clears without either binding or readable localStorage. Unbound logout creates no registration. Session expiry preserves the original note and send key.');
     assert.deepEqual(errors, []);
     console.log('PASS: collaboration Chromium journey covers personal canned text, private mentions, presence, lost draft-save response, expired-session re-login, reload-safe original-send replay, confirmed public/note draft clearing in DB/tab/composer after navigation/reload, and private merge-file preservation with read-only/customer exclusions and no duplicates. Repeated private text is saved canned text, not a revived composer draft.');
   } finally { await Promise.all([context.close(), managerContext.close(), customerContext.close()]); }

@@ -36,7 +36,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
   const staff = user.role !== 'customer', people = canAssign ? { groups: user.role === 'admin' ? groups : groups.filter(group => group.id === ticket.group_id), contacts: assignees } : null;
   const fields = <><input type="hidden" name="ticket_id" value={ticket.id} /><input type="hidden" name="actor_id" value={user.id} /><input type="hidden" name="version" value={ticket.version} /></>;
   const completed = ['resolved', 'closed'].includes(ticket.status);
-  return <Shell user={user}>
+  return <Shell user={user} composerBrowser={composerBrowser}>
     <Link className="back-link" href="/">← Back to inbox</Link>
     {user.role === 'admin' && <p><Link href="/intake">Review isolated email triage</Link></p>}
     <div className="page-heading"><div><p className="eyebrow">Conversation #{ticket.number}</p><h1>{ticket.subject}</h1><p className="muted">{ticket.requester} · {ticket.organization || 'Individual contact'} · Created <DateLabel date={ticket.created_at} /></p></div><Status status={ticket.status} /></div>
