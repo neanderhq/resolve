@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setImmediate, setTimeout } from 'node:timers/promises';
-import type { PoolClient } from 'pg';
+import type { PoolClient, QueryResult } from 'pg';
 import { afterCommit, database, transaction } from './db.ts';
 import { AppError, choice, text, uuid } from './security.ts';
 import { expectedVersion } from './lifecycle.ts';
@@ -13,6 +13,7 @@ type SlaState = ReturnType<typeof calculateSla>;
 type StoredSla = (SlaState & { checkpoint: { deferred: boolean; eventId: string | null } }) |
   { checkpoint: { deferred: true; eventId: null } };
 type TicketKey = [tenant: string, ticket: string];
+type PendingSlaRow = { tenant_id: string; ticket_id: string };
 type DeferredSla = { state: StoredSla; calculated_at: Date; event_id: string | null; time: Date };
 const slaRequestWorkLimit = 2048;
 const replayBatchSize = 32;
@@ -35,15 +36,14 @@ function deferredSnapshot({ state, calculated_at, event_id }: DeferredSla) {
 function needsDeferredRefresh(snapshot: NonNullable<ReturnType<typeof deferredSnapshot>>, time: number) {
   if (!snapshot.policy || snapshot.paused || snapshot.completed) return false;
   const checkedAt = Date.parse(snapshot.asOf);
-  return (['response', 'resolution'] as const).some(metric => {
-    if (metric === 'response' && snapshot.responseAt) return false;
-    if (snapshot.breaches.some(breach => breach.metric === metric)) return false;
-    const deadline = metric === 'response' ? snapshot.responseDue : snapshot.resolutionDue;
-    const due = deadline ? Date.parse(deadline) : null;
-    if (due !== null && checkedAt < due) return time >= due;
-    // A clock can still be at its target when the calendar is closed.
-    return time - checkedAt >= 60_000 && (due === null || time >= due);
-  });
+  // Running clocks keep accruing after a breach. Refresh on demand at most
+  // once a minute, with an immediate refresh when an outstanding target falls due.
+  if (time - checkedAt >= 60_000) return true;
+  const crossed = (deadline: string | null) => {
+    const due = deadline ? Date.parse(deadline) : Infinity;
+    return checkedAt < due && time >= due;
+  };
+  return crossed(snapshot.resolutionDue) || (!snapshot.responseAt && crossed(snapshot.responseDue));
 }
 
 type Queryable = Pick<PoolClient, 'query'>;
@@ -119,7 +119,7 @@ export async function persistSla(client: PoolClient, tenant: string, ticket: str
   for (const breach of state.breaches) await client.query(`INSERT INTO sla_breaches(tenant_id,ticket_id,metric,breached_at,policy_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, [tenant, ticket, breach.metric, breach.breached_at, breach.policy_id]);
 }
 
-function wakeDeferredSla() {
+export function wakeDeferredSla() {
   replayRequested = true;
   if (replayRunning) return;
   replayRunning = true;
@@ -148,11 +148,11 @@ async function drainDeferredSla() {
     let retry = false;
     try {
       for (;;) {
-        const { rows } = await database().query<{ tenant_id: string; ticket_id: string }>(`SELECT tenant_id,ticket_id FROM ticket_sla
+        const batch: QueryResult<PendingSlaRow> = await database().query<PendingSlaRow>(`SELECT tenant_id,ticket_id FROM ticket_sla
           WHERE replay_pending AND ($1::uuid IS NULL OR (tenant_id,ticket_id)>($1,$2::uuid))
           ORDER BY tenant_id,ticket_id LIMIT $3`, [...last, replayBatchSize]);
-        if (!rows.length) break;
-        for (const { tenant_id, ticket_id } of rows) {
+        if (!batch.rows.length) break;
+        for (const { tenant_id, ticket_id } of batch.rows) {
           last = [tenant_id, ticket_id];
           try {
             await setImmediate();

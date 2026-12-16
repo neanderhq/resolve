@@ -304,13 +304,33 @@ test('customer reads share one SLA budget and finish deferred deadlines and brea
   const advanceClock = pinSlaClock(t);
   const { tenant, id, snapshot } = await makeLongSlaHistory('America/Indiana/Indianapolis');
   assert.equal((await ticketData(sessions.customer, id)).sla, null);
-  await waitForSla(tenant, id, state => Boolean(state.responseDue));
+  const initial = await waitForSla(tenant, id, state => Boolean(state.responseDue));
   const { sla } = await ticketData(sessions.customer, id);
   assert.ok(sla.asOf);
   assert.equal(sla.responseDue, '2028-03-05T07:20:00.000Z');
   assert.equal(sla.resolutionDue, '2029-06-03T07:55:00.000Z');
 
-  advanceClock('2029-06-03T08:15:00Z');
+  advanceClock('2026-12-15T12:00:30Z');
+  await ticketData(sessions.customer, id);
+  const throttled = (await database().query('SELECT calculated_at,replay_pending FROM ticket_sla WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id])).rows[0];
+  assert.equal(throttled.calculated_at.toISOString(), sla.asOf);
+  assert.equal(throttled.replay_pending, false);
+
+  advanceClock('2026-12-20T07:00:00Z');
+  await ticketData(sessions.customer, id);
+  const later = await waitForSla(tenant, id, state => state.resolutionElapsed > initial.resolutionElapsed);
+  assert.equal(later.responseElapsed - initial.responseElapsed, 60 * 60000);
+  assert.equal(later.resolutionElapsed - initial.resolutionElapsed, 60 * 60000);
+  assert.equal(later.responseDue, sla.responseDue);
+  assert.equal(later.resolutionDue, sla.resolutionDue);
+  assert.deepEqual(later.breaches, []);
+
+  advanceClock('2029-06-03T07:54:50Z');
+  await ticketData(sessions.customer, id);
+  await waitForSla(tenant, id, state => state.breaches?.length === 1);
+
+  // Crossing the resolution deadline wakes the worker within the throttle window.
+  advanceClock('2029-06-03T07:55:10Z');
   await ticketData(sessions.customer, id);
   await waitForSla(tenant, id, state => state.breaches?.length === 2);
   const { sla: refreshed } = await ticketData(sessions.customer, id);
@@ -318,6 +338,12 @@ test('customer reads share one SLA budget and finish deferred deadlines and brea
     { metric: 'response', breached_at: sla.responseDue, policy_id: snapshot.policy.id },
     { metric: 'resolution', breached_at: sla.resolutionDue, policy_id: snapshot.policy.id }
   ]);
+  advanceClock('2029-06-03T07:59:00Z');
+  await ticketData(sessions.customer, id);
+  const breached = await waitForSla(tenant, id, state => state.resolutionElapsed > refreshed.resolutionElapsed);
+  assert.equal(breached.responseElapsed - refreshed.responseElapsed, 230_000);
+  assert.equal(breached.resolutionElapsed - refreshed.resolutionElapsed, 230_000);
+  assert.deepEqual(breached.breaches, refreshed.breaches);
   assert.equal((await database().query('SELECT count(*)::int AS count FROM sla_breaches WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id])).rows[0].count, 2);
   assert.equal((await database().query('SELECT count(*)::int AS count FROM automation_actions WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id])).rows[0].count, 0);
 });
