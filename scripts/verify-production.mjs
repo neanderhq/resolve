@@ -37,6 +37,10 @@ try {
   await closeDatabase();
   execFileSync('docker',['run','--detach','--name',name,'--network',network,'-e',`DATABASE_URL=postgres://postgres:${password}@${db}:5432/resolve_synthetic`,'-e',`APP_ORIGIN=${origin}`,'--publish',`127.0.0.1:${port}:8080`,image],{stdio:'pipe'});
   await waitReady(origin);
+  const restartWeb=async()=>{
+    execFileSync('docker',['restart',name],{stdio:'pipe'});
+    await waitReady(origin);
+  };
   execFileSync('docker',['exec',name,'node','scripts/migrate.mjs'],{stdio:'pipe'});
   const response=await fetch(origin+'/api/health');assert.deepEqual(await response.json(),{status:'ok'});
   assert.equal((await fetch(origin+'/api/missing')).status,404);
@@ -138,7 +142,7 @@ try {
     await browserKnowledge({ browser, fixture, origin });
     assert.deepEqual(errors,[]);
   } else if(process.argv.includes('--sla-only')) {
-    await browserSla({ browser, fixture, origin, runJob:()=>JSON.parse(execFileSync('docker',['exec',name,'node','scripts/run-automation.mjs','--confirm-automation'],{encoding:'utf8'})) });
+    await browserSla({ browser, fixture, origin, restartWeb, runJob:()=>JSON.parse(execFileSync('docker',['exec',name,'node','scripts/run-automation.mjs','--confirm-automation'],{encoding:'utf8'})) });
     assert.deepEqual(errors,[]);
   } else {
     await page.getByLabel('Public reply').fill('<script>window.resolveXss=true</script> Customer follow-up.');
@@ -203,7 +207,7 @@ try {
       await page.getByRole('button',{name:'Set new password'}).click();await page.waitForURL(origin+'/login?reset=done');
       await page.getByText('Password updated. Sign in with your new password.',{exact:true}).waitFor();
       await login('customer');await page.goto(ticketUrl);
-      execFileSync('docker',['restart',name],{stdio:'pipe'});await waitReady(origin);await page.reload();await page.getByText('A helpful agent reply.',{exact:true}).waitFor();
+      await restartWeb();await page.reload();await page.getByText('A helpful agent reply.',{exact:true}).waitFor();
       await login('otherOrg');const denied=await page.goto(ticketUrl);assert.equal(denied.status(),404);
       await login('otherAgent');const foreign=await page.goto(ticketUrl);assert.equal(foreign.status(),404);
       await browserPermissions({ browser, fixture, origin, ticketUrl });
@@ -211,7 +215,7 @@ try {
       await browserReplyRetry({ page, fixture, origin });
       await browserWorkspace({ browser, fixture, origin });
       await browserCollaboration({ browser, fixture, origin });
-      await browserSla({ browser, fixture, origin, runJob:()=>JSON.parse(execFileSync('docker',['exec',name,'node','scripts/run-automation.mjs','--confirm-automation'],{encoding:'utf8'})) });
+      await browserSla({ browser, fixture, origin, restartWeb, runJob:()=>JSON.parse(execFileSync('docker',['exec',name,'node','scripts/run-automation.mjs','--confirm-automation'],{encoding:'utf8'})) });
       await browserKnowledge({ browser, fixture, origin });
       await browserOperations({ browser, fixture, origin });
       await browserAttachments({ browser, fixture, origin });

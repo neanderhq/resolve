@@ -1,9 +1,54 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { database } from '../lib/db.ts';
+import { refreshSla } from '../lib/sla.ts';
 import { requireIsolatedDatabase } from './fixtures.mjs';
 
-export async function browserSla({ browser, fixture, origin, runJob }) {
+async function verifySlaRestart(tenant, id, policy, restartWeb) {
+  const opened = Date.now() - 3600000;
+  const snapshot = { status: 'open', merged: false, policy };
+  const client = await database().connect();
+  try {
+    // Commit a real foreground deferral without delivering its process-local wakeup.
+    await client.query('BEGIN');
+    await client.query('DELETE FROM sla_events WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id]);
+    await client.query(`INSERT INTO sla_events(tenant_id,ticket_id,occurred_at,snapshot)
+      SELECT $1,$2,$3,$4 FROM generate_series(1,1100)`, [tenant, id, new Date(opened), snapshot]);
+    assert.equal(await refreshSla(client, tenant, id), null);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+  const read = async () => (await database().query('SELECT state,replay_pending FROM ticket_sla WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id])).rows[0];
+  assert.equal((await read()).replay_pending, true);
+  await restartWeb();
+  // Read PostgreSQL only. Ticket traffic or an automation tick could hide a missed startup wakeup.
+  const expires = Date.now() + 10000;
+  let replay = await read();
+  while (replay.replay_pending && Date.now() < expires) {
+    await delay(50);
+    replay = await read();
+  }
+  assert.equal(replay.replay_pending, false, 'Deferred SLA replay should finish after web restart');
+  const responseDue = new Date(opened + policy.response_minutes * 60000).toISOString();
+  const resolutionDue = new Date(opened + policy.resolution_minutes * 60000).toISOString();
+  assert.equal(replay.state.responseDue, responseDue);
+  assert.equal(replay.state.resolutionDue, resolutionDue);
+  const { rows } = await database().query(`SELECT metric,breached_at,policy_id FROM sla_breaches
+    WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY metric`, [tenant, id]);
+  assert.deepEqual(rows, [
+    { metric: 'resolution', breached_at: new Date(resolutionDue), policy_id: policy.id },
+    { metric: 'response', breached_at: new Date(responseDue), policy_id: policy.id }
+  ]);
+  assert.equal((await database().query('SELECT 1 FROM automation_actions WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id])).rowCount, 0);
+  console.log('PASS: packaged web restart finishes committed SLA replay and persists exact breaches without a ticket visit or automation tick.');
+}
+
+export async function browserSla({ browser, fixture, origin, runJob, restartWeb }) {
   requireIsolatedDatabase();
   const contexts = [], errors = [], marker = `Browser SLA ${randomUUID()}`;
   const login = async role => {
@@ -162,6 +207,7 @@ export async function browserSla({ browser, fixture, origin, runJob }) {
     await admin.screenshot({ path: 'test-results/sla-policy-mobile.png', fullPage: true });
     await admin.setViewportSize({ width: 1440, height: 1000 }); await admin.goto(ticketUrl);
     await admin.screenshot({ path: 'test-results/sla-ticket-desktop.png', fullPage: true });
+    await verifySlaRestart(tenant, await create('web restart'), stored, restartWeb);
     assert.deepEqual(errors, []);
     console.log('PASS: Chromium SLA policy validation/editing, tier/group matching, packaged active-agent round robin/escalation/reminders, private-note exclusion, first human reply, pause/resume/reopen, durable breaches, authorization and responsive policy UI.');
   } finally { await Promise.all(contexts.map(context => context.close())); }

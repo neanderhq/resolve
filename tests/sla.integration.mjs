@@ -3,6 +3,8 @@ import { after, before, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import pg from 'pg';
 import { migrate } from '../scripts/migrate.mjs';
 import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
 import { closeDatabase, database, transaction } from '../lib/db.ts';
@@ -15,6 +17,20 @@ import { receiveWebhook } from '../lib/mail-inbound.ts';
 import { signEvent } from './mail-cases.mjs';
 
 let fixture, sessions;
+const replayTime = '2026-12-15T12:00:00Z';
+
+function pinSlaClock(t) {
+  let time = replayTime;
+  const query = pg.Client.prototype.query;
+  t.mock.method(pg.Client.prototype, 'query', function (sql, values, ...rest) {
+    if (typeof sql === 'string' && sql.includes('AS event_id,clock_timestamp() AS time')) {
+      return query.call(this, sql.replace('clock_timestamp()', '$3::timestamptz'), [...values, time], ...rest);
+    }
+    return query.call(this, sql, values, ...rest);
+  });
+  return instant => { time = instant; };
+}
+
 const policyInput = { name: 'Synthetic SLA', priority: '*', tier: '', response_minutes: '60', resolution_minutes: '120', timezone: 'UTC', weekly: JSON.stringify(Array.from({ length: 7 }, () => [[0, 1440]])), holidays: '[]' };
 before(async () => {
   requireIsolatedDatabase();
@@ -220,4 +236,216 @@ test('automation rechecks the policy after escalation instead of issuing a stale
   assert.equal((await ticketData(sessions.admin, id)).ticket.priority, 'urgent');
   assert.equal((await database().query("SELECT count(*)::int count FROM automation_actions WHERE ticket_id=$1 AND kind='escalation'", [id])).rows[0].count, 1);
   assert.equal((await database().query("SELECT count(*)::int count FROM automation_actions WHERE ticket_id=$1 AND kind='followup'", [id])).rows[0].count, 0);
+});
+
+test('cold customer ticket reads bound calendar work and preserve long SLA deadlines', async t => {
+  pinSlaClock(t);
+  const tenant = fixture.businesses.cedar;
+  const policy = (await slaPolicyData(sessions.admin)).policies.find(item => item.name === policyInput.name);
+  const formatToParts = Intl.DateTimeFormat.prototype.formatToParts;
+  const probeBudget = 4000;
+  // These zones have the same rules for the fixture dates. Each read starts
+  // with a different zone so earlier reads cannot warm its forecast.
+  for (const timezone of ['America/New_York', 'America/Detroit', 'America/Toronto']) {
+    const path = await submit(sessions.customer, 'create-ticket', { subject: 'Synthetic service targets', body: 'Customer requests help.' });
+    const id = path.split('/').pop();
+    const calendar = {
+      ...policy, timezone, weekly: [[[60, 240]], [], [], [], [], [], []],
+      holidays: ['2025-03-09', '2025-12-28'], response_minutes: 31520, resolution_minutes: 43255
+    };
+    const snapshot = { status: 'new', merged: false, policy: calendar };
+    await database().query('UPDATE sla_events SET occurred_at=$1,snapshot=$2 WHERE tenant_id=$3 AND ticket_id=$4',
+      [new Date('2024-10-20T05:00:00Z'), snapshot, tenant, id]);
+
+    let probes = 0;
+    const probe = t.mock.method(Intl.DateTimeFormat.prototype, 'formatToParts', function (instant) {
+      assert.ok(++probes <= probeBudget, 'Calendar exceeded the per-read timezone probe budget');
+      return formatToParts.call(this, instant);
+    });
+    try {
+      const { sla } = await ticketData(sessions.customer, id);
+      assert.equal(sla.responseDue, '2028-03-05T07:20:00.000Z');
+      assert.equal(sla.resolutionDue, '2029-06-03T07:55:00.000Z');
+    } finally {
+      probe.mock.restore();
+    }
+  }
+});
+
+async function makeLongSlaHistory(timezone) {
+  const tenant = fixture.businesses.cedar;
+  const policy = (await slaPolicyData(sessions.admin)).policies.find(item => item.name === policyInput.name);
+  const id = (await submit(sessions.customer, 'create-ticket', { subject: 'Synthetic SLA history', body: 'Service target history.' })).split('/').pop();
+  const calendar = {
+    ...policy, timezone, weekly: [[[60, 240]], [], [], [], [], [], []],
+    holidays: ['2025-03-09', '2025-12-28'], response_minutes: 31520, resolution_minutes: 43255
+  };
+  const snapshot = { status: 'open', merged: false, policy: calendar };
+  const origin = '2024-10-20T05:00:00Z';
+  await database().query('UPDATE sla_events SET occurred_at=$1,snapshot=$2 WHERE tenant_id=$3 AND ticket_id=$4',
+    [origin, snapshot, tenant, id]);
+  // History and forecasts each fit independently, but together exceed the request limit.
+  await database().query(`INSERT INTO sla_events(tenant_id,ticket_id,occurred_at,snapshot)
+    SELECT $1,$2,$3,$4 FROM generate_series(1,650)`, [tenant, id, origin, snapshot]);
+  return { tenant, id, snapshot };
+}
+
+async function waitForSla(tenant, id, ready) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const result = await database().query('SELECT state FROM ticket_sla WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id]);
+    const state = result.rows[0]?.state;
+    if (state && ready(state)) return state;
+    await delay(50);
+  }
+  assert.fail('The deferred customer SLA did not finish');
+}
+
+test('customer reads share one SLA budget and finish deferred deadlines and breaches with scheduled checks disabled', async t => {
+  const advanceClock = pinSlaClock(t);
+  const { tenant, id, snapshot } = await makeLongSlaHistory('America/Indiana/Indianapolis');
+  assert.equal((await ticketData(sessions.customer, id)).sla, null);
+  const initial = await waitForSla(tenant, id, state => Boolean(state.responseDue));
+  const { sla } = await ticketData(sessions.customer, id);
+  assert.ok(sla.asOf);
+  assert.equal(sla.responseDue, '2028-03-05T07:20:00.000Z');
+  assert.equal(sla.resolutionDue, '2029-06-03T07:55:00.000Z');
+
+  advanceClock('2026-12-15T12:00:30Z');
+  await ticketData(sessions.customer, id);
+  const throttled = (await database().query('SELECT calculated_at,replay_pending FROM ticket_sla WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id])).rows[0];
+  assert.equal(throttled.calculated_at.toISOString(), sla.asOf);
+  assert.equal(throttled.replay_pending, false);
+
+  advanceClock('2026-12-20T07:00:00Z');
+  await ticketData(sessions.customer, id);
+  const later = await waitForSla(tenant, id, state => state.resolutionElapsed > initial.resolutionElapsed);
+  assert.equal(later.responseElapsed - initial.responseElapsed, 60 * 60000);
+  assert.equal(later.resolutionElapsed - initial.resolutionElapsed, 60 * 60000);
+  assert.equal(later.responseDue, sla.responseDue);
+  assert.equal(later.resolutionDue, sla.resolutionDue);
+  assert.deepEqual(later.breaches, []);
+
+  advanceClock('2029-06-03T07:54:50Z');
+  await ticketData(sessions.customer, id);
+  await waitForSla(tenant, id, state => state.breaches?.length === 1);
+
+  // Crossing the resolution deadline wakes the worker within the throttle window.
+  advanceClock('2029-06-03T07:55:10Z');
+  await ticketData(sessions.customer, id);
+  await waitForSla(tenant, id, state => state.breaches?.length === 2);
+  const { sla: refreshed } = await ticketData(sessions.customer, id);
+  assert.deepEqual(refreshed.breaches, [
+    { metric: 'response', breached_at: sla.responseDue, policy_id: snapshot.policy.id },
+    { metric: 'resolution', breached_at: sla.resolutionDue, policy_id: snapshot.policy.id }
+  ]);
+  advanceClock('2029-06-03T07:59:00Z');
+  await ticketData(sessions.customer, id);
+  const breached = await waitForSla(tenant, id, state => state.resolutionElapsed > refreshed.resolutionElapsed);
+  assert.equal(breached.responseElapsed - refreshed.responseElapsed, 230_000);
+  assert.equal(breached.resolutionElapsed - refreshed.resolutionElapsed, 230_000);
+  assert.deepEqual(breached.breaches, refreshed.breaches);
+  assert.equal((await database().query('SELECT count(*)::int AS count FROM sla_breaches WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id])).rows[0].count, 2);
+  assert.equal((await database().query('SELECT count(*)::int AS count FROM automation_actions WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id])).rows[0].count, 0);
+});
+
+test('the first customer detail read returns during automation replay, and a changed head invalidates that replay', async t => {
+  pinSlaClock(t);
+  const { tenant, id, snapshot } = await makeLongSlaHistory('America/Indiana/Indianapolis');
+  // Pause the first history query in automation after it has captured the head.
+  // Pause the SLA-only worker separately so its result cannot mask a stale save.
+  const entered = Promise.withResolvers();
+  const allowAutomation = Promise.withResolvers();
+  const allowDeferred = Promise.withResolvers();
+  const query = database().query;
+  let automationReplayStarted = false;
+  t.mock.method(database(), 'query', async function (sql, values) {
+    if (sql.includes('SELECT id,occurred_at,snapshot,human_response FROM sla_events') && values[1] === id) {
+      if (!automationReplayStarted) {
+        automationReplayStarted = true;
+        entered.resolve();
+        await allowAutomation.promise;
+      } else if (values[2] === '0') {
+        await allowDeferred.promise;
+      }
+    }
+    return query.call(this, sql, values);
+  });
+  // Keep this ticket first and make sure its first detail read has no deferral.
+  await database().query('DELETE FROM ticket_sla WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id]);
+  const automation = runAutomation(100, tenant);
+  const timedOut = new AbortController();
+  const deadline = delay(5000, null, { signal: timedOut.signal }).then(() => assert.fail('Customer detail was blocked by SLA replay'));
+  try {
+    await Promise.race([entered.promise, deadline]);
+    assert.equal((await Promise.race([ticketData(sessions.customer, id), deadline])).sla, null);
+
+    const changed = { ...snapshot, policy: { ...snapshot.policy, response_minutes: 10, resolution_minutes: 20 } };
+    await database().query('INSERT INTO sla_events(tenant_id,ticket_id,occurred_at,snapshot) VALUES($1,$2,$3,$4)',
+      [tenant, id, '2024-10-20T05:30:00.000Z', changed]);
+    allowAutomation.resolve();
+    await Promise.race([automation, deadline]);
+    const { state } = (await database().query('SELECT state FROM ticket_sla WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id])).rows[0];
+    assert.deepEqual(state, { checkpoint: { deferred: true, eventId: null } });
+  } finally {
+    timedOut.abort();
+    allowAutomation.resolve();
+    allowDeferred.resolve();
+    await automation;
+  }
+  await waitForSla(tenant, id, state => state.breaches?.length === 2);
+});
+
+test('ticket mutations persist breaches beyond one deferred batch without another visit', { timeout: 30000 }, async t => {
+  const advanceClock = pinSlaClock(t);
+  advanceClock(new Date(Date.now() + 3600000).toISOString());
+  const tenant = fixture.businesses.cedar;
+  const policy = (await slaPolicyData(sessions.admin)).policies.find(item => item.name === policyInput.name);
+  const origin = Date.now() - 2 * 86400000;
+  const snapshot = { status: 'open', merged: false, policy };
+  const ids = [];
+  for (let i = 0; i < 34; i++) {
+    const path = await submit(sessions.customer, 'create-ticket', { subject: 'Synthetic replay backlog', body: 'Service target history.' });
+    const id = path.split('/').pop();
+    ids.push(id);
+    await database().query('UPDATE sla_events SET occurred_at=$1,snapshot=$2 WHERE tenant_id=$3 AND ticket_id=$4',
+      [new Date(origin), snapshot, tenant, id]);
+    await database().query(`INSERT INTO sla_events(tenant_id,ticket_id,occurred_at,snapshot)
+      SELECT $1,$2,$3,$4 FROM generate_series(1,1100)`, [tenant, id, new Date(origin), snapshot]);
+  }
+
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const query = database().query;
+  const probe = t.mock.method(database(), 'query', async function (sql, values) {
+    if (sql.includes('SELECT id,occurred_at,snapshot,human_response FROM sla_events') && values[1] === ids[0]) {
+      entered.resolve();
+      await release.promise;
+    }
+    return query.call(this, sql, values);
+  });
+  const deadline = new AbortController();
+  try {
+    await mutate(sessions.admin, 'status', { ticket_id: ids[0], status: 'pending_customer' });
+    await Promise.race([entered.promise, delay(5000, null, { signal: deadline.signal }).then(() => assert.fail('Deferred SLA replay did not start'))]);
+    for (const id of ids.slice(1)) await mutate(sessions.admin, 'status', { ticket_id: id, status: 'pending_customer' });
+    const { rowCount } = await database().query('SELECT 1 FROM sla_breaches WHERE tenant_id=$1 AND ticket_id=ANY($2::uuid[])', [tenant, ids]);
+    assert.equal(rowCount, 0);
+  } finally {
+    deadline.abort();
+    release.resolve();
+    probe.mock.restore();
+  }
+
+  // Observe persistence directly so the test cannot wake a missed replay.
+  for (const id of ids) {
+    const state = await waitForSla(tenant, id, state => state.paused && state.breaches?.length === 2);
+    assert.deepEqual(state.breaches, ['response', 'resolution'].map(metric => ({
+      metric, policy_id: policy.id, breached_at: new Date(origin + policy[`${metric}_minutes`] * 60000).toISOString()
+    })));
+  }
+  const { rows } = await database().query(`SELECT ticket_id,metric,count(*)::int AS count FROM sla_breaches
+    WHERE tenant_id=$1 AND ticket_id=ANY($2::uuid[]) GROUP BY ticket_id,metric`, [tenant, ids]);
+  assert.equal(rows.length, 2 * ids.length);
+  assert.ok(rows.every(row => row.count === 1));
+  assert.equal((await database().query('SELECT 1 FROM automation_actions WHERE tenant_id=$1 AND ticket_id=ANY($2::uuid[])', [tenant, ids])).rowCount, 0);
 });
