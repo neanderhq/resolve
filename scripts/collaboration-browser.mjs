@@ -34,13 +34,16 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal((await drafts(ticketId, kind)).rowCount, 0);
     assert.equal(await page.evaluate(key => sessionStorage.getItem(key), recoveryKey(ticketId, kind)), null);
   }
-  async function checkLogoutRecovery() {
+  async function checkLogoutRecovery(deniedStore) {
+    await login(page, 'admin');
     const draftTicket = await create(marker + ' sign-out draft');
     const sendTicket = await create(marker + ' sign-out send');
+    const returningSendTicket = await create(marker + ' returning sign-out send');
     const draftId = draftTicket.split('/').pop();
     const sendId = sendTicket.split('/').pop();
     const draftKey = recoveryKey(draftId, 'note');
     const sendKey = recoveryKey(sendId, 'note');
+    const returningSendKey = recoveryKey(returningSendTicket.split('/').pop(), 'note');
     const managerKey = recoveryKey(draftId, 'note', 'manager');
     const customerKey = recoveryKey(draftId, 'note', 'customer');
     const draftText = 'Browser-only private note ' + marker;
@@ -53,6 +56,18 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       await tab.getByText('Add a private note', { exact: true }).click();
       await tab.getByRole('textbox', { name: 'Private note', exact: true }).fill(text);
     }
+    async function leaveUnconfirmedSend(tab, ticket, key) {
+      await fillPrivateNote(tab, ticket, 'Unconfirmed private note ' + marker);
+      await tab.route('**/api/actions/note', async route => {
+        const response = await route.fetch();
+        assert.equal(response.status(), 200);
+        await route.abort('failed');
+      });
+      await tab.getByRole('button', { name: 'Save private note', exact: true }).click();
+      await tab.getByRole('status').filter({ hasText: 'Send not confirmed.' }).waitFor();
+      assert.ok(JSON.parse(await stored(tab, key)).submission.submission_id);
+      await tab.unroute('**/api/actions/note');
+    }
     const stored = (tab, key) => tab.evaluate(key => sessionStorage.getItem(key), key);
     const signOut = () => page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await fillPrivateNote(page, draftTicket, draftText);
@@ -60,20 +75,13 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await fillPrivateNote(returning, draftTicket, draftText);
     assert.equal(JSON.parse(await stored(open, draftKey)).body, draftText);
     assert.equal(JSON.parse(await stored(returning, draftKey)).body, draftText);
-    await returning.addInitScript(({ appOrigin, key }) => {
-      if (location.origin === appOrigin) window.hadRecoveryOnArrival = sessionStorage.getItem(key) !== null;
-    }, { appOrigin: origin, key: draftKey });
+    await leaveUnconfirmedSend(returning, returningSendTicket, returningSendKey);
+    await returning.addInitScript(({ appOrigin, keys }) => {
+      if (location.origin === appOrigin) window.hadRecoveryOnArrival = keys.every(key => sessionStorage.getItem(key) !== null);
+    }, { appOrigin: origin, keys: [draftKey, returningSendKey] });
     await returning.goto('about:blank');
 
-    await fillPrivateNote(page, sendTicket, 'Unconfirmed private note ' + marker);
-    await page.route('**/api/actions/note', async route => {
-      const response = await route.fetch();
-      assert.equal(response.status(), 200);
-      await route.abort('failed');
-    });
-    await page.getByRole('button', { name: 'Save private note', exact: true }).click();
-    await page.getByRole('status').filter({ hasText: 'Send not confirmed.' }).waitFor();
-    assert.ok(JSON.parse(await stored(page, sendKey)).submission.submission_id);
+    await leaveUnconfirmedSend(page, sendTicket, sendKey);
     assert.equal(JSON.parse(await stored(page, draftKey)).body, draftText);
 
     await page.route('**/api/actions/logout', route => route.fulfill({ status: 503, json: { error: 'Synthetic sign-out failure' } }));
@@ -89,14 +97,24 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await login(switcher, 'manager');
     await fillPrivateNote(switcher, draftTicket, 'Manager private note ' + marker);
     assert.ok(await stored(switcher, managerKey));
-    await page.evaluate(key => {
+    await page.evaluate(({ key, deniedStore }) => {
       sessionStorage.setItem(key, JSON.stringify({ body: 'Unrelated browser recovery fixture' }));
-      const setItem = Storage.prototype.setItem;
-      Storage.prototype.setItem = function (key, value) {
-        if (this === localStorage) throw new DOMException('Synthetic write denial', 'QuotaExceededError');
-        return setItem.call(this, key, value);
-      };
-    }, customerKey);
+      if (deniedStore === 'IndexedDB') {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (...args) {
+          if (this.transaction.db.name === 'resolve:composer-logout') {
+            throw new DOMException('Synthetic IndexedDB write denial', 'QuotaExceededError');
+          }
+          return put.apply(this, args);
+        };
+      } else {
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (this === localStorage) throw new DOMException('Synthetic localStorage write denial', 'QuotaExceededError');
+          return setItem.call(this, key, value);
+        };
+      }
+    }, { key: customerKey, deniedStore });
     await signOut();
     await page.waitForURL(origin + '/login');
     assert.equal(await stored(page, draftKey), null);
@@ -108,7 +126,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     }
     await returning.goto(origin + '/login');
     assert.equal(await returning.evaluate(() => window.hadRecoveryOnArrival), true);
-    await returning.waitForFunction(key => sessionStorage.getItem(key) === null, draftKey);
+    await returning.waitForFunction(keys => keys.every(key => sessionStorage.getItem(key) === null), [draftKey, returningSendKey]);
     await login(returning, 'admin', '/login?return_to=' + encodeURIComponent(draftTicket));
     await returning.getByText('Add a private note', { exact: true }).click();
     const editor = returning.getByRole('textbox', { name: 'Private note', exact: true });
@@ -121,7 +139,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await editor.and(returning.locator(':enabled')).waitFor();
     assert.equal(await editor.inputValue(), newDraft);
     await Promise.all([open.close(), returning.close(), switcher.close()]);
-    console.log('PASS: explicit sign-out clears private composer recovery in initiating, open, and returning tabs and preserves unrelated account recovery.');
+    console.log(`PASS: explicit sign-out clears private composer recovery in initiating, open, and returning tabs with ${deniedStore} writes denied and preserves unrelated account recovery.`);
   }
   try {
     await login(page, 'admin');
@@ -139,6 +157,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal(await editor.inputValue(), privateText);
     await page.reload();
     await page.getByText('Add a private note', { exact: true }).click();
+    await editor.and(page.locator(':enabled')).waitFor();
     assert.equal(await editor.inputValue(), privateText);
     const savePayloads = [];
     await page.route('**/api/actions/save-draft', async route => {
@@ -158,6 +177,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await noteForm.getByRole('link', { name: 'Sign in again and return to this conversation', exact: true }).waitFor();
     await login(page, 'admin', '/login?return_to=' + encodeURIComponent(source));
     await page.getByText('Add a private note', { exact: true }).click();
+    await editor.and(page.locator(':enabled')).waitFor();
     assert.equal(await editor.inputValue(), privateText);
     await page.route('**/api/actions/save-draft', async route => { savePayloads.push(route.request().postData()); await route.continue(); });
     await noteForm.getByRole('button', { name: 'Save private draft', exact: true }).click();
@@ -181,8 +201,19 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     const savesBeforeReplay = savePayloads.length;
     const editedText = 'Unsent edit after unconfirmed note ' + marker;
     await editor.fill(editedText);
+    await page.evaluate(() => sessionStorage.setItem('fixture:deny-composer-indexeddb', 'true'));
+    await page.addInitScript(() => {
+      const open = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function (name, ...args) {
+        if (name === 'resolve:composer-logout' && sessionStorage.getItem('fixture:deny-composer-indexeddb')) {
+          throw new DOMException('Synthetic IndexedDB unavailability', 'SecurityError');
+        }
+        return open.call(this, name, ...args);
+      };
+    });
     await page.reload();
     await page.getByText('Add a private note', { exact: true }).click();
+    await editor.and(page.locator(':enabled')).waitFor();
     assert.equal(await editor.inputValue(), editedText);
     assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).submission, recoveryKey(sourceId, 'note')), unconfirmed.submission);
     await noteForm.getByRole('button', { name: 'Save private note', exact: true }).click();
@@ -194,9 +225,13 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await database().query("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token_hash=$1", [digest(currentSession.value)]);
     await noteForm.getByRole('button', { name: 'Save private note', exact: true }).click();
     await noteForm.getByRole('link', { name: 'Sign in again and return to this conversation', exact: true }).waitFor();
+    await editor.fill(editedText);
     assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).submission, recoveryKey(sourceId, 'note')), unconfirmed.submission);
     await login(page, 'admin', '/login?return_to=' + encodeURIComponent(source));
     await page.getByText('Add a private note', { exact: true }).click();
+    await editor.and(page.locator(':enabled')).waitFor();
+    assert.equal(await editor.inputValue(), editedText);
+    await noteForm.getByRole('button', { name: 'Restore original unconfirmed send', exact: true }).click();
     assert.equal(await editor.inputValue(), privateText);
     await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), noteForm.getByRole('button', { name: 'Save private note', exact: true }).click()]);
     assert.equal(sends.length, 3); assert.equal(sends[1], sends[0]); assert.equal(sends[2], sends[0]); assert.equal(savePayloads.length, savesBeforeReplay);
@@ -267,7 +302,9 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.ok(!html.includes(privateText)); assert.ok(!html.includes(file.id)); assert.ok(!html.includes('Notify staff privately')); assert.ok(!html.includes('Personal canned'));
     assert.equal((await customer.request.get(origin + '/api/files/' + file.id)).status(), 404);
     assert.equal((await customer.request.get(origin + '/notifications')).status(), 404);
-    await checkLogoutRecovery();
+    await page.evaluate(() => sessionStorage.removeItem('fixture:deny-composer-indexeddb'));
+    await checkLogoutRecovery('IndexedDB');
+    await checkLogoutRecovery('localStorage');
     assert.deepEqual(errors, []);
     console.log('PASS: collaboration Chromium journey covers personal canned text, private mentions, presence, lost draft-save response, expired-session re-login, reload-safe original-send replay, confirmed public/note draft clearing in DB/tab/composer after navigation/reload, and private merge-file preservation with read-only/customer exclusions and no duplicates. Repeated private text is saved canned text, not a revived composer draft.');
   } finally { await Promise.all([context.close(), managerContext.close(), customerContext.close()]); }

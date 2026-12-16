@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { recoverComposer, type ComposerInput } from '../lib/composer-recovery.ts';
-import { composerGeneration, composerRecoveryKey, currentComposerRecovery, watchComposerLogout } from '../lib/composer-logout.ts';
+import { composerGeneration, composerRecoveryKey, currentComposerRecovery, matchesComposerGeneration, watchComposerLogout, type ComposerGeneration } from '../lib/composer-logout.ts';
 
 class RequestError extends Error {}
 type Draft = { body: string; version: number; base_version: number; mentions: string[] };
@@ -15,7 +15,7 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
   const submission = useRef<ComposerInput | null>(null), saveAttempt = useRef<ComposerInput | null>(null), sendKey = useRef(submissionId);
   const locked = useRef(false);
   const redirecting = useRef(false);
-  const generation = useRef<string | null | undefined>(undefined);
+  const generation = useRef<ComposerGeneration | undefined>(undefined);
   const signedOut = useRef(false);
   const [cleared, setCleared] = useState(false);
   const storageKey = composerRecoveryKey(actorId, ticketId, kind);
@@ -47,8 +47,10 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
       }
       try {
         const current = await composerGeneration(actorId);
-        if (generation.current !== undefined && generation.current !== current) clear();
-      } catch { /* Try again when the page next returns. */ }
+        if (generation.current !== undefined && !matchesComposerGeneration(generation.current, current)) clear();
+      } catch {
+        if (actors) clear();
+      }
     });
     async function restore() {
       try {

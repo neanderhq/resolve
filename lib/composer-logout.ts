@@ -2,6 +2,9 @@ const recoveryPrefix = 'resolve:composer:';
 const logoutChannel = 'resolve:composer-logout';
 const generations = 'generations';
 type LogoutNotice = { actors: string[]; durable: boolean };
+export type ComposerGeneration = { indexed?: string | null; local?: string | null };
+
+const localGenerationKey = (actorId: string) => `${logoutChannel}:${actorId}`;
 
 export function composerRecoveryKey(actorId: string, ticketId: string, kind: string) {
   return `${recoveryPrefix}${actorId}:${ticketId}:${kind}`;
@@ -13,6 +16,10 @@ async function withGenerations<T>(mode: IDBTransactionMode, run: (store: IDBObje
     request.onupgradeneeded = () => { request.result.createObjectStore(generations); };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
+    request.onblocked = () => {
+      request.onsuccess = () => request.result.close();
+      reject(new Error('Composer generation database is blocked'));
+    };
   });
   try {
     return await new Promise<T>((resolve, reject) => {
@@ -26,19 +33,37 @@ async function withGenerations<T>(mode: IDBTransactionMode, run: (store: IDBObje
   }
 }
 
-export function composerGeneration(actorId: string): Promise<string | null> {
-  return withGenerations('readonly', store => {
+export async function composerGeneration(actorId: string): Promise<ComposerGeneration> {
+  const indexed = await withGenerations<string | null>('readonly', store => {
     const request = store.get(actorId);
     return () => request.result ?? null;
-  });
+  }).catch(() => undefined);
+  let local: string | null | undefined;
+  try { local = localStorage.getItem(localGenerationKey(actorId)); }
+  catch { /* IndexedDB can still supply the generation. */ }
+  if (indexed === undefined && local === undefined) throw new Error('Composer generation unavailable');
+  return { indexed, local };
 }
 
-export function currentComposerRecovery(key: string, generation: string | null) {
+export function matchesComposerGeneration(saved: ComposerGeneration, current: ComposerGeneration) {
+  // Logouts write the same marker to both stores. A readable store with a
+  // different marker invalidates recovery even if the other store is stale.
+  const indexed = saved.indexed === undefined ? saved.local : saved.indexed;
+  const local = saved.local === undefined ? saved.indexed : saved.local;
+  return (current.indexed === undefined || current.indexed === indexed)
+    && (current.local === undefined || current.local === local);
+}
+
+export function currentComposerRecovery(key: string, generation: ComposerGeneration) {
   const raw = sessionStorage.getItem(key);
   if (raw === null) return null;
   try {
-    // Entries written before logout tracking belong to the initial generation.
-    if (raw.length <= 150000 && (JSON.parse(raw)?.generation ?? null) === generation) return raw;
+    if (raw.length <= 150000) {
+      const saved = JSON.parse(raw)?.generation ?? null;
+      // Earlier entries recorded only IndexedDB, or predated logout tracking.
+      const recorded = saved === null || typeof saved === 'string' ? { indexed: saved, local: null } : saved;
+      if (matchesComposerGeneration(recorded, generation)) return raw;
+    }
   } catch { /* Discard malformed recovery. */ }
   sessionStorage.removeItem(key);
   return null;
@@ -73,18 +98,22 @@ function clearTabRecovery(actorIds: string[]) {
 export async function clearComposerRecoveryOnLogout(actorIds: string[]) {
   clearTabRecovery(actorIds);
   window.dispatchEvent(new CustomEvent(logoutChannel, { detail: actorIds }));
-  let durable = true;
+  const generation = crypto.randomUUID();
+  let localDurable = true;
   try {
-    const generation = crypto.randomUUID();
+    for (const actorId of actorIds) localStorage.setItem(localGenerationKey(actorId), generation);
+  } catch { localDurable = false; }
+  let indexedDurable = true;
+  try {
     await withGenerations('readwrite', store => {
       for (const actorId of actorIds) store.put(generation, actorId);
       return () => undefined;
     });
-  } catch { durable = false; }
+  } catch { indexedDurable = false; }
 
   try {
     const channel = new BroadcastChannel(logoutChannel);
-    try { channel.postMessage({ actors: actorIds, durable } satisfies LogoutNotice); }
+    try { channel.postMessage({ actors: actorIds, durable: localDurable || indexedDurable } satisfies LogoutNotice); }
     finally { channel.close(); }
   } catch { /* Returning tabs still consult the persisted generation. */ }
 }
@@ -93,9 +122,13 @@ export function watchComposerLogout(check: (clearedActors?: string[], durable?: 
   function onLocal(event: Event) { check((event as CustomEvent<string[]>).detail, false); }
   function onReturn() { check(); }
   function onVisibility() { if (document.visibilityState === 'visible') check(); }
+  function onStorage(event: StorageEvent) {
+    if (event.key?.startsWith(`${logoutChannel}:`)) check();
+  }
 
   window.addEventListener(logoutChannel, onLocal);
   window.addEventListener('pageshow', onReturn);
+  window.addEventListener('storage', onStorage);
   document.addEventListener('visibilitychange', onVisibility);
   let channel: BroadcastChannel | undefined;
   try {
@@ -109,6 +142,7 @@ export function watchComposerLogout(check: (clearedActors?: string[], durable?: 
   return () => {
     window.removeEventListener(logoutChannel, onLocal);
     window.removeEventListener('pageshow', onReturn);
+    window.removeEventListener('storage', onStorage);
     document.removeEventListener('visibilitychange', onVisibility);
     channel?.close();
   };
