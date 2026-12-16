@@ -1,6 +1,7 @@
 'use client';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { recoverComposer, type ComposerInput } from '../lib/composer-recovery.ts';
+import { composerLogoutGeneration, currentComposerRecovery, watchComposerLogout } from '../lib/composer-logout.ts';
 
 class RequestError extends Error {}
 type Draft = { body: string; version: number; base_version: number; mentions: string[] };
@@ -14,30 +15,66 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
   const submission = useRef<ComposerInput | null>(null), saveAttempt = useRef<ComposerInput | null>(null), sendKey = useRef(submissionId);
   const locked = useRef(false);
   const redirecting = useRef(false);
+  const logoutGeneration = useRef<string | null | undefined>(undefined);
+  const signedOut = useRef(false);
+  const [cleared, setCleared] = useState(false);
   const storageKey = `resolve:composer:${actorId}:${ticketId}:${kind}`;
+  const checkLogout = useCallback((forceActors: string[] = []) => {
+    if (signedOut.current) return true;
+    let changed = false;
+    try {
+      changed = logoutGeneration.current !== undefined && composerLogoutGeneration(actorId) !== logoutGeneration.current;
+    } catch { /* A live notification can still clear recovery. */ }
+    if (!changed && !forceActors.includes(actorId)) return false;
+    signedOut.current = true;
+    submission.current = null;
+    saveAttempt.current = null;
+    sendKey.current = '';
+    try { sessionStorage.removeItem(storageKey); } catch { /* Storage is unavailable. */ }
+    setBody('');
+    setMentions([]);
+    setCleared(true);
+    return true;
+  }, [actorId, storageKey]);
   function persist(currentBody = body, currentMentions = mentions) {
+    if (checkLogout()) return;
     setRecoveryState({ mode: submission.current ? 'sending' : saveAttempt.current ? 'saving' : 'draft', baseVersion: baseVersion.current });
-    try { window.sessionStorage.setItem(storageKey, JSON.stringify({ body: currentBody, mentions: currentMentions, baseVersion: baseVersion.current, draftVersion: draftVersion.current, submission: submission.current, saveAttempt: saveAttempt.current })); return true; }
-    catch { setNotice('Device recovery is unavailable. Save a draft to your account before leaving.'); return false; }
+    try {
+      if (logoutGeneration.current !== undefined) {
+        sessionStorage.setItem(storageKey, JSON.stringify({ body: currentBody, mentions: currentMentions, baseVersion: baseVersion.current, draftVersion: draftVersion.current, submission: submission.current, saveAttempt: saveAttempt.current, logoutGeneration: logoutGeneration.current }));
+        return;
+      }
+    } catch { /* Account drafts remain available. */ }
+    setNotice('Device recovery is unavailable. Save a draft to your account before leaving.');
   }
   useEffect(() => {
+    try { logoutGeneration.current = composerLogoutGeneration(actorId); }
+    catch { /* Account drafts remain available. */ }
+    const unwatch = watchComposerLogout(checkLogout);
     const timeout = window.setTimeout(() => {
-    try {
-      const recovered = recoverComposer(window.sessionStorage.getItem(storageKey), ticketId, actorId, kind);
-      if (recovered) {
-        setBody(recovered.body); setMentions(recovered.mentions); baseVersion.current = recovered.baseVersion; draftVersion.current = recovered.draftVersion;
-        submission.current = recovered.submission; saveAttempt.current = recovered.saveAttempt;
-        setRecoveryState({ mode: recovered.submission ? 'sending' : recovered.saveAttempt ? 'saving' : 'draft', baseVersion: recovered.baseVersion });
-        setNotice(recovered.submission ? 'Recovered an unconfirmed send. Retry its original text and mentions to safely recover the result before editing.' : 'Recovered your draft from this browser tab. Review the conversation before sending.');
-      }
-    } catch { setNotice('Device recovery is unavailable. Account drafts still work.'); }
-    setReady(true);
+      if (checkLogout()) return;
+      try {
+        const generation = logoutGeneration.current;
+        if (generation === undefined) throw new Error('Composer recovery is unavailable');
+        const recovered = recoverComposer(currentComposerRecovery(storageKey, generation), ticketId, actorId, kind);
+        if (recovered) {
+          setBody(recovered.body); setMentions(recovered.mentions); baseVersion.current = recovered.baseVersion; draftVersion.current = recovered.draftVersion;
+          submission.current = recovered.submission; saveAttempt.current = recovered.saveAttempt;
+          setRecoveryState({ mode: recovered.submission ? 'sending' : recovered.saveAttempt ? 'saving' : 'draft', baseVersion: recovered.baseVersion });
+          setNotice(recovered.submission ? 'Recovered an unconfirmed send. Retry its original text and mentions to safely recover the result before editing.' : 'Recovered your draft from this browser tab. Review the conversation before sending.');
+        }
+      } catch { setNotice('Device recovery is unavailable. Account drafts still work.'); }
+      setReady(true);
     }, 0);
-    return () => window.clearTimeout(timeout);
-  }, [storageKey, ticketId, actorId, kind]);
+    return () => {
+      window.clearTimeout(timeout);
+      unwatch();
+    };
+  }, [storageKey, ticketId, actorId, kind, checkLogout]);
   async function request(operation: string, input: Record<string, string>) {
     const response = await fetch(`/api/actions/${operation}`, { method: 'POST', body: new URLSearchParams(input) });
     const result = await response.json();
+    if (checkLogout()) throw new RequestError('Signed out.');
     if (!response.ok) {
       if (response.status === 401) setExpired(true);
       if (!recoveryOnly && response.status === 409 && (String(result.error).startsWith('This conversation changed.') || String(result.error).startsWith('Mentioned staff no longer'))) {
@@ -50,7 +87,7 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
     return result;
   }
   async function save(send: boolean) {
-    if (locked.current || !ready) return;
+    if (locked.current || !ready || checkLogout()) return;
     locked.current = true; setPending(true); setNotice('');
     const input = { ticket_id: ticketId, actor_id: actorId, kind, body, mentions: JSON.stringify([...mentions].sort()), version: String(baseVersion.current) };
     try {
@@ -78,7 +115,9 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
         window.location.assign(result.redirect);
         redirecting.current = true;
       }
-    } catch (error) { setNotice(error instanceof RequestError ? error.message : submission.current ? 'Send not confirmed. Retry with the original text to recover the result safely. Sign in again if your session expired; recovery stays in this browser tab across reloads.' : 'Could not reach Resolve. Recovery stays in this browser tab. Retry saving before leaving.'); }
+    } catch (error) {
+      if (!checkLogout()) setNotice(error instanceof RequestError ? error.message : submission.current ? 'Send not confirmed. Retry with the original text to recover the result safely. Sign in again if your session expired; recovery stays in this browser tab across reloads.' : 'Could not reach Resolve. Recovery stays in this browser tab. Retry saving before leaving.');
+    }
     finally { if (!redirecting.current) { locked.current = false; setPending(false); } }
   }
   function changeBody(value: string) { setBody(value); persist(value, mentions); }
@@ -89,6 +128,7 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
     setNotice('Using the conversation version shown on this page. Review all messages and your draft before sending. New concurrent edits still cause a conflict.');
   }
   function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); void save(true); }
+  if (cleared) return null;
   if (recoveryOnly && (!ready || recoveryState.mode !== 'sending')) return null;
   return <form onSubmit={submit} aria-busy={pending}><fieldset disabled={pending || !ready}>
     {recoveryOnly && <p className="notice">Recover an earlier unconfirmed send using its original key. This cannot add a new message to the merged conversation.</p>}
@@ -99,7 +139,7 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
     <button className="primary">{recoveryOnly ? 'Recover previous send result' : kind === 'reply' ? 'Send public reply ↗' : 'Save private note'}</button>{!recoveryOnly && <button type="button" className="secondary" onClick={() => void save(false)}>{kind === 'reply' ? 'Save public draft' : 'Save private draft'}</button>}
     {recoveryState.mode === 'sending' && <button type="button" className="secondary" onClick={() => { if (!submission.current) return; const originalMentions = JSON.parse(submission.current.mentions ?? '[]'); setBody(submission.current.body); setMentions(originalMentions); persist(submission.current.body, originalMentions); }}>Restore original unconfirmed send</button>}
     {recoveryState.mode === 'draft' && recoveryState.baseVersion !== version && <button type="button" className="secondary" onClick={review}>I reviewed the current conversation — use this version</button>}
-  </fieldset><p className="muted">Unsent text and original send keys recover in this browser tab across reloads and re-login. Save a draft for durable account storage. Staff notifications never appear in customer replies or email. On shared devices, clear recovery before leaving.</p>
+  </fieldset><p className="muted">Unsent text and original send keys recover in this browser tab after reloads and session expiry. Signing out clears browser recovery. Save a draft for durable account storage. Staff notifications never appear in customer replies or email.</p>
     {recoveryState.mode === 'draft' && <button type="button" className="text-button" disabled={pending || !ready} onClick={() => { try { window.sessionStorage.removeItem(storageKey); window.location.reload(); } catch { setNotice('Device recovery could not be cleared.'); } }}>Clear tab recovery and reload account draft</button>}
     {expired && <p><a href={`/login?return_to=${encodeURIComponent(`/tickets/${ticketId}`)}`}>Sign in again and return to this conversation</a></p>}<p role="status" aria-live="polite">{notice}</p></form>;
 }

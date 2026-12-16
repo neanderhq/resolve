@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { randomUUID } from 'node:crypto';
 import { completeFirstSetup, requestFirstSetupLink, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
+import { composerLogoutActors, composerLogoutCookie, composerLogoutMaxAge } from '../../../../lib/composer-logout.ts';
 import { issueInvitation, mutate, slaPolicyData } from '../../../../lib/resolve.ts';
 import { enableManagedAutomation } from '../../../../lib/managed-automation.ts';
 import { AppError, cookieOptions, SESSION_COOKIE, validateOrigin } from '../../../../lib/security.ts';
@@ -47,7 +49,21 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       await enableManagedAutomation(user.tenant_id);
       return NextResponse.json({ message: 'Scheduled SLA checks enabled. Neander runs them every five minutes.' }, { headers: { 'Cache-Control': 'no-store' } });
     }
-    else if (operation === 'logout') { await signOut(session); redirect = '/login'; }
+    else if (operation === 'logout') {
+      const sessionActor = await signOut(session);
+      // A stale page can show a different account from the shared session cookie.
+      const clearedActors = composerLogoutActors(sessionActor, input.composer_actor_id);
+      const logoutGeneration = randomUUID();
+      const response = NextResponse.json({ redirect: '/login', clearedActors, logoutGeneration }, { headers: { 'Cache-Control': 'no-store' } });
+      const options = cookieOptions();
+      response.cookies.set(SESSION_COOKIE, '', { ...options, maxAge: 0 });
+      for (const actorId of clearedActors) {
+        response.cookies.set(composerLogoutCookie(actorId, options.secure), logoutGeneration, {
+          ...options, httpOnly: false, maxAge: composerLogoutMaxAge,
+        });
+      }
+      return response;
+    }
     else if (operation === 'recover') { await requestRecovery(input); return NextResponse.json({ message: 'If an active account matches, a recovery email has been requested. Check your inbox; delivery depends on your mail provider.' }, { headers: { 'Cache-Control': 'no-store' } }); }
     else if (operation === 'reset') { await resetPassword(input); redirect = '/login?reset=done'; }
     else {
@@ -56,7 +72,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
     }
     const response = NextResponse.json({ redirect }, { headers: { 'Cache-Control': 'no-store' } });
     if (newSession) response.cookies.set(SESSION_COOKIE, newSession, cookieOptions());
-    if (operation === 'logout' || operation === 'reset') response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });
+    if (operation === 'reset') response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });
     return response;
   } catch (error) {
     const duplicate = typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';

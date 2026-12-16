@@ -4,6 +4,7 @@ import { useState, useEffect, useId, useRef, type FormEvent, type ReactNode } fr
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { notifyComposerLogout } from '../lib/composer-logout.ts';
 
 export function ActionForm({ operation, children, className = '', focusFeedback = false }: { operation: string; children: ReactNode; className?: string; focusFeedback?: boolean }) {
   const [pending, setPending] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
@@ -22,7 +23,12 @@ export function ActionForm({ operation, children, className = '', focusFeedback 
       const response = await fetch(`/api/actions/${operation}`, { method: 'POST', body: input });
       const result = await response.json();
       if (!response.ok) setError(result.error || 'Something went wrong. Please try again.');
-      else if (result.redirect) window.location.assign(result.redirect);
+      else if (result.redirect) {
+        if (operation === 'logout' && Array.isArray(result.clearedActors)) {
+          notifyComposerLogout(result.clearedActors, result.logoutGeneration);
+        }
+        window.location.assign(result.redirect);
+      }
       else setMessage(result.message);
     } catch { setError('Could not reach Resolve. Check your connection and try again.'); }
     finally { setPending(false); }
