@@ -18,6 +18,7 @@ export function ActionForm({ operation, children, className = '', focusFeedback 
       const target = new URLSearchParams(window.location.search).get('return_to');
       if (target && /^\/tickets\/[a-f0-9-]{36}$/.test(target)) input.set('return_to', target);
     }
+    if (operation === 'logout' && logoutActorId) input.set('composer_actor_id', logoutActorId);
     setPending(true); setError(''); setMessage('');
     try {
       const response = await fetch(`/api/actions/${operation}`, { method: 'POST', body: input });
@@ -25,9 +26,7 @@ export function ActionForm({ operation, children, className = '', focusFeedback 
       if (!response.ok) setError(result.error || 'Something went wrong. Please try again.');
       else if (result.redirect) {
         if (operation === 'logout') {
-          // Another tab may have changed the session since this page was loaded.
-          const actors = [logoutActorId, result.signedOutActorId].filter((id): id is string => typeof id === 'string');
-          await clearComposerRecoveryOnLogout([...new Set(actors)]);
+          clearComposerRecoveryOnLogout(result.clearedActors, result.logoutGeneration);
         }
         window.location.assign(result.redirect);
       }

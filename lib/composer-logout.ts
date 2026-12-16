@@ -1,69 +1,50 @@
 const recoveryPrefix = 'resolve:composer:';
 const logoutChannel = 'resolve:composer-logout';
-const generations = 'generations';
-type LogoutNotice = { actors: string[]; durable: boolean };
-export type ComposerGeneration = { indexed?: string | null; local?: string | null };
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+export const composerGenerationMaxAge = 400 * 24 * 60 * 60;
+type LogoutNotice = { actors: string[]; uncertain: string[] };
 
-const localGenerationKey = (actorId: string) => `${logoutChannel}:${actorId}`;
+export function composerGenerationCookie(actorId: string, secure: boolean) {
+  return `${secure ? '__Host-' : ''}resolve_composer_${actorId}`;
+}
+
+export function composerLogoutActors(...ids: unknown[]) {
+  return [...new Set(ids.filter((id): id is string => typeof id === 'string' && uuid.test(id)))];
+}
 
 export function composerRecoveryKey(actorId: string, ticketId: string, kind: string) {
   return `${recoveryPrefix}${actorId}:${ticketId}:${kind}`;
 }
 
-async function withGenerations<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => () => T): Promise<T> {
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(logoutChannel, 1);
-    request.onupgradeneeded = () => { request.result.createObjectStore(generations); };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-    request.onblocked = () => {
-      request.onsuccess = () => request.result.close();
-      reject(new Error('Composer generation database is blocked'));
-    };
-  });
+export function readComposerGeneration(actorId: string) {
+  const prefix = composerGenerationCookie(actorId, location.protocol === 'https:') + '=';
   try {
-    return await new Promise<T>((resolve, reject) => {
-      const transaction = db.transaction(generations, mode);
-      transaction.onabort = () => reject(transaction.error);
-      const result = run(transaction.objectStore(generations));
-      transaction.oncomplete = () => resolve(result());
-    });
-  } finally {
-    db.close();
-  }
+    const value = document.cookie.split(';').map(cookie => cookie.trim()).find(cookie => cookie.startsWith(prefix))?.slice(prefix.length);
+    if (value && uuid.test(value)) return value;
+  } catch { /* Recovery requires a readable generation. */ }
 }
 
-export async function composerGeneration(actorId: string): Promise<ComposerGeneration> {
-  const indexed = await withGenerations<string | null>('readonly', store => {
-    const request = store.get(actorId);
-    return () => request.result ?? null;
-  }).catch(() => undefined);
-  let local: string | null | undefined;
-  try { local = localStorage.getItem(localGenerationKey(actorId)); }
-  catch { /* IndexedDB can still supply the generation. */ }
-  if (indexed === undefined && local === undefined) throw new Error('Composer generation unavailable');
-  return { indexed, local };
+function writeComposerGeneration(actorId: string, generation: string) {
+  const secure = location.protocol === 'https:';
+  document.cookie = `${composerGenerationCookie(actorId, secure)}=${generation}; Max-Age=${composerGenerationMaxAge}; Path=/; SameSite=Lax${secure ? '; Secure' : ''}`;
 }
 
-export function matchesComposerGeneration(saved: ComposerGeneration, current: ComposerGeneration) {
-  // Logouts write the same marker to both stores. A readable store with a
-  // different marker invalidates recovery even if the other store is stale.
-  const indexed = saved.indexed === undefined ? saved.local : saved.indexed;
-  const local = saved.local === undefined ? saved.indexed : saved.local;
-  return (current.indexed === undefined || current.indexed === indexed)
-    && (current.local === undefined || current.local === local);
+export function composerGeneration(actorId: string) {
+  const current = readComposerGeneration(actorId);
+  if (current) return current;
+  // Missing or expired cookies invalidate earlier records, including entries
+  // from before cookie tracking.
+  writeComposerGeneration(actorId, crypto.randomUUID());
+  const observed = readComposerGeneration(actorId);
+  if (!observed) throw new Error('Composer generation unavailable');
+  return observed;
 }
 
-export function currentComposerRecovery(key: string, generation: ComposerGeneration) {
+export function currentComposerRecovery(key: string, generation: string | undefined) {
   const raw = sessionStorage.getItem(key);
   if (raw === null) return null;
   try {
-    if (raw.length <= 150000) {
-      const saved = JSON.parse(raw)?.generation ?? null;
-      // Earlier entries recorded only IndexedDB, or predated logout tracking.
-      const recorded = saved === null || typeof saved === 'string' ? { indexed: saved, local: null } : saved;
-      if (matchesComposerGeneration(recorded, generation)) return raw;
-    }
+    if (generation && raw.length <= 150000 && JSON.parse(raw)?.logoutGeneration === generation) return raw;
   } catch { /* Discard malformed recovery. */ }
   sessionStorage.removeItem(key);
   return null;
@@ -74,56 +55,45 @@ function recoveryEntries() {
     .map(key => ({ key, actorId: key.slice(recoveryPrefix.length).split(':', 1)[0] }));
 }
 
-export async function pruneComposerRecovery() {
+export function pruneComposerRecovery(actors?: string[], uncertain: string[] = []) {
   try {
-    const entries = recoveryEntries();
-    const actors = new Set(entries.map(({ actorId }) => actorId));
-    await Promise.all([...actors].map(async actorId => {
-      const generation = await composerGeneration(actorId);
-      for (const entry of entries) {
-        if (entry.actorId === actorId) currentComposerRecovery(entry.key, generation);
-      }
-    }));
-  } catch { /* Recovery stays unavailable while storage cannot be checked. */ }
-}
-
-function clearTabRecovery(actorIds: string[]) {
-  try {
+    const generations = new Map<string, string | undefined>();
     for (const { key, actorId } of recoveryEntries()) {
-      if (actorIds.includes(actorId)) sessionStorage.removeItem(key);
+      if (actors && !actors.includes(actorId)) continue;
+      if (!generations.has(actorId)) generations.set(actorId, readComposerGeneration(actorId));
+      currentComposerRecovery(key, uncertain.includes(actorId) ? undefined : generations.get(actorId));
     }
-  } catch { /* The persisted logout generation also invalidates recovery. */ }
+  } catch { /* Account drafts remain available. */ }
 }
 
-export async function clearComposerRecoveryOnLogout(actorIds: string[]) {
-  clearTabRecovery(actorIds);
-  window.dispatchEvent(new CustomEvent(logoutChannel, { detail: actorIds }));
-  const generation = crypto.randomUUID();
-  let localDurable = true;
+export function clearComposerRecoveryOnLogout(actors: string[], generation: string) {
+  // The logout response has already rotated the cookie. Live notices also clear
+  // affected tabs if the browser rejected the response cookie.
+  const uncertain = actors.filter(actorId => readComposerGeneration(actorId) !== generation);
+  const notice: LogoutNotice = { actors, uncertain };
+  pruneComposerRecovery(actors, actors);
+  window.dispatchEvent(new CustomEvent(logoutChannel, { detail: notice }));
   try {
-    for (const actorId of actorIds) localStorage.setItem(localGenerationKey(actorId), generation);
-  } catch { localDurable = false; }
-  let indexedDurable = true;
-  try {
-    await withGenerations('readwrite', store => {
-      for (const actorId of actorIds) store.put(generation, actorId);
-      return () => undefined;
-    });
-  } catch { indexedDurable = false; }
-
+    localStorage.setItem(logoutChannel, JSON.stringify({ ...notice, generation }));
+    localStorage.removeItem(logoutChannel);
+  } catch { /* BroadcastChannel can still deliver the notice. */ }
   try {
     const channel = new BroadcastChannel(logoutChannel);
-    try { channel.postMessage({ actors: actorIds, durable: localDurable || indexedDurable } satisfies LogoutNotice); }
+    try { channel.postMessage(notice); }
     finally { channel.close(); }
-  } catch { /* Returning tabs still consult the persisted generation. */ }
+  } catch { /* Returning tabs check the cookie directly. */ }
 }
 
-export function watchComposerLogout(check: (clearedActors?: string[], durable?: boolean) => void) {
-  function onLocal(event: Event) { check((event as CustomEvent<string[]>).detail, false); }
+export function watchComposerLogout(check: (actors?: string[], uncertain?: string[]) => void) {
+  function onNotice(data: LogoutNotice) {
+    if (Array.isArray(data?.actors) && Array.isArray(data?.uncertain)) check(data.actors, data.uncertain);
+  }
+  function onLocal(event: Event) { onNotice((event as CustomEvent<LogoutNotice>).detail); }
   function onReturn() { check(); }
   function onVisibility() { if (document.visibilityState === 'visible') check(); }
   function onStorage(event: StorageEvent) {
-    if (event.key?.startsWith(`${logoutChannel}:`)) check();
+    if (event.key !== logoutChannel || !event.newValue) return;
+    try { onNotice(JSON.parse(event.newValue)); } catch { /* Ignore invalid notices. */ }
   }
 
   window.addEventListener(logoutChannel, onLocal);
@@ -133,12 +103,8 @@ export function watchComposerLogout(check: (clearedActors?: string[], durable?: 
   let channel: BroadcastChannel | undefined;
   try {
     channel = new BroadcastChannel(logoutChannel);
-    channel.onmessage = ({ data }: MessageEvent<LogoutNotice>) => {
-      if (!Array.isArray(data?.actors)) return;
-      if (!data.durable) clearTabRecovery(data.actors);
-      check(data.actors, data.durable);
-    };
-  } catch { /* Returning tabs still consult the persisted generation. */ }
+    channel.onmessage = ({ data }: MessageEvent<LogoutNotice>) => onNotice(data);
+  } catch { /* Returning tabs check the cookie directly. */ }
   return () => {
     window.removeEventListener(logoutChannel, onLocal);
     window.removeEventListener('pageshow', onReturn);

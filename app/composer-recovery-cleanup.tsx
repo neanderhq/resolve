@@ -4,7 +4,7 @@ import { pruneComposerRecovery, watchComposerLogout } from '../lib/composer-logo
 
 export function ComposerRecoveryCleanup() {
   useEffect(() => {
-    void pruneComposerRecovery();
+    pruneComposerRecovery();
     return watchComposerLogout(pruneComposerRecovery);
   }, []);
   return null;

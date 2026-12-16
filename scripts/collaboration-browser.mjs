@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { database } from '../lib/db.ts';
+import { composerGenerationCookie } from '../lib/composer-logout.ts';
 import { digest, SESSION_COOKIE } from '../lib/security.ts';
 import { requireIsolatedDatabase } from './fixtures.mjs';
 
@@ -9,14 +10,19 @@ export async function browserCollaboration({ browser, fixture, origin }) {
   const context = await browser.newContext(), managerContext = await browser.newContext(), customerContext = await browser.newContext();
   const page = await context.newPage(), manager = await managerContext.newPage(), customer = await customerContext.newPage();
   const marker = 'Collaboration browser ' + randomUUID(), privateText = 'Private canned note ' + marker;
+  const accounts = { ...fixture.users };
   const errors = [];
   for (const current of [page, manager, customer]) current.on('pageerror', error => errors.push(error.message));
   async function login(current, key, url = '/login') {
     await current.goto(origin + url);
-    await current.getByLabel('Business workspace', { exact: true }).fill(fixture.users[key].workspace);
-    await current.getByLabel('Email address', { exact: true }).fill(fixture.users[key].email);
+    await current.getByLabel('Business workspace', { exact: true }).fill(accounts[key].workspace);
+    await current.getByLabel('Email address', { exact: true }).fill(accounts[key].email);
     await current.getByLabel('Password', { exact: true }).fill(fixture.password);
-    await current.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const [response] = await Promise.all([
+      current.waitForResponse(response => response.url() === origin + '/api/actions/login' && response.request().method() === 'POST'),
+      current.getByRole('button', { name: 'Sign in', exact: true }).click(),
+    ]);
+    assert.equal(response.status(), 200, `Sign-in for ${key} must succeed before navigation`);
     await current.waitForURL(url.includes('return_to=') ? /\/tickets\/[a-f0-9-]+$/ : origin + '/');
   }
   async function create(subject) {
@@ -24,7 +30,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal(response.status(), 200);
     return (await response.json()).redirect;
   }
-  const recoveryKey = (ticketId, kind, actor = 'admin') => `resolve:composer:${fixture.users[actor].id}:${ticketId}:${kind}`;
+  const recoveryKey = (ticketId, kind, actor = 'admin') => `resolve:composer:${accounts[actor].id}:${ticketId}:${kind}`;
   const drafts = (ticketId, kind) => database().query('SELECT body FROM ticket_drafts WHERE ticket_id=$1 AND user_id=$2 AND kind=$3', [ticketId, fixture.users.admin.id, kind]);
   async function cleanComposer(ticketId, kind) {
     const editor = page.getByRole('textbox', { name: kind === 'note' ? 'Private note' : 'Public reply', exact: true });
@@ -35,16 +41,26 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal(await page.evaluate(key => sessionStorage.getItem(key), recoveryKey(ticketId, kind)), null);
   }
   async function checkLogoutRecovery(deniedStore) {
-    await login(page, 'admin');
+    for (const [key, role] of [['logoutAdmin', 'admin'], ['logoutManager', 'manager']]) {
+      const id = randomUUID(), email = `${key.toLowerCase()}-${id}@example.invalid`;
+      const fixtureUser = fixture.users[role];
+      const created = await database().query(`INSERT INTO users(id,tenant_id,email,name,role,password_hash)
+        SELECT $1,tenant_id,$2,$2,role,password_hash FROM users WHERE id=$3`, [id, email, fixtureUser.id]);
+      assert.equal(created.rowCount, 1);
+      await database().query(`INSERT INTO group_members(tenant_id,group_id,user_id)
+        SELECT tenant_id,group_id,$1 FROM group_members WHERE user_id=$2`, [id, fixtureUser.id]);
+      accounts[key] = { id, email, workspace: fixtureUser.workspace };
+    }
+    await login(page, 'logoutAdmin');
     const draftTicket = await create(marker + ' sign-out draft');
     const sendTicket = await create(marker + ' sign-out send');
     const returningSendTicket = await create(marker + ' returning sign-out send');
     const draftId = draftTicket.split('/').pop();
     const sendId = sendTicket.split('/').pop();
-    const draftKey = recoveryKey(draftId, 'note');
-    const sendKey = recoveryKey(sendId, 'note');
-    const returningSendKey = recoveryKey(returningSendTicket.split('/').pop(), 'note');
-    const managerKey = recoveryKey(draftId, 'note', 'manager');
+    const draftKey = recoveryKey(draftId, 'note', 'logoutAdmin');
+    const sendKey = recoveryKey(sendId, 'note', 'logoutAdmin');
+    const returningSendKey = recoveryKey(returningSendTicket.split('/').pop(), 'note', 'logoutAdmin');
+    const managerKey = recoveryKey(draftId, 'note', 'logoutManager');
     const customerKey = recoveryKey(draftId, 'note', 'customer');
     const draftText = 'Browser-only private note ' + marker;
     const open = await context.newPage();
@@ -70,6 +86,10 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     }
     const stored = (tab, key) => tab.evaluate(key => sessionStorage.getItem(key), key);
     const signOut = () => page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    const denyReads = (store) => returning.evaluate(store => {
+      if (store) sessionStorage.setItem('fixture:deny-composer-reads', store);
+      else sessionStorage.removeItem('fixture:deny-composer-reads');
+    }, store);
     await fillPrivateNote(page, draftTicket, draftText);
     await fillPrivateNote(open, draftTicket, draftText);
     await fillPrivateNote(returning, draftTicket, draftText);
@@ -77,8 +97,25 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal(JSON.parse(await stored(returning, draftKey)).body, draftText);
     await leaveUnconfirmedSend(returning, returningSendTicket, returningSendKey);
     await returning.addInitScript(({ appOrigin, keys }) => {
-      if (location.origin === appOrigin) window.hadRecoveryOnArrival = keys.every(key => sessionStorage.getItem(key) !== null);
+      if (location.origin !== appOrigin) return;
+      window.hadRecoveryOnArrival = keys.every(key => sessionStorage.getItem(key) !== null);
+      const denied = sessionStorage.getItem('fixture:deny-composer-reads');
+      if (denied === 'IndexedDB') {
+        const open = IDBFactory.prototype.open;
+        IDBFactory.prototype.open = function (name, ...args) {
+          if (name === 'resolve:composer-logout') throw new DOMException('Synthetic IndexedDB read denial', 'SecurityError');
+          return open.call(this, name, ...args);
+        };
+      } else if (denied === 'localStorage') {
+        const getItem = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (...args) {
+          if (this === localStorage) throw new DOMException('Synthetic localStorage read denial', 'SecurityError');
+          return getItem.apply(this, args);
+        };
+      }
     }, { appOrigin: origin, keys: [draftKey, returningSendKey] });
+    // The returning tab can read only the store that could not record logout.
+    await denyReads(deniedStore === 'IndexedDB' ? 'localStorage' : 'IndexedDB');
     await returning.goto('about:blank');
 
     await leaveUnconfirmedSend(page, sendTicket, sendKey);
@@ -91,14 +128,17 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.ok(await stored(open, draftKey));
     await page.unroute('**/api/actions/logout');
 
-    // Switch the shared cookie while the initiating tab still displays the admin page.
+    // Switch the shared session while the initiating tab still displays the admin page.
     const switcher = await context.newPage();
     switcher.on('pageerror', error => errors.push(error.message));
-    await login(switcher, 'manager');
+    await login(switcher, 'logoutManager');
     await fillPrivateNote(switcher, draftTicket, 'Manager private note ' + marker);
     assert.ok(await stored(switcher, managerKey));
-    await page.evaluate(({ key, deniedStore }) => {
-      sessionStorage.setItem(key, JSON.stringify({ body: 'Unrelated browser recovery fixture' }));
+    const unrelatedGeneration = randomUUID();
+    const secure = origin.startsWith('https:');
+    await context.addCookies([{ name: composerGenerationCookie(accounts.customer.id, secure), value: unrelatedGeneration, url: origin, secure }]);
+    await page.evaluate(({ key, deniedStore, unrelatedGeneration }) => {
+      sessionStorage.setItem(key, JSON.stringify({ body: 'Unrelated browser recovery fixture', logoutGeneration: unrelatedGeneration }));
       if (deniedStore === 'IndexedDB') {
         const put = IDBObjectStore.prototype.put;
         IDBObjectStore.prototype.put = function (...args) {
@@ -114,7 +154,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
           return setItem.call(this, key, value);
         };
       }
-    }, { key: customerKey, deniedStore });
+    }, { key: customerKey, deniedStore, unrelatedGeneration });
     await signOut();
     await page.waitForURL(origin + '/login');
     assert.equal(await stored(page, draftKey), null);
@@ -127,7 +167,9 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await returning.goto(origin + '/login');
     assert.equal(await returning.evaluate(() => window.hadRecoveryOnArrival), true);
     await returning.waitForFunction(keys => keys.every(key => sessionStorage.getItem(key) === null), [draftKey, returningSendKey]);
-    await login(returning, 'admin', '/login?return_to=' + encodeURIComponent(draftTicket));
+    // Save fresh recovery while only the store that could record logout is readable.
+    await denyReads(deniedStore);
+    await login(returning, 'logoutAdmin', '/login?return_to=' + encodeURIComponent(draftTicket));
     await returning.getByText('Add a private note', { exact: true }).click();
     const editor = returning.getByRole('textbox', { name: 'Private note', exact: true });
     await editor.and(returning.locator(':enabled')).waitFor();
@@ -138,8 +180,20 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await returning.getByText('Add a private note', { exact: true }).click();
     await editor.and(returning.locator(':enabled')).waitFor();
     assert.equal(await editor.inputValue(), newDraft);
+    await leaveUnconfirmedSend(returning, draftTicket, draftKey);
+    const pendingSend = JSON.parse(await stored(returning, draftKey)).submission;
+    await editor.fill(newDraft);
+    assert.equal((await database().query('SELECT 1 FROM ticket_drafts WHERE ticket_id=$1 AND user_id=$2', [draftId, accounts.logoutAdmin.id])).rowCount, 0);
+    const session = (await context.cookies()).find(cookie => cookie.name === SESSION_COOKIE);
+    await database().query("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token_hash=$1", [digest(session.value)]);
+    await denyReads(null);
+    await login(returning, 'logoutAdmin', '/login?return_to=' + encodeURIComponent(draftTicket));
+    await returning.getByText('Add a private note', { exact: true }).click();
+    await editor.and(returning.locator(':enabled')).waitFor();
+    assert.equal(await editor.inputValue(), newDraft);
+    assert.deepEqual(JSON.parse(await stored(returning, draftKey)).submission, pendingSend);
     await Promise.all([open.close(), returning.close(), switcher.close()]);
-    console.log(`PASS: explicit sign-out clears private composer recovery in initiating, open, and returning tabs with ${deniedStore} writes denied and preserves unrelated account recovery.`);
+    console.log(`PASS: explicit sign-out clears private composer recovery across tabs with ${deniedStore} writes denied and a returning read denial. Same-account expiry recovery preserves edited text and the original send key when both stores return.`);
   }
   try {
     await login(page, 'admin');

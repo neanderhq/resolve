@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { randomUUID } from 'node:crypto';
 import { completeFirstSetup, requestFirstSetupLink, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
+import { composerGenerationCookie, composerGenerationMaxAge, composerLogoutActors } from '../../../../lib/composer-logout.ts';
 import { issueInvitation, mutate, slaPolicyData } from '../../../../lib/resolve.ts';
 import { enableManagedAutomation } from '../../../../lib/managed-automation.ts';
 import { AppError, cookieOptions, SESSION_COOKIE, validateOrigin } from '../../../../lib/security.ts';
@@ -49,8 +51,17 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
     }
     else if (operation === 'logout') {
       const signedOutActorId = await signOut(session);
-      const response = NextResponse.json({ redirect: '/login', signedOutActorId }, { headers: { 'Cache-Control': 'no-store' } });
-      response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });
+      // The page and shared cookie can belong to different accounts.
+      const clearedActors = composerLogoutActors(signedOutActorId, input.composer_actor_id);
+      const logoutGeneration = randomUUID();
+      const response = NextResponse.json({ redirect: '/login', signedOutActorId, clearedActors, logoutGeneration }, { headers: { 'Cache-Control': 'no-store' } });
+      const options = cookieOptions();
+      response.cookies.set(SESSION_COOKIE, '', { ...options, maxAge: 0 });
+      for (const actorId of clearedActors) {
+        response.cookies.set(composerGenerationCookie(actorId, options.secure), logoutGeneration, {
+          ...options, httpOnly: false, maxAge: composerGenerationMaxAge,
+        });
+      }
       return response;
     }
     else if (operation === 'recover') { await requestRecovery(input); return NextResponse.json({ message: 'If an active account matches, a recovery email has been requested. Check your inbox; delivery depends on your mail provider.' }, { headers: { 'Cache-Control': 'no-store' } }); }

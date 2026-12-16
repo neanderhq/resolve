@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { recoverComposer, type ComposerInput } from '../lib/composer-recovery.ts';
-import { composerGeneration, composerRecoveryKey, currentComposerRecovery, matchesComposerGeneration, watchComposerLogout, type ComposerGeneration } from '../lib/composer-logout.ts';
+import { composerGeneration, composerRecoveryKey, currentComposerRecovery, readComposerGeneration, watchComposerLogout } from '../lib/composer-logout.ts';
 
 class RequestError extends Error {}
 type Draft = { body: string; version: number; base_version: number; mentions: string[] };
@@ -15,7 +15,7 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
   const submission = useRef<ComposerInput | null>(null), saveAttempt = useRef<ComposerInput | null>(null), sendKey = useRef(submissionId);
   const locked = useRef(false);
   const redirecting = useRef(false);
-  const generation = useRef<ComposerGeneration | undefined>(undefined);
+  const generation = useRef<string | undefined>(undefined);
   const signedOut = useRef(false);
   const [cleared, setCleared] = useState(false);
   const storageKey = composerRecoveryKey(actorId, ticketId, kind);
@@ -24,7 +24,7 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
     setRecoveryState({ mode: submission.current ? 'sending' : saveAttempt.current ? 'saving' : 'draft', baseVersion: baseVersion.current });
     if (generation.current !== undefined) {
       try {
-        sessionStorage.setItem(storageKey, JSON.stringify({ body: currentBody, mentions: currentMentions, baseVersion: baseVersion.current, draftVersion: draftVersion.current, submission: submission.current, saveAttempt: saveAttempt.current, generation: generation.current }));
+        sessionStorage.setItem(storageKey, JSON.stringify({ body: currentBody, mentions: currentMentions, baseVersion: baseVersion.current, draftVersion: draftVersion.current, submission: submission.current, saveAttempt: saveAttempt.current, logoutGeneration: generation.current }));
         return;
       } catch { /* Account drafts remain available. */ }
     }
@@ -39,23 +39,18 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
       setBody(''); setMentions([]); setNotice(''); setCleared(true);
       try { sessionStorage.removeItem(storageKey); } catch { /* The generation invalidates recovery. */ }
     }
-    const stopWatching = watchComposerLogout(async (actors, durable) => {
+    const stopWatching = watchComposerLogout((actors, uncertain) => {
       if (actors && !actors.includes(actorId)) return;
-      if (actors && (!durable || generation.current === undefined)) {
+      if (uncertain?.includes(actorId) || (actors && generation.current === undefined)) {
         clear();
         return;
       }
-      try {
-        const current = await composerGeneration(actorId);
-        if (generation.current !== undefined && !matchesComposerGeneration(generation.current, current)) clear();
-      } catch {
-        if (actors) clear();
-      }
+      if (generation.current !== undefined && generation.current !== readComposerGeneration(actorId)) clear();
     });
-    async function restore() {
+    function restore() {
+      if (!live || signedOut.current) return;
       try {
-        const current = await composerGeneration(actorId);
-        if (!live || signedOut.current) return;
+        const current = composerGeneration(actorId);
         generation.current = current;
         const recovered = recoverComposer(currentComposerRecovery(storageKey, current), ticketId, actorId, kind);
         if (recovered) {
@@ -67,7 +62,7 @@ export function TicketComposer({ ticketId, actorId, version, kind, draft, submis
       } catch { if (live && !signedOut.current) setNotice('Device recovery is unavailable. Account drafts still work.'); }
       finally { if (live && !signedOut.current) setReady(true); }
     }
-    void restore();
+    queueMicrotask(restore);
     return () => { live = false; stopWatching(); };
   }, [storageKey, ticketId, actorId, kind]);
   async function request(operation: string, input: Record<string, string>) {
