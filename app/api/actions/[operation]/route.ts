@@ -47,7 +47,12 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       await enableManagedAutomation(user.tenant_id);
       return NextResponse.json({ message: 'Scheduled SLA checks enabled. Neander runs them every five minutes.' }, { headers: { 'Cache-Control': 'no-store' } });
     }
-    else if (operation === 'logout') { await signOut(session); redirect = '/login'; }
+    else if (operation === 'logout') {
+      const signedOutActorId = await signOut(session);
+      const response = NextResponse.json({ redirect: '/login', signedOutActorId }, { headers: { 'Cache-Control': 'no-store' } });
+      response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });
+      return response;
+    }
     else if (operation === 'recover') { await requestRecovery(input); return NextResponse.json({ message: 'If an active account matches, a recovery email has been requested. Check your inbox; delivery depends on your mail provider.' }, { headers: { 'Cache-Control': 'no-store' } }); }
     else if (operation === 'reset') { await resetPassword(input); redirect = '/login?reset=done'; }
     else {
@@ -56,7 +61,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
     }
     const response = NextResponse.json({ redirect }, { headers: { 'Cache-Control': 'no-store' } });
     if (newSession) response.cookies.set(SESSION_COOKIE, newSession, cookieOptions());
-    if (operation === 'logout' || operation === 'reset') response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });
+    if (operation === 'reset') response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });
     return response;
   } catch (error) {
     const duplicate = typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';

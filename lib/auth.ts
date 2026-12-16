@@ -52,7 +52,11 @@ export async function signIn(input: Record<string, unknown>) {
   });
 }
 export async function signOut(session: string | undefined) {
-  if (session) await transaction(client => client.query('UPDATE sessions SET revoked_at=now() WHERE token_hash=$1', [digest(session)]));
+  if (!session) return;
+  const result = await transaction(client => client.query<{ user_id: string }>(
+    'UPDATE sessions SET revoked_at=now() WHERE token_hash=$1 RETURNING user_id', [digest(session)],
+  ));
+  return result.rows[0]?.user_id;
 }
 export function mailConfigured() {
   const historicalFixture = process.env.RESOLVE_ISOLATED_TEST === '1' && process.env.RESEND_API_KEY && process.env.EMAIL_FROM;

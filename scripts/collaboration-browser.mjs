@@ -24,7 +24,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.equal(response.status(), 200);
     return (await response.json()).redirect;
   }
-  const recoveryKey = (ticketId, kind) => `resolve:composer:${fixture.users.admin.id}:${ticketId}:${kind}`;
+  const recoveryKey = (ticketId, kind, actor = 'admin') => `resolve:composer:${fixture.users[actor].id}:${ticketId}:${kind}`;
   const drafts = (ticketId, kind) => database().query('SELECT body FROM ticket_drafts WHERE ticket_id=$1 AND user_id=$2 AND kind=$3', [ticketId, fixture.users.admin.id, kind]);
   async function cleanComposer(ticketId, kind) {
     const editor = page.getByRole('textbox', { name: kind === 'note' ? 'Private note' : 'Public reply', exact: true });
@@ -33,6 +33,95 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.deepEqual(await editor.locator('xpath=ancestor::form').getByRole('listbox').evaluateAll(elements => elements.flatMap(element => Array.from(element.selectedOptions, option => option.value))), []);
     assert.equal((await drafts(ticketId, kind)).rowCount, 0);
     assert.equal(await page.evaluate(key => sessionStorage.getItem(key), recoveryKey(ticketId, kind)), null);
+  }
+  async function checkLogoutRecovery() {
+    const draftTicket = await create(marker + ' sign-out draft');
+    const sendTicket = await create(marker + ' sign-out send');
+    const draftId = draftTicket.split('/').pop();
+    const sendId = sendTicket.split('/').pop();
+    const draftKey = recoveryKey(draftId, 'note');
+    const sendKey = recoveryKey(sendId, 'note');
+    const managerKey = recoveryKey(draftId, 'note', 'manager');
+    const customerKey = recoveryKey(draftId, 'note', 'customer');
+    const draftText = 'Browser-only private note ' + marker;
+    const open = await context.newPage();
+    const returning = await context.newPage();
+    for (const tab of [open, returning]) tab.on('pageerror', error => errors.push(error.message));
+
+    async function fillPrivateNote(tab, ticket, text) {
+      await tab.goto(origin + ticket);
+      await tab.getByText('Add a private note', { exact: true }).click();
+      await tab.getByRole('textbox', { name: 'Private note', exact: true }).fill(text);
+    }
+    const stored = (tab, key) => tab.evaluate(key => sessionStorage.getItem(key), key);
+    const signOut = () => page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await fillPrivateNote(page, draftTicket, draftText);
+    await fillPrivateNote(open, draftTicket, draftText);
+    await fillPrivateNote(returning, draftTicket, draftText);
+    assert.equal(JSON.parse(await stored(open, draftKey)).body, draftText);
+    assert.equal(JSON.parse(await stored(returning, draftKey)).body, draftText);
+    await returning.addInitScript(({ appOrigin, key }) => {
+      if (location.origin === appOrigin) window.hadRecoveryOnArrival = sessionStorage.getItem(key) !== null;
+    }, { appOrigin: origin, key: draftKey });
+    await returning.goto('about:blank');
+
+    await fillPrivateNote(page, sendTicket, 'Unconfirmed private note ' + marker);
+    await page.route('**/api/actions/note', async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.abort('failed');
+    });
+    await page.getByRole('button', { name: 'Save private note', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: 'Send not confirmed.' }).waitFor();
+    assert.ok(JSON.parse(await stored(page, sendKey)).submission.submission_id);
+    assert.equal(JSON.parse(await stored(page, draftKey)).body, draftText);
+
+    await page.route('**/api/actions/logout', route => route.fulfill({ status: 503, json: { error: 'Synthetic sign-out failure' } }));
+    await signOut();
+    await page.getByRole('alert').filter({ hasText: 'Synthetic sign-out failure' }).waitFor();
+    assert.ok(await stored(page, sendKey));
+    assert.ok(await stored(open, draftKey));
+    await page.unroute('**/api/actions/logout');
+
+    // Switch the shared cookie while the initiating tab still displays the admin page.
+    const switcher = await context.newPage();
+    switcher.on('pageerror', error => errors.push(error.message));
+    await login(switcher, 'manager');
+    await fillPrivateNote(switcher, draftTicket, 'Manager private note ' + marker);
+    assert.ok(await stored(switcher, managerKey));
+    await page.evaluate(key => {
+      sessionStorage.setItem(key, JSON.stringify({ body: 'Unrelated browser recovery fixture' }));
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (this === localStorage) throw new DOMException('Synthetic write denial', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+    }, customerKey);
+    await signOut();
+    await page.waitForURL(origin + '/login');
+    assert.equal(await stored(page, draftKey), null);
+    assert.equal(await stored(page, sendKey), null);
+    assert.ok(await stored(page, customerKey));
+    for (const [tab, key] of [[open, draftKey], [switcher, managerKey]]) {
+      await tab.waitForFunction(key => sessionStorage.getItem(key) === null, key);
+      await tab.getByRole('textbox', { name: 'Private note', exact: true }).waitFor({ state: 'detached' });
+    }
+    await returning.goto(origin + '/login');
+    assert.equal(await returning.evaluate(() => window.hadRecoveryOnArrival), true);
+    await returning.waitForFunction(key => sessionStorage.getItem(key) === null, draftKey);
+    await login(returning, 'admin', '/login?return_to=' + encodeURIComponent(draftTicket));
+    await returning.getByText('Add a private note', { exact: true }).click();
+    const editor = returning.getByRole('textbox', { name: 'Private note', exact: true });
+    await editor.and(returning.locator(':enabled')).waitFor();
+    assert.equal(await editor.inputValue(), '');
+    const newDraft = 'Private note written after signing in again ' + marker;
+    await editor.fill(newDraft);
+    await returning.reload();
+    await returning.getByText('Add a private note', { exact: true }).click();
+    await editor.and(returning.locator(':enabled')).waitFor();
+    assert.equal(await editor.inputValue(), newDraft);
+    await Promise.all([open.close(), returning.close(), switcher.close()]);
+    console.log('PASS: explicit sign-out clears private composer recovery in initiating, open, and returning tabs and preserves unrelated account recovery.');
   }
   try {
     await login(page, 'admin');
@@ -178,6 +267,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.ok(!html.includes(privateText)); assert.ok(!html.includes(file.id)); assert.ok(!html.includes('Notify staff privately')); assert.ok(!html.includes('Personal canned'));
     assert.equal((await customer.request.get(origin + '/api/files/' + file.id)).status(), 404);
     assert.equal((await customer.request.get(origin + '/notifications')).status(), 404);
+    await checkLogoutRecovery();
     assert.deepEqual(errors, []);
     console.log('PASS: collaboration Chromium journey covers personal canned text, private mentions, presence, lost draft-save response, expired-session re-login, reload-safe original-send replay, confirmed public/note draft clearing in DB/tab/composer after navigation/reload, and private merge-file preservation with read-only/customer exclusions and no duplicates. Repeated private text is saved canned text, not a revived composer draft.');
   } finally { await Promise.all([context.close(), managerContext.close(), customerContext.close()]); }
