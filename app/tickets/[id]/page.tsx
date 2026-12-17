@@ -55,6 +55,15 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
       {!writable && <><TicketComposer key={user.id + ticket.id + ":reply"} ticketId={ticket.id} actorId={user.id} browser={composerBrowser} logoutGeneration={composerGeneration} openedAt={composerOpenedAt} version={ticket.version} kind="reply" submissionId={randomUUID()} recoveryOnly />{staff && <TicketComposer key={user.id + ticket.id + ":note"} ticketId={ticket.id} actorId={user.id} browser={composerBrowser} logoutGeneration={composerGeneration} openedAt={composerOpenedAt} version={ticket.version} kind="note" submissionId={randomUUID()} recoveryOnly />}</>}
     </section><aside className="ticket-details" aria-label="Ticket details">
       <TicketSla state={data.sla} admin={user.role === 'admin'} />
+      {staff && <section className="panel" aria-labelledby="requester-history-heading">
+        <h2 id="requester-history-heading">Requester history</h2>
+        {data.requesterHistory.length ? <ul className="space-y-3 [overflow-wrap:anywhere]">
+          {data.requesterHistory.map(prior => <li key={prior.id}>
+            <Link className="underline" href={`/tickets/${prior.id}`}>#{prior.number} {prior.subject}</Link>
+            <div><Status status={prior.status} /></div>
+          </li>)}
+        </ul> : <p className="muted">No accessible prior conversations.</p>}
+      </section>}
       {data.serviceCheck && <section className="panel" aria-label="Staff service check">
         <h2>{data.serviceCheck.label}</h2>
         <p>{`Progress: ${data.serviceCheck.outcome === 'passed' ? 'Passed' : data.serviceCheck.outcome === 'failed' ? 'Failed' : 'Not recorded'}`}</p>
