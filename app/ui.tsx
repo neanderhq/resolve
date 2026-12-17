@@ -19,14 +19,14 @@ export function handlePageError(error: unknown): never {
   throw error;
 }
 export function Brand({ className = "" }: { className?: string }) { return <span className={`brand ${className}`.trim()}><span data-ui="brand-mark" data-auth={className.includes("auth-brand") ? "" : undefined} aria-hidden="true"><ProductIcon /></span><span data-ui="brand-name">Resolve</span></span>; }
-export function Shell({ user, children, active = 'tickets' }: { user: Actor; children: ReactNode; active?: string }) {
+export function Shell({ user, children, active = 'tickets', composerBrowser }: { user: Actor; children: ReactNode; active?: string; composerBrowser?: string }) {
   const brand = <Brand />;
   const destinations = <nav aria-label="Main navigation"><Link aria-current={active === 'tickets' ? "page" : undefined} className={active === 'tickets' ? 'selected' : ''} href="/" title={user.role === 'customer' ? 'Your tickets' : 'Ticket inbox'}><Inbox className="size-4" aria-hidden="true" /><span>{user.role === 'customer' ? 'Your tickets' : 'Ticket inbox'}</span></Link><Link aria-current={active === 'help' ? "page" : undefined} className={active === 'help' ? 'selected' : ''} href={`/help/${user.slug}`} title="Help centre"><LifeBuoy className="size-4" aria-hidden="true" /><span>Help centre</span></Link>{user.role !== 'customer' && <><Link aria-current={active === 'knowledge' ? "page" : undefined} className={active === 'knowledge' ? 'selected' : ''} href="/manage/knowledge" title="Knowledge base"><BookOpen className="size-4" aria-hidden="true" /><span>Knowledge base</span></Link><Link aria-current={active === 'reports' ? "page" : undefined} className={active === 'reports' ? 'selected' : ''} href="/reports" title="Reports"><BarChart3 className="size-4" aria-hidden="true" /><span>Reports</span></Link><Link aria-current={active === 'manage' ? "page" : undefined} className={active === 'manage' ? 'selected' : ''} href="/manage" title="People & teams"><Users className="size-4" aria-hidden="true" /><span>People & teams</span></Link>{user.role === 'admin' && <Link href="/manage/operations" title="Operations & audit"><ShieldCheck className="size-4" aria-hidden="true" /><span>Operations &amp; audit</span></Link>}</>}</nav>;
   return <div className="app-shell"><Sidebar brand={brand}>{destinations}</Sidebar><div className="main-area"><header data-ui="shell-header">
       <Drawer brand={brand}>{destinations}</Drawer>
       <nav aria-label="Breadcrumb"><Link href="/">Workspace</Link> / <span aria-current="page">{active === 'manage' ? 'People & teams' : active === 'help' ? 'Help centre' : active === 'knowledge' ? 'Knowledge base' : active === 'reports' ? 'Reports' : 'Tickets'}</span></nav>
       <Account name={user.name} email={user.email} detail={[user.business_name, user.role]}>
-        <ActionForm operation="logout"><LogoutItem /></ActionForm>
+        <ActionForm operation="logout"><input type="hidden" name="composer_actor_id" value={user.id} />{composerBrowser && <input type="hidden" name="composer_browser" value={composerBrowser} />}<LogoutItem /></ActionForm>
       </Account>
     </header><main className="content">{children}</main><footer>Made for moving things forward. <strong>Resolve</strong></footer></div></div>;
 }
