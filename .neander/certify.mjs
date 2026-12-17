@@ -63,6 +63,60 @@ assert.equal(ready.headers.has('set-cookie'), false);
 const password = `Resolve-${randomUUID()}`;
 const workspace = 'resolve-staging';
 const action = (name, form = {}, options = {}) => app(`/api/actions/${name}`, { method: 'POST', form, ...options });
+
+function formFields(html, names) {
+  const inputs = html.match(/<input\b[^>]*>/g) ?? [];
+  return Object.fromEntries(names.map(name => {
+    const input = inputs.find(tag => tag.includes(`name="${name}"`));
+    const value = input?.match(/\bvalue="([^"]+)"/)?.[1];
+    assert.ok(value, `The staff form includes ${name}`);
+    return [name, value];
+  }));
+}
+
+async function verifyServiceHandoff(path, customerCookie) {
+  await action('group', { name: 'Fictional intake group' });
+  await action('group', { name: 'Fictional specialist group' });
+  const settingsPage = await (await app('/manage/service-check')).text();
+  const intake = settingsPage.match(/value="([a-f0-9-]{36})"[^>]*>Fictional intake group<\/option>/)?.[1];
+  const specialist = settingsPage.match(/value="([a-f0-9-]{36})"[^>]*>Fictional specialist group<\/option>/)?.[1];
+  assert.ok(intake && specialist, 'Staff settings offer both fictional support groups');
+  const label = 'Fictional equipment progress';
+  await action('service-check-settings', { label, specialist_group_id: specialist });
+
+  const ticket = async () => (await app(path)).text();
+  const fields = html => {
+    const section = html.match(/<section[^>]*aria-label="Staff service check"[^>]*>[\s\S]*?<\/section>/)?.[0];
+    assert.ok(section, 'The staff ticket renders its service check panel');
+    return formFields(section, ['ticket_id', 'actor_id', 'version', 'settings_revision', 'submission_id']);
+  };
+  const inGroup = async group => (await (await app(`/?queue=all&group=${group}`)).text()).includes(`href="${path}"`);
+  const initial = fields(await ticket());
+  await action('assign', {
+    ticket_id: initial.ticket_id, actor_id: initial.actor_id, version: initial.version, group_id: intake, priority: 'normal',
+  });
+  await action('service-check', { ...fields(await ticket()), outcome: 'passed' });
+  assert.ok((await ticket()).includes('Progress: Passed'), 'Passed persists on the original ticket');
+  assert.equal(await inGroup(intake), true, 'Passed leaves the ticket in the intake group');
+  assert.equal(await inGroup(specialist), false, 'Passed does not route the ticket to specialists');
+
+  const failure = { ...fields(await ticket()), outcome: 'failed' };
+  // Discard the first response and replay the same submission as a client would after losing it.
+  await (await action('service-check', failure)).body.cancel();
+  const repeated = await (await action('service-check', failure)).json();
+  assert.equal(repeated.redirect, path, 'Failed replay acknowledges the original ticket');
+  assert.equal(await inGroup(intake), false, 'Failed removes the original ticket from intake');
+  assert.equal(await inGroup(specialist), true, 'Failed routes the original ticket to the specialist group');
+  const staffPage = await ticket();
+  const note = 'Service check failed. Handed off to the specialist group.';
+  assert.ok(staffPage.includes('Progress: Failed'), 'Failed persists on the original ticket');
+  assert.equal((staffPage.match(/<article\b[^>]*class="message private-note"[^>]*>[\s\S]*?<\/article>/g) ?? [])
+    .filter(article => article.includes(note)).length, 1, 'Failed replay leaves exactly one private handoff note');
+  const customerPage = await (await app(path, { headers: { Cookie: customerCookie } })).text();
+  assert.ok(!customerPage.includes(label) && !customerPage.includes(note), 'Customer ticket excludes the configured progress field and private handoff note');
+  console.info('PASS: hosted staff service check kept Passed in intake, routed Failed on the original ticket once across retries, and hid progress and the private handoff from the customer.');
+}
+
 const seen = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
 await action('setup-link', { email: inbox });
 const deadline = Date.now() + 150_000;
@@ -111,11 +165,13 @@ try {
   const created = await (await action('create-ticket', { subject, body: 'Fictional equipment report' })).json();
   assert.match(created.redirect, /^\/tickets\/[a-f0-9-]{36}$/);
   ticketId = created.redirect.split('/').at(-1);
-  await action('logout');
-
   cookie = adminCookie;
   const saved = await (await app(created.redirect)).text();
   assert.ok(saved.includes(subject), 'Staff can read the stored customer ticket');
+  await verifyServiceHandoff(created.redirect, customer);
+  cookie = customer;
+  await action('logout');
+  cookie = adminCookie;
   const schedule = await (await action('enable-schedule')).json();
   assert.match(schedule.message, /scheduled sla checks enabled/i);
   await action('recover', { workspace, email: inbox }, { anonymous: true });

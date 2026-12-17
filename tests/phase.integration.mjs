@@ -302,6 +302,76 @@ test('complete group, record, organization-grant and revocation matrix for reads
   await permissionCases(fixture, sessions);
 });
 
+test('staff service checks preserve access and hand off the same ticket only once', async () => {
+  const { groups, users } = fixture;
+  const label = 'Fictional equipment check';
+  const settings = { label, specialist_group_id: groups.restricted };
+  await rejected(mutate(sessions.agent, 'service-check-settings', settings), 403);
+  await rejected(mutate(sessions.admin, 'service-check-settings', { ...settings, specialist_group_id: groups.harbor }), 400);
+  await mutate(sessions.admin, 'service-check-settings', settings);
+  const path = await mutate(sessions.customer, 'create-ticket', { ...ticketInput, subject: label });
+  const id = path.split('/').pop();
+  await mutate(sessions.admin, 'assign', {
+    ticket_id: id, group_id: groups.cedar, assignee_id: users.agent.id, priority: 'normal',
+  });
+  await mutate(sessions.admin, 'ticket-grant', { ticket_id: id, kind: 'user', target_id: users.outsideManager.id });
+  const request = async outcome => {
+    const data = await ticketData(sessions.agent, id);
+    assert.equal(data.serviceCheck.label, label);
+    return {
+      ticket_id: id, actor_id: users.agent.id, version: data.ticket.version, outcome,
+      settings_revision: data.serviceCheck.revision, submission_id: randomUUID(),
+    };
+  };
+  const failed = await request('failed');
+  await rejected(mutate(sessions.customer, 'service-check', { ...failed, actor_id: users.customer.id }), 403);
+  await rejected(mutate(sessions.otherAdmin, 'service-check', { ...failed, actor_id: users.otherAdmin.id }), 404);
+  assert.equal((await ticketData(sessions.outsideManager, id)).serviceCheck, null);
+  await rejected(mutate(sessions.outsideManager, 'service-check', { ...failed, actor_id: users.outsideManager.id }), 404);
+  await rejected(mutate(sessions.agent, 'assign', { ticket_id: id, group_id: groups.restricted, priority: 'normal' }), 403);
+
+  await mutate(sessions.admin, 'service-check-settings', settings);
+  await rejected(mutate(sessions.agent, 'service-check', failed), 409);
+  assert.equal(await mutate(sessions.agent, 'service-check', await request('passed')), path);
+  const passed = await ticketData(sessions.agent, id);
+  assert.equal(passed.serviceCheck.outcome, 'passed');
+  assert.equal(passed.ticket.group_id, groups.cedar);
+  assert.equal(passed.ticket.assignee_id, users.agent.id);
+  assert.equal(passed.messages.filter(message => message.private).length, 0);
+
+  const submission = await request('failed');
+  const sendFailed = () => submitAction(new NextRequest(`${process.env.APP_ORIGIN}/api/actions/service-check`, {
+    method: 'POST',
+    headers: { origin: process.env.APP_ORIGIN, cookie: `${SESSION_COOKIE}=${sessions.agent}` },
+    body: new URLSearchParams(submission),
+  }), { params: Promise.resolve({ operation: 'service-check' }) });
+  const responses = await Promise.all([sendFailed(), sendFailed()]);
+  assert.deepEqual(responses.map(response => response.status), [200, 200]);
+  assert.deepEqual(await Promise.all(responses.map(response => response.json())), [{ redirect: '/' }, { redirect: '/' }]);
+  await rejected(ticketData(sessions.agent, id), 404);
+  await rejected(mutate(sessions.agent, 'service-check', { ...submission, outcome: 'passed' }), 409);
+  const routed = await ticketData(sessions.outsideAgent, id);
+  assert.equal(routed.ticket.id, id);
+  assert.equal(routed.ticket.group_id, groups.restricted);
+  assert.equal(routed.ticket.assignee_id, null);
+  assert.equal(routed.serviceCheck.outcome, 'failed');
+  assert.deepEqual(routed.messages.filter(message => message.private).map(message => message.body),
+    ['Service check failed. Handed off to the specialist group.']);
+  assert.equal(routed.deliveries.length, 0);
+
+  await mutate(sessions.admin, 'assign', { ticket_id: id, group_id: groups.cedar, priority: 'normal' });
+  await mutate(sessions.agent, 'service-check', await request('failed'));
+  const retried = await ticketData(sessions.agent, id);
+  assert.equal(retried.ticket.group_id, groups.cedar);
+  assert.equal(retried.messages.filter(message => message.private).length, 1);
+  const customer = await ticketData(sessions.customer, id);
+  assert.equal(customer.serviceCheck, null);
+  assert.equal(customer.messages.some(message => message.private), false);
+  assert.equal((await database().query('SELECT count(*)::int AS count FROM tickets WHERE followup_of=$1', [id])).rows[0].count, 0);
+  await mutate(sessions.admin, 'service-check-settings', { label });
+  assert.equal((await ticketData(sessions.agent, id)).serviceCheck.revision, null);
+});
+
 test('lifecycle, durable scoped drafts, duplicate/conflicting sends, participants and offline outbox', async () => {
   await lifecycleCases(fixture, sessions);
 });
