@@ -134,6 +134,55 @@ async function verifyServiceHandoff(path, subject, customerCookie) {
   console.info('PASS: hosted service check moved the original ticket once, kept it visible to the customer with SLA timing, and kept routing labels, progress, and the private handoff staff-only.');
 }
 
+async function verifyRequesterHistory(customerCookie) {
+  const email = 'fictional-history-agent@example.invalid';
+  const password = `Resolve-${randomUUID()}`;
+  const login = { workspace, email, password };
+  await action('contact', { name: 'Fictional history agent', email, role: 'agent', password });
+  const agentCookie = session(await action('login', login, { anonymous: true }));
+  const agentHeaders = { Cookie: agentCookie };
+  const { composer_actor_id: agentId } = formFields(await (await app('/', { headers: agentHeaders })).text(), ['composer_actor_id']);
+
+  const subjects = ['Fictional purchase conversation', 'Fictional refund conversation', 'Fictional restricted conversation'];
+  const create = async subject => {
+    const response = await action('create-ticket', { subject, body: 'Fictional purchase dispute' }, { headers: { Cookie: customerCookie } });
+    const { redirect } = await response.json();
+    assert.match(redirect, /^\/tickets\/[a-f0-9-]{36}$/);
+    return redirect;
+  };
+  const first = await create(subjects[0]);
+  const shared = await create(subjects[1]);
+  const restricted = await create(subjects[2]);
+  const current = await create('Fictional duplicate purchase dispute');
+  const note = 'Fictional staff-only refund note';
+  const fields = formFields(await (await app(shared)).text(), ['ticket_id', 'actor_id', 'version']);
+  await action('note', { ...fields, body: note, submission_id: randomUUID() });
+  for (const path of [first, shared, current]) {
+    await action('ticket-grant', { ticket_id: path.split('/').at(-1), kind: 'user', target_id: agentId });
+  }
+  const readHistory = async () => {
+    const html = await (await app(current, { headers: agentHeaders })).text();
+    const panel = html.match(/<section\b[^>]*aria-labelledby="requester-history-heading"[^>]*>[\s\S]*?<\/section>/)?.[0];
+    assert.ok(panel, 'Agent ticket renders requester history');
+    const links = [...panel.matchAll(/<a\b[^>]*href="([^"]+)"/g)].map(match => match[1]);
+    assert.deepEqual(links, [shared, first], 'History contains exactly the authorized prior conversations');
+    for (const hidden of [restricted, subjects[2], note]) assert.ok(!html.includes(hidden), 'Agent ticket excludes restricted history and private note text');
+    return links;
+  };
+  const links = await readHistory();
+  for (const [path, subject] of [[links[0], subjects[1]], [links[1], subjects[0]]]) {
+    const html = await (await app(path, { headers: agentHeaders })).text();
+    assert.ok(html.includes(subject), 'History link opens its conversation');
+    if (path === shared) assert.ok(html.includes(note), 'Private note is present on its own authorized conversation');
+  }
+  assert.deepEqual(await readHistory(), links, 'Authorized links persist after reloading the original ticket');
+  await app(restricted, { status: 404, headers: agentHeaders });
+  const customerPage = await (await app(current, { headers: { Cookie: customerCookie } })).text();
+  assert.ok(!customerPage.includes('requester-history-heading'), 'Requester history is staff-only');
+  await action('logout', {}, { headers: agentHeaders });
+  console.info('PASS: hosted requester history shows exactly two authorized links after reload, opens both conversations, and omits the restricted conversation and private note.');
+}
+
 const seen = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
 await action('setup-link', { email: inbox });
 const deadline = Date.now() + 150_000;
@@ -182,6 +231,7 @@ try {
   const saved = await (await app(created.redirect)).text();
   assert.ok(saved.includes(subject), 'Staff can read the stored customer ticket');
   await verifyServiceHandoff(created.redirect, subject, customer);
+  await verifyRequesterHistory(customer);
   cookie = customer;
   await action('logout');
   cookie = adminCookie;

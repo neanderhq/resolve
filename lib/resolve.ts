@@ -157,6 +157,11 @@ export async function ticketData(session: string | undefined, id: string, compos
     const composerOpenedAt = composerBrowser !== undefined ? await composerRecoveryTime(client) : 0;
     const composerLogout = await composerLogoutSnapshot(boundBrowser, client);
     const user = await authorized(client, session), ticket = await accessibleTicket(client, user, id);
+    const requesterHistory = user.role === 'customer' ? [] : (await client.query<Pick<Ticket, 'id' | 'number' | 'subject' | 'status'>>(
+      `SELECT t.id,t.number,t.subject,t.status FROM tickets t
+      WHERE t.tenant_id=$1 AND ${visibility} AND t.requester_id=$5 AND t.number<$6
+      ORDER BY t.number DESC LIMIT 10`, [...scope(user), ticket.requester_id, ticket.number],
+    )).rows;
     const sources = (await client.query<{ id: string }>(`SELECT t.id FROM tickets t WHERE t.tenant_id=$1 AND ${visibility} AND (t.id=$5 OR t.merged_into=$5)`, [...scope(user), ticket.id])).rows.map(source => source.id);
     const messages = await client.query<Message>(`SELECT m.id,m.ticket_id,m.author_id,m.body,m.private,m.created_at,u.name author,u.role FROM messages m
       JOIN users u ON u.id=m.author_id AND u.tenant_id=m.tenant_id WHERE m.tenant_id=$1 AND m.ticket_id=ANY($2::uuid[])
@@ -215,7 +220,7 @@ export async function ticketData(session: string | undefined, id: string, compos
     } : sla;
     const automation = user.role === 'customer' ? [] : (await client.query<{ id: string; kind: string; detail: string; created_at: Date }>('SELECT id,kind,detail,created_at FROM automation_actions WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY created_at,id', [user.tenant_id, ticket.id])).rows;
     const satisfaction = await ticketSatisfaction(client, user, ticket);
-    return { user, ticket: user.role === 'customer' ? customerTicket(ticket) : ticket, sla: visibleSla, automation, satisfaction, serviceCheck, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices, composerBrowser: boundBrowser, composerGeneration: composerLogout?.generations[user.id] ?? 0, composerOpenedAt };
+    return { user, ticket: user.role === 'customer' ? customerTicket(ticket) : ticket, requesterHistory, sla: visibleSla, automation, satisfaction, serviceCheck, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices, composerBrowser: boundBrowser, composerGeneration: composerLogout?.generations[user.id] ?? 0, composerOpenedAt };
   });
 }
 async function customer(client: PoolClient, tenant: string, id: unknown, active = true) {
