@@ -7,7 +7,7 @@ import { passwordResetMail } from './mail-template.ts';
 import { managedMailAvailable } from './managed-email-api.ts';
 import { dispatchManagedRecovery, saveManagedMail } from './managed-mail-jobs.ts';
 import { sendPublisherLink, verifyPublisher } from './publisher.ts';
-import { bindComposerBrowser } from './composer-logout-server.ts';
+import { bindComposerBrowser, composerRecoveryTime } from './composer-logout-server.ts';
 
 export type Actor = { id: string; tenant_id: string; organization_id: string | null; name: string; email: string; role: 'admin' | 'manager' | 'agent' | 'customer'; business_name: string; slug: string };
 export const INVITATION_TOKEN_PREFIX = 'invitation:';
@@ -91,7 +91,9 @@ export async function signOut(session: string | undefined, browser?: string, pag
       ...notices.flatMap(notice => Object.keys(notice.generations)),
       ...(revoked ? [revoked.user_id] : []),
     ])];
-    return legacyActors.length ? { browser: notices.length ? currentBinding : undefined, notices, legacyActors } : null;
+    return legacyActors.length
+      ? { browser: notices.length ? currentBinding : undefined, notices, legacyActors, signedOutAt: await composerRecoveryTime(client) }
+      : null;
   });
 }
 export function mailConfigured() {

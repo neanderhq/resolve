@@ -5,6 +5,14 @@ import { digest, token } from './security.ts';
 export const COMPOSER_BROWSER_COOKIE = 'resolve_composer_browser';
 export const composerBrowserMaxAge = 400 * 24 * 60 * 60;
 
+export async function composerRecoveryTime(client: PoolClient) {
+  // Use the same clock for page loads and sign-outs across application instances.
+  const { rows: [row] } = await client.query<{ micros: string }>(
+    'SELECT floor(extract(epoch FROM clock_timestamp()) * 1000000)::bigint AS micros',
+  );
+  return Number(row.micros);
+}
+
 // This cookie scopes recovery invalidation to one browser and grants no account access.
 export function composerBrowserToken(value: string | undefined) {
   return value && /^[a-f0-9]{64}$/.test(value) ? value : undefined;

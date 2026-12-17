@@ -1,10 +1,19 @@
-import { readLegacyComposerLogouts, recordLegacyComposerLogout } from './composer-legacy-logout.ts';
+import { readBrowserComposerLogouts, recordComposerLogout } from './composer-legacy-logout.ts';
 
 const recoveryPrefix = 'resolve:composer:';
 const browserKey = 'resolve:composer-browser';
 const logoutEvent = 'resolve:composer-logout';
 
 export type ComposerLogoutSnapshot = { browser: string; generations: Record<string, number> };
+export type ComposerLogoutNotice = { snapshots: ComposerLogoutSnapshot[]; actors: string[]; signedOutAt: number };
+
+export function composerPredatesLogout(openedAt: number, signedOutAt: number) {
+  return signedOutAt > 1 && openedAt <= signedOutAt;
+}
+
+export async function browserComposerLogout(actorId: string) {
+  return (await readBrowserComposerLogouts([actorId])).get(actorId) ?? 0;
+}
 
 export function storedComposerBrowser() {
   try { return sessionStorage.getItem(browserKey) ?? undefined; }
@@ -60,58 +69,51 @@ function isLegacyRecovery(raw: string | null) {
   } catch { return false; }
 }
 
-export async function discardLegacyComposerRecovery(key: string, actorId: string) {
-  const raw = sessionStorage.getItem(key);
-  if (!isLegacyRecovery(raw)) return;
-  const signedOut = await readLegacyComposerLogouts([actorId]);
-  if (signedOut.has(actorId) && sessionStorage.getItem(key) === raw) sessionStorage.removeItem(key);
+function discardRecoveryBeforeLogout(key: string, raw: string | null, signedOutAt: number) {
+  if (!raw || !signedOutAt || raw.length > 150000 || sessionStorage.getItem(key) !== raw) return;
+  try {
+    const parsed = JSON.parse(raw);
+    const openedAt = typeof parsed?.openedAt === 'number' ? parsed.openedAt : 0;
+    if (composerPredatesLogout(openedAt, signedOutAt) || isLegacyRecovery(raw)) sessionStorage.removeItem(key);
+  } catch { /* Unreadable recovery cannot be restored. */ }
 }
 
-export async function pruneComposerRecovery(notice?: ComposerLogoutSnapshot) {
+export function discardSignedOutComposerRecovery(key: string, signedOutAt: number) {
+  discardRecoveryBeforeLogout(key, sessionStorage.getItem(key), signedOutAt);
+}
+
+export async function pruneComposerRecovery(notice?: ComposerLogoutNotice) {
   try {
     const entries = recoveryEntries().map(entry => ({ ...entry, raw: sessionStorage.getItem(entry.key) }));
     if (!entries.length) {
       if (!notice && !storedComposerBrowser()) await readComposerLogouts();
       return;
     }
-    const legacy = entries.filter(({ raw }) => isLegacyRecovery(raw));
-    const signedOut = notice ? new Set(Object.keys(notice.generations)) : await readLegacyComposerLogouts(legacy.map(entry => entry.actorId));
-    for (const { key, actorId, raw } of legacy) {
-      if (signedOut.has(actorId) && sessionStorage.getItem(key) === raw) sessionStorage.removeItem(key);
-    }
+    const signOuts = notice
+      ? new Map(notice.actors.map(actor => [actor, notice.signedOutAt]))
+      : await readBrowserComposerLogouts(entries.map(entry => entry.actorId));
     const byBinding = new Map<string | undefined, typeof entries>();
     for (const entry of entries) {
+      discardRecoveryBeforeLogout(entry.key, entry.raw, signOuts.get(entry.actorId) ?? 0);
+      if (sessionStorage.getItem(entry.key) !== entry.raw) continue;
       const binding = recoveryBinding(entry.raw);
-      if (notice && binding !== notice.browser) continue;
       const group = byBinding.get(binding) ?? [];
       group.push(entry);
       byBinding.set(binding, group);
     }
     await Promise.allSettled([...byBinding].map(async ([binding, records]) => {
-      const { browser, generations } = notice ?? await readComposerLogouts(binding);
-      if (binding !== undefined && browser !== binding) return;
+      const snapshot = notice ? notice.snapshots.find(item => item.browser === binding) : await readComposerLogouts(binding);
+      if (!snapshot || (binding !== undefined && snapshot.browser !== binding)) return;
       for (const { key, actorId, raw } of records) {
-        const generation = generations[actorId];
-        if (generation !== undefined && sessionStorage.getItem(key) === raw) currentComposerRecovery(key, browser, generation);
+        const generation = snapshot.generations[actorId];
+        if (generation !== undefined && sessionStorage.getItem(key) === raw) currentComposerRecovery(key, snapshot.browser, generation);
       }
     }));
   } catch { /* Preserve unverified recovery during storage or network failures. */ }
 }
 
-export async function notifyComposerLogout(notices: ComposerLogoutSnapshot[], legacyActors: string[]) {
-  const evidence = recordLegacyComposerLogout(legacyActors);
-  for (const notice of notices) publishComposerLogout(notice);
-  await evidence;
-  // Legacy-only sign-out has no bound notification. Clear this tab before the
-  // redirect, and let dormant tabs read the persisted marker on return.
-  try {
-    for (const { key, actorId } of recoveryEntries()) {
-      if (legacyActors.includes(actorId) && isLegacyRecovery(sessionStorage.getItem(key))) sessionStorage.removeItem(key);
-    }
-  } catch { /* Account and bound server state remain available. */ }
-}
-
-function publishComposerLogout(notice: ComposerLogoutSnapshot) {
+export async function notifyComposerLogout(notice: ComposerLogoutNotice) {
+  const evidence = recordComposerLogout(notice.actors, notice.signedOutAt);
   void pruneComposerRecovery(notice);
   window.dispatchEvent(new CustomEvent(logoutEvent, { detail: notice }));
   try {
@@ -123,15 +125,18 @@ function publishComposerLogout(notice: ComposerLogoutSnapshot) {
     channel.postMessage(notice);
     channel.close();
   } catch { /* Pages verify when they become visible again. */ }
+  await evidence;
 }
 
-export function watchComposerLogout(check: (notice?: ComposerLogoutSnapshot) => void) {
+export function watchComposerLogout(check: (notice?: ComposerLogoutNotice) => void) {
   function onMessage(data: unknown) {
-    if (!data || typeof data !== 'object' || !('browser' in data) || typeof data.browser !== 'string'
-      || !('generations' in data) || !data.generations || typeof data.generations !== 'object') return;
-    const generations = Object.fromEntries(Object.entries(data.generations)
-      .filter(([, generation]) => Number.isSafeInteger(generation) && generation > 0));
-    check({ browser: data.browser, generations });
+    if (!data || typeof data !== 'object') return;
+    const { snapshots, actors, signedOutAt } = data as Partial<ComposerLogoutNotice>;
+    if (!Array.isArray(snapshots) || !Array.isArray(actors) || actors.some(actor => typeof actor !== 'string')
+      || typeof signedOutAt !== 'number' || !Number.isSafeInteger(signedOutAt) || signedOutAt <= 1) return;
+    const verified = snapshots.filter(snapshot => snapshot && typeof snapshot.browser === 'string' && snapshot.generations
+      && typeof snapshot.generations === 'object');
+    check({ snapshots: verified, actors, signedOutAt });
   }
   function onLocal(event: Event) { onMessage((event as CustomEvent).detail); }
   function onStorage(event: StorageEvent) {

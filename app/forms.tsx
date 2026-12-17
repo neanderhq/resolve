@@ -28,7 +28,9 @@ export function ActionForm({ operation, children, className = '', focusFeedback 
       const result = await response.json();
       if (!response.ok) setError(result.error || 'Something went wrong. Please try again.');
       else if (result.redirect) {
-        if (operation === 'logout') await notifyComposerLogout(result.composerLogouts ?? [], result.legacyActors ?? []);
+        if (operation === 'logout' && result.signedOutAt) {
+          await notifyComposerLogout({ snapshots: result.composerLogouts, actors: result.legacyActors, signedOutAt: result.signedOutAt });
+        }
         window.location.assign(result.redirect);
       }
       else setMessage(result.message);

@@ -372,6 +372,76 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     const isolated = await (await manager.request.get(origin + '/api/composer-logout')).json();
     assert.deepEqual(isolated.generations, { [fixture.users.manager.id]: 0 });
     console.log('PASS: explicit sign-out clears dormant legacy records after an unregistered session expires and verifies returning recovery against each record’s binding. Incidental expiry preserves the original note and send key.');
+
+    const reboundContext = await browser.newContext();
+    try {
+      const oldTab = await reboundContext.newPage(), dormant = await reboundContext.newPage();
+      const noteEditor = tab => tab.getByRole('textbox', { name: 'Private note', exact: true });
+      const openNote = async (tab, ticket) => {
+        await tab.goto(origin + ticket);
+        await tab.getByText('Add a private note', { exact: true }).click();
+      };
+      await login(oldTab, 'manager');
+      await openNote(oldTab, draftTicket);
+      await noteEditor(oldTab).fill('Draft from the original binding ' + marker);
+      const oldRecord = await oldTab.evaluate(key => JSON.parse(sessionStorage.getItem(key)), switchedDraftKey);
+      assert.ok(oldRecord.logoutBrowser && oldRecord.openedAt);
+      await dormant.goto(origin + '/login');
+      await dormant.evaluate(([key, record, ticketId, actorId]) => sessionStorage.setItem(key, JSON.stringify({
+        ...record, submission: { ticket_id: ticketId, actor_id: actorId, kind: 'note', body: record.body,
+          version: '1', submission_id: crypto.randomUUID(), mentions: '[]' },
+      })), [switchedSendKey, oldRecord, sendTicketId, fixture.users.manager.id]);
+      await dormant.goto('about:blank');
+
+      await reboundContext.clearCookies({ name: COMPOSER_BROWSER_COOKIE });
+      await reboundContext.clearCookies({ name: SESSION_COOKIE });
+      const newTab = await reboundContext.newPage();
+      await login(newTab, 'manager');
+      await newTab.waitForFunction(() => sessionStorage.getItem('resolve:composer-browser'));
+      assert.notEqual(await newTab.evaluate(() => sessionStorage.getItem('resolve:composer-browser')), oldRecord.logoutBrowser);
+      await newTab.getByRole('button', { name: /Account menu/ }).click();
+      const [reboundLogout] = await Promise.all([
+        newTab.waitForResponse(origin + '/api/actions/logout'),
+        newTab.getByRole('menuitem', { name: 'Sign out' }).click(),
+      ]);
+      assert.equal(reboundLogout.status(), 200);
+      await newTab.waitForURL(origin + '/login');
+      await noteEditor(oldTab).waitFor({ state: 'detached' });
+      assert.equal(await oldTab.evaluate(key => sessionStorage.getItem(key), switchedDraftKey), null);
+
+      await dormant.goto(origin + '/login');
+      await dormant.waitForFunction(key => sessionStorage.getItem(key) === null, switchedSendKey);
+      await login(newTab, 'manager');
+      await openNote(newTab, draftTicket);
+      const freshDraft = 'Draft written after sign-out ' + marker;
+      await noteEditor(newTab).fill(freshDraft);
+      await newTab.reload();
+      await newTab.getByText('Add a private note', { exact: true }).click();
+      await noteEditor(newTab).and(newTab.locator(':enabled')).waitFor();
+      assert.equal(await noteEditor(newTab).inputValue(), freshDraft);
+      console.log('PASS: same-account sign-out after rebinding clears the old editor and a dormant original send, and preserves a subsequent draft across reload.');
+
+      await newTab.route('**/api/composer-logout', route => route.fulfill({ status: 503, json: {} }));
+      const firstStatus = newTab.waitForResponse(origin + '/api/composer-logout');
+      await openNote(newTab, sendTicket);
+      assert.equal((await firstStatus).status(), 503);
+      assert.equal(await newTab.evaluate(key => sessionStorage.getItem(key), switchedSendKey), null);
+      const newNote = 'Private note composed during a status outage ' + marker;
+      await noteEditor(newTab).fill(newNote);
+      const [noteResponse] = await Promise.all([
+        newTab.waitForResponse(origin + '/api/actions/note'),
+        newTab.getByRole('button', { name: 'Save private note', exact: true }).click(),
+      ]);
+      assert.equal(noteResponse.status(), 200);
+      await newTab.getByText(newNote, { exact: true }).waitFor();
+
+      await openNote(newTab, draftTicket);
+      await newTab.getByRole('status').filter({ hasText: 'Browser recovery could not be verified.' }).waitFor();
+      assert.equal(await noteEditor(newTab).isEnabled(), false);
+      assert.equal(await noteEditor(newTab).inputValue(), '');
+      assert.ok(await newTab.evaluate(key => sessionStorage.getItem(key), switchedDraftKey));
+      console.log('PASS: an initial logout-status 503 allows a fresh authorized composer to send while saved recovery remains withheld.');
+    } finally { await reboundContext.close(); }
     assert.deepEqual(errors, []);
     console.log('PASS: collaboration Chromium journey covers personal canned text, private mentions, presence, lost draft-save response, expired-session re-login, reload-safe original-send replay, confirmed public/note draft clearing in DB/tab/composer after navigation/reload, and private merge-file preservation with read-only/customer exclusions and no duplicates. Repeated private text is saved canned text, not a revived composer draft.');
   } finally { await Promise.all([context.close(), managerContext.close(), customerContext.close()]); }

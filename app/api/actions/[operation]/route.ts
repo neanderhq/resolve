@@ -56,6 +56,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       const options = cookieOptions();
       const response = NextResponse.json({
         redirect: '/login', composerLogouts: composerLogout?.notices ?? [], legacyActors: composerLogout?.legacyActors ?? [],
+        signedOutAt: composerLogout?.signedOutAt,
       }, { headers: { 'Cache-Control': 'no-store' } });
       response.cookies.set(SESSION_COOKIE, '', { ...options, maxAge: 0 });
       if (composerLogout?.browser) response.cookies.set(COMPOSER_BROWSER_COOKIE, composerLogout.browser, { ...options, maxAge: composerBrowserMaxAge });

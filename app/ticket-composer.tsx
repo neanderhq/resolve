@@ -1,13 +1,13 @@
 'use client';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { recoverComposer, type ComposerInput } from '../lib/composer-recovery.ts';
-import { currentComposerRecovery, discardLegacyComposerRecovery, readComposerLogouts, watchComposerLogout, type ComposerLogoutSnapshot } from '../lib/composer-logout.ts';
+import { browserComposerLogout, composerPredatesLogout, currentComposerRecovery, discardSignedOutComposerRecovery, readComposerLogouts, watchComposerLogout, type ComposerLogoutNotice } from '../lib/composer-logout.ts';
 
 class RequestError extends Error {}
 type Draft = { body: string; version: number; base_version: number; mentions: string[] };
 type CannedReply = { id: string; title: string; body: string };
 
-export function TicketComposer({ ticketId, actorId, browser, logoutGeneration, version, kind, draft, submissionId, canned = [], mentionChoices = [], recoveryOnly = false }: { ticketId: string; actorId: string; browser?: string; logoutGeneration: number; version: number; kind: 'reply' | 'note'; draft?: Draft; submissionId: string; canned?: CannedReply[]; mentionChoices?: { id: string; name: string }[]; recoveryOnly?: boolean }) {
+export function TicketComposer({ ticketId, actorId, browser, logoutGeneration, openedAt, version, kind, draft, submissionId, canned = [], mentionChoices = [], recoveryOnly = false }: { ticketId: string; actorId: string; browser?: string; logoutGeneration: number; openedAt: number; version: number; kind: 'reply' | 'note'; draft?: Draft; submissionId: string; canned?: CannedReply[]; mentionChoices?: { id: string; name: string }[]; recoveryOnly?: boolean }) {
   const [body, setBody] = useState(draft?.body || ''), [mentions, setMentions] = useState<string[]>(draft?.mentions || []);
   const [pending, setPending] = useState(false), [notice, setNotice] = useState(''), [ready, setReady] = useState(false), [expired, setExpired] = useState(false);
   const [recoveryState, setRecoveryState] = useState({ mode: 'draft', baseVersion: draft?.base_version ?? version });
@@ -17,56 +17,77 @@ export function TicketComposer({ ticketId, actorId, browser, logoutGeneration, v
   const redirecting = useRef(false);
   const browserAtOpen = useRef(browser);
   const generationAtOpen = useRef(logoutGeneration);
+  const openedAtRef = useRef(openedAt);
   const signedOut = useRef(false);
   const [cleared, setCleared] = useState(false);
   const storageKey = `resolve:composer:${actorId}:${ticketId}:${kind}`;
   function persist(currentBody = body, currentMentions = mentions) {
     if (signedOut.current || !browserAtOpen.current) return;
     setRecoveryState({ mode: submission.current ? 'sending' : saveAttempt.current ? 'saving' : 'draft', baseVersion: baseVersion.current });
-    try { window.sessionStorage.setItem(storageKey, JSON.stringify({ body: currentBody, mentions: currentMentions, baseVersion: baseVersion.current, draftVersion: draftVersion.current, submission: submission.current, saveAttempt: saveAttempt.current, logoutBrowser: browserAtOpen.current, logoutGeneration: generationAtOpen.current })); return true; }
+    try { window.sessionStorage.setItem(storageKey, JSON.stringify({ body: currentBody, mentions: currentMentions, baseVersion: baseVersion.current, draftVersion: draftVersion.current, submission: submission.current, saveAttempt: saveAttempt.current, logoutBrowser: browserAtOpen.current, logoutGeneration: generationAtOpen.current, openedAt: openedAtRef.current })); return true; }
     catch { setNotice('Device recovery is unavailable. Save a draft to your account before leaving.'); return false; }
   }
   useEffect(() => {
     let active = true;
     let initialized = false;
     let checkNumber = 0;
-    async function check(notice?: ComposerLogoutSnapshot) {
+    function clear() {
+      signedOut.current = true;
+      submission.current = null;
+      saveAttempt.current = null;
+      sendKey.current = '';
+      setBody('');
+      setMentions([]);
+      setCleared(true);
+    }
+    async function check(notice?: ComposerLogoutNotice) {
       if (signedOut.current) return;
       const binding = browserAtOpen.current;
-      if (notice && (notice.browser !== binding || notice.generations[actorId] === undefined)) return;
-      if (!binding) {
-        await Promise.resolve();
-        if (active) setReady(true);
+      const number = notice ? checkNumber : ++checkNumber;
+      const signedOutAt = notice
+        ? (notice.actors.includes(actorId) ? notice.signedOutAt : 0)
+        : await browserComposerLogout(actorId);
+      if (!active || signedOut.current || number !== checkNumber) return;
+      try { discardSignedOutComposerRecovery(storageKey, signedOutAt); }
+      catch { /* Storage may be unavailable. */ }
+      if (composerPredatesLogout(openedAtRef.current, signedOutAt)) {
+        clear();
         return;
       }
-      const number = notice ? checkNumber : ++checkNumber;
+      if (!binding) {
+        setReady(true);
+        return;
+      }
+      const liveSnapshot = notice?.snapshots.find(item => item.browser === binding);
+      if (notice && (!liveSnapshot || liveSnapshot.generations[actorId] === undefined)) return;
       let generation: number;
       try {
-        const snapshot = notice ?? await readComposerLogouts(binding);
+        const snapshot = liveSnapshot ?? await readComposerLogouts(binding);
         if (snapshot.browser !== binding || snapshot.generations[actorId] === undefined) throw new Error('Browser binding is unavailable.');
         generation = snapshot.generations[actorId];
       } catch {
         if (active && number === checkNumber && !initialized) {
+          try {
+            if (sessionStorage.getItem(storageKey) === null) {
+              // The ticket page already authorized this new composer. With no
+              // recovery to verify, server-backed drafting and sending can proceed.
+              initialized = true;
+              setReady(true);
+              setNotice('');
+              return;
+            }
+          } catch { /* Do not overwrite recovery that cannot be inspected. */ }
           setNotice('Browser recovery could not be verified. Reload to try again.');
         }
         return;
       }
       if (!active || signedOut.current || number !== checkNumber || generation < generationAtOpen.current) return;
       if (generation > generationAtOpen.current) {
-        signedOut.current = true;
-        submission.current = null;
-        saveAttempt.current = null;
-        sendKey.current = '';
         try { currentComposerRecovery(storageKey, binding, generation); } catch { /* Storage is unavailable. */ }
-        setBody('');
-        setMentions([]);
-        setCleared(true);
+        clear();
         return;
       }
       if (initialized) return;
-      try { await discardLegacyComposerRecovery(storageKey, actorId); }
-      catch { /* Account drafts remain available. */ }
-      if (!active || signedOut.current || number !== checkNumber || initialized) return;
       initialized = true;
       setNotice('');
       try {

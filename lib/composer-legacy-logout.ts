@@ -22,36 +22,48 @@ async function evidenceTransaction<Result>(mode: IDBTransactionMode, work: (stor
   } finally { db.close(); }
 }
 
-export async function recordLegacyComposerLogout(actors: string[]) {
+function logoutTime(value: unknown) {
+  const time = value === true ? 1 : Number(value);
+  return Number.isSafeInteger(time) && time > 0 ? time : 0;
+}
+
+export async function recordComposerLogout(actors: string[], signedOutAt: number) {
   if (!actors.length) return;
   for (const actor of actors) {
-    try { localStorage.setItem(legacyLogoutPrefix + actor, '1'); } catch { /* IndexedDB is independent. */ }
+    try {
+      const key = legacyLogoutPrefix + actor;
+      if (logoutTime(localStorage.getItem(key)) < signedOutAt) localStorage.setItem(key, String(signedOutAt));
+    } catch { /* IndexedDB is independent. */ }
   }
   try {
     await evidenceTransaction('readwrite', async store => {
-      for (const actor of actors) store.put(true, actor);
+      await Promise.all(actors.map(actor => new Promise<void>((resolve, reject) => {
+        const request = store.get(actor);
+        request.onsuccess = () => {
+          if (logoutTime(request.result) < signedOutAt) store.put(signedOutAt, actor);
+          resolve();
+        };
+        request.onerror = () => reject(request.error);
+      })));
     });
   } catch { /* localStorage or the bound server state may still verify logout. */ }
 }
 
-export async function readLegacyComposerLogouts(actors: string[]) {
-  const signedOut = new Set<string>();
-  const remaining = [...new Set(actors)].filter(actor => {
+export async function readBrowserComposerLogouts(actors: string[]) {
+  const signedOut = new Map<string, number>();
+  const uniqueActors = [...new Set(actors)];
+  for (const actor of uniqueActors) {
     try {
-      if (localStorage.getItem(legacyLogoutPrefix + actor) === '1') {
-        signedOut.add(actor);
-        return false;
-      }
+      signedOut.set(actor, logoutTime(localStorage.getItem(legacyLogoutPrefix + actor)));
     } catch { /* Check IndexedDB when localStorage is unavailable. */ }
-    return true;
-  });
-  if (remaining.length) {
+  }
+  if (uniqueActors.length) {
     try {
       await evidenceTransaction('readonly', async store => {
-        await Promise.all(remaining.map(actor => new Promise<void>((resolve, reject) => {
+        await Promise.all(uniqueActors.map(actor => new Promise<void>((resolve, reject) => {
           const request = store.get(actor);
           request.onsuccess = () => {
-            if (request.result === true) signedOut.add(actor);
+            signedOut.set(actor, Math.max(signedOut.get(actor) ?? 0, logoutTime(request.result)));
             resolve();
           };
           request.onerror = () => reject(request.error);

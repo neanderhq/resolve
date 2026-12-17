@@ -11,7 +11,7 @@ import { refreshSla, saveSlaPolicy, type PolicyRecord } from './sla.ts';
 import { mutateKnowledge } from './knowledge.ts';
 import { answerSatisfaction, inviteSatisfaction, ticketSatisfaction } from './satisfaction.ts';
 import { mutateOperations } from './operations.ts';
-import { bindComposerBrowser, composerLogoutSnapshot } from './composer-logout-server.ts';
+import { bindComposerBrowser, composerLogoutSnapshot, composerRecoveryTime } from './composer-logout-server.ts';
 
 export type Ticket = { id: string; number: string; subject: string; status: string; priority: string; requester_id: string; organization_id: string | null; group_id: string | null; assignee_id: string | null; requester: string; organization: string | null; group_name: string | null; assignee: string | null; updated_at: Date; created_at: Date; version: number; resolution_details: string; resolved_at: Date | null; closed_at: Date | null; followup_of: string | null; category: string; product: string; tags: string[]; channel: string; merged_into: string | null; support_tier: string };
 export type Message = { id: string; ticket_id: string; author_id: string; body: string; private: boolean; author: string; role: string; created_at: Date };
@@ -136,6 +136,7 @@ export async function ticketData(session: string | undefined, id: string, compos
     : undefined;
   return transaction(async client => {
     // Bind this page to the recovery generation observed before session authorization.
+    const composerOpenedAt = composerBrowser !== undefined ? await composerRecoveryTime(client) : 0;
     const composerLogout = await composerLogoutSnapshot(boundBrowser, client);
     const user = await authorized(client, session), ticket = await accessibleTicket(client, user, id);
     const sources = (await client.query<{ id: string }>(`SELECT t.id FROM tickets t WHERE t.tenant_id=$1 AND ${visibility} AND (t.id=$5 OR t.merged_into=$5)`, [...scope(user), ticket.id])).rows.map(source => source.id);
@@ -174,7 +175,7 @@ export async function ticketData(session: string | undefined, id: string, compos
     const sla = await refreshSla(client, user.tenant_id, ticket.id);
     const automation = user.role === 'customer' ? [] : (await client.query<{ id: string; kind: string; detail: string; created_at: Date }>('SELECT id,kind,detail,created_at FROM automation_actions WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY created_at,id', [user.tenant_id, ticket.id])).rows;
     const satisfaction = await ticketSatisfaction(client, user, ticket);
-    return { user, ticket, sla, automation, satisfaction, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices, composerBrowser: boundBrowser, composerGeneration: composerLogout?.generations[user.id] ?? 0 };
+    return { user, ticket, sla, automation, satisfaction, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices, composerBrowser: boundBrowser, composerGeneration: composerLogout?.generations[user.id] ?? 0, composerOpenedAt };
   });
 }
 async function customer(client: PoolClient, tenant: string, id: unknown, active = true) {
