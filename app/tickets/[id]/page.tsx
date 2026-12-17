@@ -55,6 +55,22 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
       {!writable && <><TicketComposer key={user.id + ticket.id + ":reply"} ticketId={ticket.id} actorId={user.id} browser={composerBrowser} logoutGeneration={composerGeneration} openedAt={composerOpenedAt} version={ticket.version} kind="reply" submissionId={randomUUID()} recoveryOnly />{staff && <TicketComposer key={user.id + ticket.id + ":note"} ticketId={ticket.id} actorId={user.id} browser={composerBrowser} logoutGeneration={composerGeneration} openedAt={composerOpenedAt} version={ticket.version} kind="note" submissionId={randomUUID()} recoveryOnly />}</>}
     </section><aside className="ticket-details" aria-label="Ticket details">
       <TicketSla state={data.sla} admin={user.role === 'admin'} />
+      {data.serviceCheck && <section className="panel" aria-label="Staff service check">
+        <h2>{data.serviceCheck.label}</h2>
+        <p>{`Progress: ${data.serviceCheck.outcome === 'passed' ? 'Passed' : data.serviceCheck.outcome === 'failed' ? 'Failed' : 'Not recorded'}`}</p>
+        {data.serviceCheck.revision && <ActionForm operation="service-check">
+          <p className="muted">The first Failed result sends this ticket to the specialist group and adds a private note.</p>
+          {fields}
+          <input type="hidden" name="settings_revision" value={data.serviceCheck.revision} />
+          <input type="hidden" name="submission_id" value={randomUUID()} />
+          <label>Record outcome<select name="outcome" defaultValue="" required>
+            <option value="" disabled>Choose an outcome</option>
+            <option value="passed">Passed</option>
+            <option value="failed">Failed</option>
+          </select></label>
+          <button className="secondary">Save outcome</button>
+        </ActionForm>}
+      </section>}
       {staff && data.automation.length > 0 && <section className="panel"><h2>Automation activity</h2>{data.automation.map(action => <p key={action.id}>{action.detail} · <DateLabel date={action.created_at} /></p>)}</section>}
       {user.role === 'admin' && writable && <section className="panel"><h2>Support tier</h2><ActionForm operation="sla-tier">{fields}<label>Tier<input name="support_tier" maxLength={80} defaultValue={ticket.support_tier} /></label><button className="secondary">Save support tier</button></ActionForm></section>}
       <div className="panel"><h2>Classification</h2><p>Intake: {ticket.channel.replaceAll('_', '-')}</p>{staff && writable ? <ActionForm operation="classify">{fields}<TicketClassification category={ticket.category} product={ticket.product} tags={ticket.tags} /><button className="secondary">Save classification</button></ActionForm> : <p>{[ticket.category, ticket.product, ...ticket.tags.map(tag => `#${tag}`)].filter(Boolean).join(' · ') || 'Not classified yet'}</p>}</div>

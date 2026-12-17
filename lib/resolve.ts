@@ -17,6 +17,7 @@ export type Ticket = { id: string; number: string; subject: string; status: stri
 export type Message = { id: string; ticket_id: string; author_id: string; body: string; private: boolean; author: string; role: string; created_at: Date };
 export type Contact = { id: string; name: string; email: string; role: string; organization_id: string | null; organization: string | null; active: boolean; can_invite: boolean };
 export type Named = { id: string; name: string };
+type ServiceCheckSettings = { label: string; specialist_group_id: string | null; revision: string };
 export const visibility = ticketVisibility('$2::text', '$3', '$4');
 const ticketSelect = `SELECT t.*,u.name requester,o.name organization,g.name group_name,a.name assignee FROM tickets t
   JOIN users u ON u.tenant_id=t.tenant_id AND u.id=t.requester_id
@@ -24,6 +25,10 @@ const ticketSelect = `SELECT t.*,u.name requester,o.name organization,g.name gro
   LEFT JOIN groups g ON g.tenant_id=t.tenant_id AND g.id=t.group_id
   LEFT JOIN users a ON a.tenant_id=t.tenant_id AND a.id=t.assignee_id`;
 export const scope = (user: Actor) => [user.tenant_id, user.role, user.id, user.organization_id];
+
+function customerTicket(ticket: Ticket): Ticket {
+  return { ...ticket, group_id: null, group_name: null, support_tier: '' };
+}
 
 export async function authorized(client: PoolClient, session: string | undefined, write = false) {
   if (session) await client.query(`SELECT ${write ? 'pg_advisory_xact_lock' : 'pg_advisory_xact_lock_shared'}(hashtextextended(tenant_id::text,74283201)) FROM sessions WHERE token_hash=$1`, [digest(session)]);
@@ -109,7 +114,8 @@ export async function workspaceData(session: string | undefined, filter: string 
       FROM tickets t WHERE t.tenant_id=$1 AND ${visibility} AND t.merged_into IS NULL AND ($5::uuid IS NULL OR t.group_id=$5)`, [...scope(user), filters.group || null]);
     const groups = user.role !== 'customer' ? await permittedGroups(client, user) : [];
     const assignees = user.role === 'customer' ? [] : (await visibleContacts(client, user)).filter(person => person.active && person.role !== 'customer').map(person => ({ id: person.id, name: person.name }));
-    return { user, tickets: tickets.rows, counts: counts.rows[0] as Record<string, number>, groups, filters, views, total, page, pages, pageSize, assignees };
+    const visibleTickets = user.role === 'customer' ? tickets.rows.map(customerTicket) : tickets.rows;
+    return { user, tickets: visibleTickets, counts: counts.rows[0] as Record<string, number>, groups, filters, views, total, page, pages, pageSize, assignees };
   });
 }
 export async function directory(session: string | undefined) {
@@ -130,6 +136,18 @@ export async function slaPolicyData(session: string | undefined) {
     return { user, policies, groups: await permittedGroups(client, user) };
   });
 }
+async function serviceCheckSettings(client: PoolClient, tenant: string) {
+  const { rows } = await client.query<ServiceCheckSettings>(
+    'SELECT label,specialist_group_id,revision FROM service_check_settings WHERE tenant_id=$1', [tenant],
+  );
+  return rows[0] ?? null;
+}
+export async function serviceCheckManagement(session: string | undefined) {
+  return transaction(async client => {
+    const user = await authorized(client, session); admin(user);
+    return { user, groups: await permittedGroups(client, user), settings: await serviceCheckSettings(client, user.tenant_id) };
+  });
+}
 export async function ticketData(session: string | undefined, id: string, composerBrowser?: string | null) {
   const boundBrowser = session && composerBrowser !== undefined
     ? await transaction(client => bindComposerBrowser(client, session, composerBrowser ?? undefined))
@@ -145,6 +163,17 @@ export async function ticketData(session: string | undefined, id: string, compos
       AND ($3::text <> 'customer' OR NOT m.private) ORDER BY m.created_at,m.id`, [user.tenant_id, sources, user.role]);
     const groups = user.role === 'customer' ? [] : await permittedGroups(client, user);
     const canAssign = user.role === 'admin' || groups.some(group => group.id === ticket.group_id);
+    let serviceCheck: { label: string; outcome: string | null; revision: string | null } | null = null;
+    if (user.role !== 'customer') {
+      const settings = await serviceCheckSettings(client, user.tenant_id);
+      if (settings) {
+        const { rows } = await client.query<{ outcome: string }>(
+          'SELECT outcome FROM ticket_service_checks WHERE tenant_id=$1 AND ticket_id=$2', [user.tenant_id, ticket.id],
+        );
+        const revision = canAssign && settings.specialist_group_id && !ticket.merged_into && ticket.status !== 'closed' ? settings.revision : null;
+        if (revision || rows[0]) serviceCheck = { label: settings.label, outcome: rows[0]?.outcome ?? null, revision };
+      }
+    }
     const assignees = !canAssign || user.role === 'customer' ? [] : (await client.query<Named>(`SELECT u.id,u.name FROM users u WHERE u.tenant_id=$1 AND u.active AND u.role IN ('admin','manager','agent')
       AND (($2::uuid IS NULL AND $3::text='admin') OR EXISTS(SELECT 1 FROM group_members gm WHERE gm.tenant_id=u.tenant_id AND gm.group_id=$2 AND gm.user_id=u.id)) ORDER BY u.name`, [user.tenant_id, ticket.group_id, user.role])).rows;
     const grants = user.role === 'admin' ? {
@@ -173,9 +202,20 @@ export async function ticketData(session: string | undefined, id: string, compos
       AND t.id<>$5 AND t.requester_id=$6 AND t.organization_id IS NOT DISTINCT FROM $7::uuid AND t.group_id IS NOT DISTINCT FROM $8::uuid
       AND t.merged_into IS NULL ORDER BY t.updated_at DESC,t.id LIMIT 100`, [...scope(user), ticket.id, ticket.requester_id, ticket.organization_id, ticket.group_id])).rows;
     const sla = await refreshSla(client, user.tenant_id, ticket.id);
+    // Stored policy snapshots also carry internal group and routing fields.
+    const visibleSla = user.role === 'customer' && sla?.policy ? {
+      ...sla,
+      policy: {
+        id: sla.policy.id,
+        name: null,
+        timezone: sla.policy.timezone,
+        response_minutes: sla.policy.response_minutes,
+        resolution_minutes: sla.policy.resolution_minutes,
+      },
+    } : sla;
     const automation = user.role === 'customer' ? [] : (await client.query<{ id: string; kind: string; detail: string; created_at: Date }>('SELECT id,kind,detail,created_at FROM automation_actions WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY created_at,id', [user.tenant_id, ticket.id])).rows;
     const satisfaction = await ticketSatisfaction(client, user, ticket);
-    return { user, ticket, sla, automation, satisfaction, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices, composerBrowser: boundBrowser, composerGeneration: composerLogout?.generations[user.id] ?? 0, composerOpenedAt };
+    return { user, ticket: user.role === 'customer' ? customerTicket(ticket) : ticket, sla: visibleSla, automation, satisfaction, serviceCheck, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices, composerBrowser: boundBrowser, composerGeneration: composerLogout?.generations[user.id] ?? 0, composerOpenedAt };
   });
 }
 async function customer(client: PoolClient, tenant: string, id: unknown, active = true) {
@@ -216,6 +256,58 @@ async function setAssignment(client: PoolClient, user: Actor, ticket: Ticket, in
   }
   await client.query('UPDATE tickets SET group_id=$1,assignee_id=$2,priority=$3 WHERE tenant_id=$4 AND id=$5', [group, assignee, choice(input.priority, priorities), user.tenant_id, ticket.id]);
 }
+async function recordServiceCheck(client: PoolClient, user: Actor, input: Record<string, unknown>) {
+  staff(user);
+  if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
+  const tenant = user.tenant_id;
+  const id = uuid(input.ticket_id), submission = uuid(input.submission_id), revision = uuid(input.settings_revision);
+  const outcome = choice(input.outcome, ['passed', 'failed']);
+  const fingerprint = digest(JSON.stringify([id, 'service-check', outcome, revision]));
+
+  // Only the original actor can replay this receipt, even after the move removes ticket access.
+  const previous = await client.query<{ fingerprint: string; redirect: string }>(
+    'SELECT fingerprint,redirect FROM ticket_submissions WHERE tenant_id=$1 AND user_id=$2 AND submission_id=$3',
+    [tenant, user.id, submission],
+  );
+  if (previous.rows[0]) {
+    if (previous.rows[0].fingerprint !== fingerprint) throw new AppError('This submission key was already used for a different action.', 409);
+    return previous.rows[0].redirect;
+  }
+
+  const ticket = await accessibleTicket(client, user, id, true);
+  if (user.role !== 'admin') await permittedGroup(client, user, ticket.group_id);
+  writableTicket(ticket);
+  if (ticket.status === 'closed') throw new AppError('Closed conversations are read-only.', 409);
+  expectedVersion(input.version, ticket.version);
+  const settings = await serviceCheckSettings(client, tenant);
+  if (!settings?.specialist_group_id || settings.revision !== revision) {
+    throw new AppError('Service check settings changed. Reload before saving.', 409);
+  }
+
+  const progress = await client.query<{ handed_off: boolean }>(
+    'SELECT handed_off FROM ticket_service_checks WHERE tenant_id=$1 AND ticket_id=$2', [tenant, id],
+  );
+  const alreadyHandedOff = progress.rows[0]?.handed_off ?? false;
+  const handoff = outcome === 'failed' && !alreadyHandedOff;
+  const move = handoff && ticket.group_id !== settings.specialist_group_id;
+  await client.query(`INSERT INTO ticket_service_checks (tenant_id,ticket_id,outcome,handed_off) VALUES($1,$2,$3,$4)
+    ON CONFLICT (tenant_id,ticket_id) DO UPDATE SET outcome=EXCLUDED.outcome,handed_off=EXCLUDED.handed_off`,
+  [tenant, id, outcome, alreadyHandedOff || handoff]);
+  if (move) {
+    await client.query('UPDATE tickets SET group_id=$1,assignee_id=NULL WHERE tenant_id=$2 AND id=$3', [settings.specialist_group_id, tenant, id]);
+    await refreshSla(client, tenant, id);
+  } else {
+    await client.query('UPDATE tickets SET updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2', [tenant, id]);
+  }
+  if (handoff) {
+    await client.query(`INSERT INTO messages (id,tenant_id,ticket_id,author_id,body,private)
+      VALUES($1,$2,$3,$4,'Service check failed. Handed off to the specialist group.',true)`, [randomUUID(), tenant, id, user.id]);
+  }
+  const redirect = move && user.role !== 'admin' ? '/' : `/tickets/${id}`;
+  await client.query('INSERT INTO ticket_submissions(tenant_id,ticket_id,user_id,submission_id,fingerprint,redirect) VALUES($1,$2,$3,$4,$5,$6)',
+    [tenant, id, user.id, submission, fingerprint, redirect]);
+  return redirect;
+}
 async function recordEvent(client: PoolClient, user: Actor, ticket: Ticket, kind: string) {
   const current = (await client.query('SELECT status,priority,group_id,assignee_id,category,product,tags,channel,support_tier,version FROM tickets WHERE tenant_id=$1 AND id=$2', [user.tenant_id, ticket.id])).rows[0];
   const previous = Object.fromEntries(Object.keys(current).map(key => [key, ticket[key as keyof Ticket]]));
@@ -253,6 +345,17 @@ export async function mutate(session: string | undefined, operation: string, inp
     if (operation.startsWith('ops-')) return mutateOperations(client, user, operation, input);
     if (operation.startsWith('knowledge-')) return mutateKnowledge(client, user, operation, input);
     if (operation === 'satisfaction-answer') return answerSatisfaction(client, user, input);
+    if (operation === 'service-check') return recordServiceCheck(client, user, input);
+    if (operation === 'service-check-settings') {
+      admin(user);
+      const tenant = user.tenant_id;
+      const label = text(input.label, 'Field label', 80);
+      const group = await reference(client, 'groups', tenant, input.specialist_group_id);
+      await client.query(`INSERT INTO service_check_settings (tenant_id,label,specialist_group_id,revision) VALUES($1,$2,$3,$4)
+        ON CONFLICT (tenant_id) DO UPDATE SET label=EXCLUDED.label,specialist_group_id=EXCLUDED.specialist_group_id,revision=EXCLUDED.revision`,
+      [tenant, label, group, randomUUID()]);
+      return '/manage/service-check';
+    }
     if (operation === 'sla-policy') {
       admin(user);
       await saveSlaPolicy(client, user.tenant_id, input);
