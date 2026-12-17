@@ -305,16 +305,25 @@ test('complete group, record, organization-grant and revocation matrix for reads
 test('staff service checks preserve access and hand off the same ticket only once', async () => {
   const { groups, users } = fixture;
   const label = 'Fictional equipment check';
+  const subject = 'Fictional equipment support request';
+  const policyName = 'Fictional specialist SLA';
+  const tier = 'Fictional specialist tier';
   const settings = { label, specialist_group_id: groups.restricted };
   await rejected(mutate(sessions.agent, 'service-check-settings', settings), 403);
   await rejected(mutate(sessions.admin, 'service-check-settings', { ...settings, specialist_group_id: groups.harbor }), 400);
   await mutate(sessions.admin, 'service-check-settings', settings);
-  const path = await mutate(sessions.customer, 'create-ticket', { ...ticketInput, subject: label });
+  const path = await mutate(sessions.customer, 'create-ticket', { ...ticketInput, subject });
   const id = path.split('/').pop();
   await mutate(sessions.admin, 'assign', {
     ticket_id: id, group_id: groups.cedar, assignee_id: users.agent.id, priority: 'normal',
   });
   await mutate(sessions.admin, 'ticket-grant', { ticket_id: id, kind: 'user', target_id: users.outsideManager.id });
+  const { ticket: initialTicket } = await ticketData(sessions.admin, id);
+  await mutate(sessions.admin, 'sla-tier', { ticket_id: id, version: initialTicket.version, support_tier: tier });
+  await mutate(sessions.admin, 'sla-policy', {
+    name: policyName, group_id: groups.restricted, tier, priority: '*', response_minutes: '30', resolution_minutes: '60',
+    timezone: 'UTC', weekly: JSON.stringify(Array.from({ length: 7 }, () => [[0, 1440]])),
+  });
   const request = async outcome => {
     const data = await ticketData(sessions.agent, id);
     assert.equal(data.serviceCheck.label, label);
@@ -355,18 +364,35 @@ test('staff service checks preserve access and hand off the same ticket only onc
   assert.equal(routed.ticket.group_id, groups.restricted);
   assert.equal(routed.ticket.assignee_id, null);
   assert.equal(routed.serviceCheck.outcome, 'failed');
-  assert.deepEqual(routed.messages.filter(message => message.private).map(message => message.body),
-    ['Service check failed. Handed off to the specialist group.']);
+  const note = 'Service check failed. Handed off to the specialist group.';
+  assert.deepEqual(routed.messages.filter(message => message.private).map(message => message.body), [note]);
   assert.equal(routed.deliveries.length, 0);
+  assert.equal(routed.sla.policy.name, policyName);
+  assert.ok(routed.ticket.group_name);
+  assert.ok(routed.sla.responseDue);
+
+  const inbox = await workspaceData(sessions.customer);
+  assert.equal(inbox.tickets.find(row => row.id === id)?.subject, subject);
+  const customer = await ticketData(sessions.customer, id);
+  assert.equal(customer.ticket.id, id);
+  assert.equal(customer.serviceCheck, null);
+  assert.ok(customer.messages.some(message => message.body === ticketInput.body));
+  assert.equal(customer.messages.some(message => message.private), false);
+  assert.equal(customer.sla.policy.response_minutes, 30);
+  assert.equal(customer.sla.responseDue, routed.sla.responseDue);
+  assert.equal(customer.sla.resolutionDue, routed.sla.resolutionDue);
+  for (const view of [inbox, customer]) {
+    const payload = JSON.stringify(view);
+    for (const privateValue of [groups.restricted, routed.ticket.group_name, policyName, tier, label, note]) {
+      assert.ok(!payload.includes(privateValue), `Customer data excludes ${privateValue}`);
+    }
+  }
 
   await mutate(sessions.admin, 'assign', { ticket_id: id, group_id: groups.cedar, priority: 'normal' });
   await mutate(sessions.agent, 'service-check', await request('failed'));
   const retried = await ticketData(sessions.agent, id);
   assert.equal(retried.ticket.group_id, groups.cedar);
   assert.equal(retried.messages.filter(message => message.private).length, 1);
-  const customer = await ticketData(sessions.customer, id);
-  assert.equal(customer.serviceCheck, null);
-  assert.equal(customer.messages.some(message => message.private), false);
   assert.equal((await database().query('SELECT count(*)::int AS count FROM tickets WHERE followup_of=$1', [id])).rows[0].count, 0);
   await mutate(sessions.admin, 'service-check-settings', { label });
   assert.equal((await ticketData(sessions.agent, id)).serviceCheck.revision, null);

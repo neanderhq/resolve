@@ -63,6 +63,11 @@ assert.equal(ready.headers.has('set-cookie'), false);
 const password = `Resolve-${randomUUID()}`;
 const workspace = 'resolve-staging';
 const action = (name, form = {}, options = {}) => app(`/api/actions/${name}`, { method: 'POST', form, ...options });
+const escalationPolicy = {
+  priority: '*', response_minutes: '1', resolution_minutes: '2',
+  timezone: 'UTC', weekly: JSON.stringify(Array.from({ length: 7 }, () => [[0, 1440]])),
+  holidays: '[]', enabled: 'yes', escalation_priority: 'urgent',
+};
 
 function formFields(html, names) {
   const inputs = html.match(/<input\b[^>]*>/g) ?? [];
@@ -74,7 +79,7 @@ function formFields(html, names) {
   }));
 }
 
-async function verifyServiceHandoff(path, customerCookie) {
+async function verifyServiceHandoff(path, subject, customerCookie) {
   await action('group', { name: 'Fictional intake group' });
   await action('group', { name: 'Fictional specialist group' });
   const settingsPage = await (await app('/manage/service-check')).text();
@@ -82,7 +87,9 @@ async function verifyServiceHandoff(path, customerCookie) {
   const specialist = settingsPage.match(/value="([a-f0-9-]{36})"[^>]*>Fictional specialist group<\/option>/)?.[1];
   assert.ok(intake && specialist, 'Staff settings offer both fictional support groups');
   const label = 'Fictional equipment progress';
+  const policyName = 'Fictional specialist SLA';
   await action('service-check-settings', { label, specialist_group_id: specialist });
+  await action('sla-policy', { ...escalationPolicy, name: policyName, group_id: specialist });
 
   const ticket = async () => (await app(path)).text();
   const fields = html => {
@@ -110,11 +117,21 @@ async function verifyServiceHandoff(path, customerCookie) {
   const staffPage = await ticket();
   const note = 'Service check failed. Handed off to the specialist group.';
   assert.ok(staffPage.includes('Progress: Failed'), 'Failed persists on the original ticket');
+  assert.ok(staffPage.includes(policyName), 'Staff ticket shows the specialist SLA policy');
   assert.equal((staffPage.match(/<article\b[^>]*class="message private-note"[^>]*>[\s\S]*?<\/article>/g) ?? [])
     .filter(article => article.includes(note)).length, 1, 'Failed replay leaves exactly one private handoff note');
-  const customerPage = await (await app(path, { headers: { Cookie: customerCookie } })).text();
-  assert.ok(!customerPage.includes(label) && !customerPage.includes(note), 'Customer ticket excludes the configured progress field and private handoff note');
-  console.info('PASS: hosted staff service check kept Passed in intake, routed Failed on the original ticket once across retries, and hid progress and the private handoff from the customer.');
+  const customerOptions = { headers: { Cookie: customerCookie } };
+  const customerInbox = await (await app('/?queue=all', customerOptions)).text();
+  const customerPage = await (await app(path, customerOptions)).text();
+  assert.ok(customerInbox.includes(`href="${path}"`), 'Customer inbox still links to the original ticket after handoff');
+  assert.ok(customerPage.includes(subject), 'Customer can still read the original ticket after handoff');
+  assert.ok(customerPage.includes('First human response:'), 'Customer still sees public SLA timing');
+  for (const [page, html] of [['inbox', customerInbox], ['ticket', customerPage]]) {
+    for (const internal of ['Fictional intake group', 'Fictional specialist group', intake, specialist, policyName, label, note]) {
+      assert.ok(!html.includes(internal), `Customer ${page} excludes ${internal}`);
+    }
+  }
+  console.info('PASS: hosted service check moved the original ticket once, kept it visible to the customer with SLA timing, and kept routing labels, progress, and the private handoff staff-only.');
 }
 
 const seen = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
@@ -154,11 +171,7 @@ try {
   const customerEmail = 'fictional-resolve-customer@example.invalid';
   const customerPassword = `Resolve-${randomUUID()}`;
   await action('contact', { name: 'Fictional Resolve customer', email: customerEmail, role: 'customer', password: customerPassword });
-  await action('sla-policy', {
-    name: 'Fictional staging service target', priority: '*', response_minutes: '1', resolution_minutes: '2',
-    timezone: 'UTC', weekly: JSON.stringify(Array.from({length:7}, () => [[0,1440]])),
-    holidays: '[]', enabled: 'yes', escalation_priority: 'urgent',
-  });
+  await action('sla-policy', { ...escalationPolicy, name: 'Fictional staging service target' });
   const customer = session(await action('login', { workspace, email: customerEmail, password: customerPassword }, { anonymous: true }));
   cookie = customer;
   const subject = `Fictional service request ${randomUUID()}`;
@@ -168,7 +181,7 @@ try {
   cookie = adminCookie;
   const saved = await (await app(created.redirect)).text();
   assert.ok(saved.includes(subject), 'Staff can read the stored customer ticket');
-  await verifyServiceHandoff(created.redirect, customer);
+  await verifyServiceHandoff(created.redirect, subject, customer);
   cookie = customer;
   await action('logout');
   cookie = adminCookie;

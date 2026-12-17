@@ -26,6 +26,10 @@ const ticketSelect = `SELECT t.*,u.name requester,o.name organization,g.name gro
   LEFT JOIN users a ON a.tenant_id=t.tenant_id AND a.id=t.assignee_id`;
 export const scope = (user: Actor) => [user.tenant_id, user.role, user.id, user.organization_id];
 
+function customerTicket(ticket: Ticket): Ticket {
+  return { ...ticket, group_id: null, group_name: null, support_tier: '' };
+}
+
 export async function authorized(client: PoolClient, session: string | undefined, write = false) {
   if (session) await client.query(`SELECT ${write ? 'pg_advisory_xact_lock' : 'pg_advisory_xact_lock_shared'}(hashtextextended(tenant_id::text,74283201)) FROM sessions WHERE token_hash=$1`, [digest(session)]);
   return actor(client, session);
@@ -110,7 +114,8 @@ export async function workspaceData(session: string | undefined, filter: string 
       FROM tickets t WHERE t.tenant_id=$1 AND ${visibility} AND t.merged_into IS NULL AND ($5::uuid IS NULL OR t.group_id=$5)`, [...scope(user), filters.group || null]);
     const groups = user.role !== 'customer' ? await permittedGroups(client, user) : [];
     const assignees = user.role === 'customer' ? [] : (await visibleContacts(client, user)).filter(person => person.active && person.role !== 'customer').map(person => ({ id: person.id, name: person.name }));
-    return { user, tickets: tickets.rows, counts: counts.rows[0] as Record<string, number>, groups, filters, views, total, page, pages, pageSize, assignees };
+    const visibleTickets = user.role === 'customer' ? tickets.rows.map(customerTicket) : tickets.rows;
+    return { user, tickets: visibleTickets, counts: counts.rows[0] as Record<string, number>, groups, filters, views, total, page, pages, pageSize, assignees };
   });
 }
 export async function directory(session: string | undefined) {
@@ -197,9 +202,20 @@ export async function ticketData(session: string | undefined, id: string, compos
       AND t.id<>$5 AND t.requester_id=$6 AND t.organization_id IS NOT DISTINCT FROM $7::uuid AND t.group_id IS NOT DISTINCT FROM $8::uuid
       AND t.merged_into IS NULL ORDER BY t.updated_at DESC,t.id LIMIT 100`, [...scope(user), ticket.id, ticket.requester_id, ticket.organization_id, ticket.group_id])).rows;
     const sla = await refreshSla(client, user.tenant_id, ticket.id);
+    // Stored policy snapshots also carry internal group and routing fields.
+    const visibleSla = user.role === 'customer' && sla?.policy ? {
+      ...sla,
+      policy: {
+        id: sla.policy.id,
+        name: null,
+        timezone: sla.policy.timezone,
+        response_minutes: sla.policy.response_minutes,
+        resolution_minutes: sla.policy.resolution_minutes,
+      },
+    } : sla;
     const automation = user.role === 'customer' ? [] : (await client.query<{ id: string; kind: string; detail: string; created_at: Date }>('SELECT id,kind,detail,created_at FROM automation_actions WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY created_at,id', [user.tenant_id, ticket.id])).rows;
     const satisfaction = await ticketSatisfaction(client, user, ticket);
-    return { user, ticket, sla, automation, satisfaction, serviceCheck, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices, composerBrowser: boundBrowser, composerGeneration: composerLogout?.generations[user.id] ?? 0, composerOpenedAt };
+    return { user, ticket: user.role === 'customer' ? customerTicket(ticket) : ticket, sla: visibleSla, automation, satisfaction, serviceCheck, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices, composerBrowser: boundBrowser, composerGeneration: composerLogout?.generations[user.id] ?? 0, composerOpenedAt };
   });
 }
 async function customer(client: PoolClient, tenant: string, id: unknown, active = true) {
