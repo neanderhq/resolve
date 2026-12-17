@@ -12,6 +12,7 @@ import { mutateKnowledge } from './knowledge.ts';
 import { answerSatisfaction, inviteSatisfaction, ticketSatisfaction } from './satisfaction.ts';
 import { mutateOperations } from './operations.ts';
 import { bindComposerBrowser, composerLogoutSnapshot, composerRecoveryTime } from './composer-logout-server.ts';
+import { parseFollowupDue, type TicketFollowup } from './ticket-followup.ts';
 
 export type Ticket = { id: string; number: string; subject: string; status: string; priority: string; requester_id: string; organization_id: string | null; group_id: string | null; assignee_id: string | null; requester: string; organization: string | null; group_name: string | null; assignee: string | null; updated_at: Date; created_at: Date; version: number; resolution_details: string; resolved_at: Date | null; closed_at: Date | null; followup_of: string | null; category: string; product: string; tags: string[]; channel: string; merged_into: string | null; support_tier: string };
 export type Message = { id: string; ticket_id: string; author_id: string; body: string; private: boolean; author: string; role: string; created_at: Date };
@@ -148,6 +149,11 @@ export async function serviceCheckManagement(session: string | undefined) {
     return { user, groups: await permittedGroups(client, user), settings: await serviceCheckSettings(client, user.tenant_id) };
   });
 }
+async function readTicketFollowup(client: PoolClient, tenant: string, id: string) {
+  return (await client.query<TicketFollowup>(`SELECT revision,due_at,utc_offset_minutes,remind_day_before
+    FROM ticket_followups WHERE tenant_id=$1 AND ticket_id=$2`, [tenant, id])).rows[0] ?? null;
+}
+
 export async function ticketData(session: string | undefined, id: string, composerBrowser?: string | null) {
   const boundBrowser = session && composerBrowser !== undefined
     ? await transaction(client => bindComposerBrowser(client, session, composerBrowser ?? undefined))
@@ -157,6 +163,7 @@ export async function ticketData(session: string | undefined, id: string, compos
     const composerOpenedAt = composerBrowser !== undefined ? await composerRecoveryTime(client) : 0;
     const composerLogout = await composerLogoutSnapshot(boundBrowser, client);
     const user = await authorized(client, session), ticket = await accessibleTicket(client, user, id);
+    const followup = user.role === 'customer' ? null : await readTicketFollowup(client, user.tenant_id, ticket.id);
     const requesterHistory = user.role === 'customer' ? [] : (await client.query<Pick<Ticket, 'id' | 'number' | 'subject' | 'status'>>(
       `SELECT t.id,t.number,t.subject,t.status FROM tickets t
       WHERE t.tenant_id=$1 AND ${visibility} AND t.requester_id=$5 AND t.number<$6
@@ -220,7 +227,7 @@ export async function ticketData(session: string | undefined, id: string, compos
     } : sla;
     const automation = user.role === 'customer' ? [] : (await client.query<{ id: string; kind: string; detail: string; created_at: Date }>('SELECT id,kind,detail,created_at FROM automation_actions WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY created_at,id', [user.tenant_id, ticket.id])).rows;
     const satisfaction = await ticketSatisfaction(client, user, ticket);
-    return { user, ticket: user.role === 'customer' ? customerTicket(ticket) : ticket, requesterHistory, sla: visibleSla, automation, satisfaction, serviceCheck, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices, composerBrowser: boundBrowser, composerGeneration: composerLogout?.generations[user.id] ?? 0, composerOpenedAt };
+    return { user, ticket: user.role === 'customer' ? customerTicket(ticket) : ticket, followup, requesterHistory, sla: visibleSla, automation, satisfaction, serviceCheck, messages: messages.rows, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices, composerBrowser: boundBrowser, composerGeneration: composerLogout?.generations[user.id] ?? 0, composerOpenedAt };
   });
 }
 async function customer(client: PoolClient, tenant: string, id: unknown, active = true) {
@@ -319,6 +326,34 @@ async function recordEvent(client: PoolClient, user: Actor, ticket: Ticket, kind
   await client.query('INSERT INTO ticket_events(id,tenant_id,ticket_id,actor_id,kind,before_data,after_data) VALUES($1,$2,$3,$4,$5,$6,$7)', [randomUUID(), user.tenant_id, ticket.id, user.id, kind, previous, current]);
   await refreshSla(client, user.tenant_id, ticket.id);
 }
+
+async function saveTicketFollowup(client: PoolClient, user: Actor, input: Record<string, unknown>, cancel: boolean) {
+  staff(user);
+  const ticket = await accessibleTicket(client, user, uuid(input.ticket_id), true);
+  if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
+  writableTicket(ticket);
+  if (ticket.status === 'closed') throw new AppError('Closed conversations are read-only.', 409);
+  const redirect = `/tickets/${ticket.id}`;
+  const current = await readTicketFollowup(client, user.tenant_id, ticket.id);
+  if (input.followup_revision !== (current?.revision ?? '')) throw new AppError('This follow-up changed. Reload before saving.', 409);
+  if (cancel) {
+    if (current?.due_at) await client.query(`UPDATE ticket_followups SET revision=$3,due_at=NULL,utc_offset_minutes=0,remind_day_before=false
+      WHERE tenant_id=$1 AND ticket_id=$2`, [user.tenant_id, ticket.id, randomUUID()]);
+    return redirect;
+  }
+
+  const { due, offsetMinutes } = parseFollowupDue(input.due_local, input.utc_offset);
+  const remind = choice(input.reminder, ['none', 'day-before']) === 'day-before';
+  // A different display offset for the same instant does not rearm a reminder.
+  const sameSchedule = current?.due_at?.getTime() === due.getTime() && current.remind_day_before === remind;
+  if (sameSchedule && current.utc_offset_minutes === offsetMinutes) return redirect;
+  await client.query(`INSERT INTO ticket_followups(tenant_id,ticket_id,revision,due_at,utc_offset_minutes,remind_day_before)
+    VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(tenant_id,ticket_id) DO UPDATE SET revision=EXCLUDED.revision,
+    due_at=EXCLUDED.due_at,utc_offset_minutes=EXCLUDED.utc_offset_minutes,remind_day_before=EXCLUDED.remind_day_before`,
+  [user.tenant_id, ticket.id, sameSchedule ? current.revision : randomUUID(), due, offsetMinutes, remind]);
+  return redirect;
+}
+
 export async function issueInvitation(session: string | undefined, input: Record<string, unknown>) {
   return transaction(async client => {
     const user = await authorized(client, session, true);
@@ -350,6 +385,7 @@ export async function mutate(session: string | undefined, operation: string, inp
     if (operation.startsWith('ops-')) return mutateOperations(client, user, operation, input);
     if (operation.startsWith('knowledge-')) return mutateKnowledge(client, user, operation, input);
     if (operation === 'satisfaction-answer') return answerSatisfaction(client, user, input);
+    if (operation === 'save-followup' || operation === 'cancel-followup') return saveTicketFollowup(client, user, input, operation === 'cancel-followup');
     if (operation === 'service-check') return recordServiceCheck(client, user, input);
     if (operation === 'service-check-settings') {
       admin(user);
