@@ -31,6 +31,15 @@ test('spring DST skips nonexistent minutes and fall DST counts both repeated hou
   assert.equal(businessDeadline(calendar, instant('2026-03-08T06:00Z'), 120 * 60000), '2026-03-08T08:00:00.000Z');
   assert.equal(businessMilliseconds(calendar, instant('2026-11-01T04:00Z'), instant('2026-11-01T10:00Z')), 240 * 60000);
 });
+test('calendar windows account for half-hour DST and a skipped local date', () => {
+  const lordHowe = { ...policy, timezone: 'Australia/Lord_Howe', weekly: allHours.map(() => [[90, 120]]) };
+  assert.equal(businessMilliseconds(lordHowe, instant('2026-04-04T12:00Z'), instant('2026-04-05T00:00Z')), 60 * 60000);
+  assert.equal(businessDeadline(lordHowe, instant('2026-04-04T12:00Z'), 45 * 60000), '2026-04-04T15:15:00.000Z');
+  const apia = { ...policy, timezone: 'Pacific/Apia' };
+  assert.equal(businessMilliseconds(apia, instant('2011-12-29T10:00Z'), instant('2011-12-31T10:00Z')), 48 * 3600000);
+  const friday = { ...apia, weekly: [[], [], [], [], [], [[0, 60]], []] };
+  assert.equal(businessDeadline(friday, instant('2011-12-29T10:00Z'), 30 * 60000), '2012-01-05T10:30:00.000Z');
+});
 test('clock preserves partial minutes and treats a response exactly on deadline as on time', () => {
   const state = calculateSla([event('2026-11-23T09:00:30Z'), event('2026-11-23T10:00:30Z', 'open', { human_response: true })], instant('2026-11-23T10:01Z'));
   assert.equal(state.responseElapsed, 3600000); assert.equal(state.breaches.length, 0);

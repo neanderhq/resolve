@@ -185,6 +185,45 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
     } finally {
       await database().query('UPDATE users SET active=true WHERE tenant_id=$1 AND id=$2', [fixture.businesses.cedar, fixture.users.manager.id]);
     }
+
+    const requester_id = fixture.users.individualTwo.id;
+    const createHistoryTicket = async (subject, group_id, requester = requester_id) => {
+      const response = await post('admin', 'create-ticket', { requester_id: requester, group_id, subject, body: 'Fictional purchase dispute' });
+      assert.equal(response.status(), 200);
+      return (await response.json()).redirect;
+    };
+    const first = await createHistoryTicket('Fictional purchase conversation', fixture.groups.cedar);
+    const shared = await createHistoryTicket('Fictional refund conversation', fixture.groups.restricted);
+    const restricted = await createHistoryTicket('Fictional restricted conversation', fixture.groups.restricted);
+    await createHistoryTicket('Fictional different requester', fixture.groups.cedar, fixture.users.individual.id);
+    const active = await createHistoryTicket('Fictional duplicate purchase dispute', fixture.groups.cedar);
+    await createHistoryTicket('Fictional newer conversation', fixture.groups.cedar);
+    const note = 'Fictional private refund note';
+    assert.equal((await post('admin', 'note', { ticket_id: shared.split('/').pop(), body: note })).status(), 200);
+    assert.equal((await post('admin', 'ticket-grant', {
+      ticket_id: shared.split('/').pop(), kind: 'user', target_id: fixture.users.agent.id,
+    })).status(), 200);
+
+    const { page: agentPage } = roles.agent;
+    const history = agentPage.getByRole('region', { name: 'Requester history', exact: true });
+    const expectHistory = async () => {
+      assert.deepEqual(await history.getByRole('link').evaluateAll(links => links.map(link => link.getAttribute('href'))), [shared, first]);
+      const html = await agentPage.content();
+      for (const hidden of [note, restricted, 'Fictional restricted conversation']) assert.ok(!html.includes(hidden));
+    };
+    await navigate('agent', origin + active);
+    await expectHistory();
+    for (const [path, subject] of [[shared, 'Fictional refund conversation'], [first, 'Fictional purchase conversation']]) {
+      await history.locator(`a[href="${path}"]`).click();
+      await agentPage.waitForURL(origin + path);
+      await agentPage.getByRole('heading', { name: subject, exact: true }).waitFor();
+      if (path === shared) await agentPage.getByText(note, { exact: true }).waitFor();
+      await navigate('agent', origin + active);
+    }
+    assert.equal((await agentPage.reload())?.status(), 200);
+    await expectHistory();
+    await navigate('agent', origin + restricted, 404);
+    console.info('PASS: requester history lists only the two authorized prior tickets, opens both links, survives reload, and excludes private notes from the source ticket.');
   } catch (error) {
     await mkdir('test-results', { recursive: true });
     const evidence = { ...current, assertion: error.code || error.name, payloads: payloadEvidence };

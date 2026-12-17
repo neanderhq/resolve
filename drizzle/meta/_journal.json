@@ -85,6 +85,34 @@
       "when": 1700000000011,
       "tag": "012_managed_email",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1700000000012,
+      "tag": "013_sla_replay",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1700000000013,
+      "tag": "014_composer_logout",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1700000000014,
+      "tag": "015_composer_browser_binding",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1700000000015,
+      "tag": "016_service_check",
+      "breakpoints": true
     }
   ]
 }

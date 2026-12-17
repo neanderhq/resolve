@@ -26,4 +26,4 @@ COPY .neander/entrypoint.sh /entrypoint.sh
 USER node
 EXPOSE 8080
 ENTRYPOINT ["sh", "/entrypoint.sh"]
-CMD ["node", "server.js"]
+CMD ["node", "--import", "./lib/sla-startup.ts", "server.js"]

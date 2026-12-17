@@ -2,12 +2,17 @@ import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { setTimeout } from 'node:timers/promises';
+import { setImmediate as nextTurn, setTimeout } from 'node:timers/promises';
+import { getApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { GoogleAuth } from 'google-auth-library';
+import { NextRequest } from 'next/server.js';
+import { POST as submitAction } from '../app/api/actions/[operation]/route.ts';
 import { migrate } from '../scripts/migrate.mjs';
 import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
 import { database, transaction, closeDatabase } from '../lib/db.ts';
 import { signIn, signOut, requestRecovery, resetPassword, bootstrap, rateLimit, RECOVERY_TOKEN_PREFIX } from '../lib/auth.ts';
-import { digest, token } from '../lib/security.ts';
+import { digest, SESSION_COOKIE, token } from '../lib/security.ts';
 import { workspaceData, ticketData, directory, issueInvitation } from '../lib/resolve.ts';
 import { mutate } from './ticket-actions.mjs';
 import { startAuthEmulator } from '../scripts/test-native-auth.mjs';
@@ -297,6 +302,102 @@ test('complete group, record, organization-grant and revocation matrix for reads
   await permissionCases(fixture, sessions);
 });
 
+test('staff service checks preserve access and hand off the same ticket only once', async () => {
+  const { groups, users } = fixture;
+  const label = 'Fictional equipment check';
+  const subject = 'Fictional equipment support request';
+  const policyName = 'Fictional specialist SLA';
+  const tier = 'Fictional specialist tier';
+  const settings = { label, specialist_group_id: groups.restricted };
+  await rejected(mutate(sessions.agent, 'service-check-settings', settings), 403);
+  await rejected(mutate(sessions.admin, 'service-check-settings', { ...settings, specialist_group_id: groups.harbor }), 400);
+  await mutate(sessions.admin, 'service-check-settings', settings);
+  const path = await mutate(sessions.customer, 'create-ticket', { ...ticketInput, subject });
+  const id = path.split('/').pop();
+  await mutate(sessions.admin, 'assign', {
+    ticket_id: id, group_id: groups.cedar, assignee_id: users.agent.id, priority: 'normal',
+  });
+  await mutate(sessions.admin, 'ticket-grant', { ticket_id: id, kind: 'user', target_id: users.outsideManager.id });
+  const { ticket: initialTicket } = await ticketData(sessions.admin, id);
+  await mutate(sessions.admin, 'sla-tier', { ticket_id: id, version: initialTicket.version, support_tier: tier });
+  await mutate(sessions.admin, 'sla-policy', {
+    name: policyName, group_id: groups.restricted, tier, priority: '*', response_minutes: '30', resolution_minutes: '60',
+    timezone: 'UTC', weekly: JSON.stringify(Array.from({ length: 7 }, () => [[0, 1440]])),
+  });
+  const request = async outcome => {
+    const data = await ticketData(sessions.agent, id);
+    assert.equal(data.serviceCheck.label, label);
+    return {
+      ticket_id: id, actor_id: users.agent.id, version: data.ticket.version, outcome,
+      settings_revision: data.serviceCheck.revision, submission_id: randomUUID(),
+    };
+  };
+  const failed = await request('failed');
+  await rejected(mutate(sessions.customer, 'service-check', { ...failed, actor_id: users.customer.id }), 403);
+  await rejected(mutate(sessions.otherAdmin, 'service-check', { ...failed, actor_id: users.otherAdmin.id }), 404);
+  assert.equal((await ticketData(sessions.outsideManager, id)).serviceCheck, null);
+  await rejected(mutate(sessions.outsideManager, 'service-check', { ...failed, actor_id: users.outsideManager.id }), 404);
+  await rejected(mutate(sessions.agent, 'assign', { ticket_id: id, group_id: groups.restricted, priority: 'normal' }), 403);
+
+  await mutate(sessions.admin, 'service-check-settings', settings);
+  await rejected(mutate(sessions.agent, 'service-check', failed), 409);
+  assert.equal(await mutate(sessions.agent, 'service-check', await request('passed')), path);
+  const passed = await ticketData(sessions.agent, id);
+  assert.equal(passed.serviceCheck.outcome, 'passed');
+  assert.equal(passed.ticket.group_id, groups.cedar);
+  assert.equal(passed.ticket.assignee_id, users.agent.id);
+  assert.equal(passed.messages.filter(message => message.private).length, 0);
+
+  const submission = await request('failed');
+  const sendFailed = () => submitAction(new NextRequest(`${process.env.APP_ORIGIN}/api/actions/service-check`, {
+    method: 'POST',
+    headers: { origin: process.env.APP_ORIGIN, cookie: `${SESSION_COOKIE}=${sessions.agent}` },
+    body: new URLSearchParams(submission),
+  }), { params: Promise.resolve({ operation: 'service-check' }) });
+  const responses = await Promise.all([sendFailed(), sendFailed()]);
+  assert.deepEqual(responses.map(response => response.status), [200, 200]);
+  assert.deepEqual(await Promise.all(responses.map(response => response.json())), [{ redirect: '/' }, { redirect: '/' }]);
+  await rejected(ticketData(sessions.agent, id), 404);
+  await rejected(mutate(sessions.agent, 'service-check', { ...submission, outcome: 'passed' }), 409);
+  const routed = await ticketData(sessions.outsideAgent, id);
+  assert.equal(routed.ticket.id, id);
+  assert.equal(routed.ticket.group_id, groups.restricted);
+  assert.equal(routed.ticket.assignee_id, null);
+  assert.equal(routed.serviceCheck.outcome, 'failed');
+  const note = 'Service check failed. Handed off to the specialist group.';
+  assert.deepEqual(routed.messages.filter(message => message.private).map(message => message.body), [note]);
+  assert.equal(routed.deliveries.length, 0);
+  assert.equal(routed.sla.policy.name, policyName);
+  assert.ok(routed.ticket.group_name);
+  assert.ok(routed.sla.responseDue);
+
+  const inbox = await workspaceData(sessions.customer);
+  assert.equal(inbox.tickets.find(row => row.id === id)?.subject, subject);
+  const customer = await ticketData(sessions.customer, id);
+  assert.equal(customer.ticket.id, id);
+  assert.equal(customer.serviceCheck, null);
+  assert.ok(customer.messages.some(message => message.body === ticketInput.body));
+  assert.equal(customer.messages.some(message => message.private), false);
+  assert.equal(customer.sla.policy.response_minutes, 30);
+  assert.equal(customer.sla.responseDue, routed.sla.responseDue);
+  assert.equal(customer.sla.resolutionDue, routed.sla.resolutionDue);
+  for (const view of [inbox, customer]) {
+    const payload = JSON.stringify(view);
+    for (const privateValue of [groups.restricted, routed.ticket.group_name, policyName, tier, label, note]) {
+      assert.ok(!payload.includes(privateValue), `Customer data excludes ${privateValue}`);
+    }
+  }
+
+  await mutate(sessions.admin, 'assign', { ticket_id: id, group_id: groups.cedar, priority: 'normal' });
+  await mutate(sessions.agent, 'service-check', await request('failed'));
+  const retried = await ticketData(sessions.agent, id);
+  assert.equal(retried.ticket.group_id, groups.cedar);
+  assert.equal(retried.messages.filter(message => message.private).length, 1);
+  assert.equal((await database().query('SELECT count(*)::int AS count FROM tickets WHERE followup_of=$1', [id])).rows[0].count, 0);
+  await mutate(sessions.admin, 'service-check-settings', { label });
+  assert.equal((await ticketData(sessions.agent, id)).serviceCheck.revision, null);
+});
+
 test('lifecycle, durable scoped drafts, duplicate/conflicting sends, participants and offline outbox', async () => {
   await lifecycleCases(fixture, sessions);
 });
@@ -316,11 +417,12 @@ test('merge preservation, read-only secondaries, incompatible access rejection a
   await mergeCases(fixture, sessions);
 });
 
-test('browser setup and one-use invitations keep account roles and workspace boundaries', async () => {
+test('browser setup and one-use invitations keep account roles and workspace boundaries', async t => {
   const originalUrl = process.env.DATABASE_URL;
   const originalEnvironment = { ...process.env };
   const auth = await startAuthEmulator();
-  const publisher = await startPublisherFixture();
+  let beforePublisherReply;
+  const publisher = await startPublisherFixture(() => beforePublisherReply?.());
   await database().query('CREATE SCHEMA launch_synthetic');
   await closeDatabase();
   const launchUrl = new URL(originalUrl);
@@ -337,25 +439,166 @@ test('browser setup and one-use invitations keep account roles and workspace bou
     const unrelated = 'other@example.invalid';
     await requestFirstSetupLink({ email: unrelated });
     assert.equal(await readPublisherLink(unrelated), undefined);
-    await requestFirstSetupLink(input);
-    const code = (await readPublisherLink(input.email))?.oobCode;
-    assert.ok(code);
-    await rejected(completeFirstSetup({ ...input, email: unrelated, code }), 403);
+    let lastCode;
+    const freshCode = async () => {
+      await requestFirstSetupLink(input);
+      const code = (await readPublisherLink(input.email, lastCode))?.oobCode;
+      assert.ok(code);
+      lastCode = code;
+      return code;
+    };
+    const credentialCode = await freshCode();
+    await rejected(completeFirstSetup({ ...input, email: unrelated, code: credentialCode }), 403);
     await rejected(completeFirstSetup({ ...input, code: 'invalid-link' }), 401);
-    assert.equal((await database().query('SELECT count(*)::int count FROM businesses')).rows[0].count, 0);
-    const create = () => completeFirstSetup({ ...input, code });
-    const result = await Promise.allSettled([create(), create()]);
-    assert.equal(result.filter(item => item.status === 'fulfilled').length, 1);
-    assert.equal(result.find(item => item.status === 'rejected').reason.status, 409);
-    const session = result.find(item => item.status === 'fulfilled').value;
-    assert.equal((await workspaceData(session)).user.role, 'admin');
+    await auth.auth.createUser({ email: input.email, emailVerified: true });
+    const create = (workspace, claimCode) => submitAction(new NextRequest(`${process.env.APP_ORIGIN}/api/actions/setup`, {
+      method: 'POST', headers: { origin: process.env.APP_ORIGIN },
+      body: new URLSearchParams({ ...input, workspace, code: claimCode }),
+    }), { params: Promise.resolve({ operation: 'setup' }) });
+    const setupCounts = async () => {
+      const { rows: [counts] } = await database().query(`SELECT
+        (SELECT count(*)::int FROM businesses) AS businesses,
+        (SELECT count(*)::int FROM users WHERE role='admin') AS admins,
+        (SELECT count(*)::int FROM sessions) AS sessions`);
+      return counts;
+    };
+    const emptySetup = { businesses: 0, admins: 0, sessions: 0 };
+    assert.deepEqual(await setupCounts(), emptySetup);
+    const waitAtProvider = (claim, arrival) => Promise.race([
+      arrival.promise,
+      claim.then(response => assert.fail(`Setup returned ${response.status} before reaching publisher verification.`)),
+    ]);
+    const assertSetupDeadline = async (testContext, claimCode, stubProvider) => {
+      const arrival = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      let sdkResult;
+      stubProvider(complete => {
+        // Start the virtual clock at SDK entry so database and HTTP setup use real timers.
+        testContext.mock.timers.enable({ apis: ['setTimeout'] });
+        sdkResult = release.promise.then(complete);
+        arrival.resolve();
+        return sdkResult;
+      });
+
+      let responded = false;
+      const claim = create(input.workspace, claimCode).then(response => {
+        responded = true;
+        return response;
+      });
+      try {
+        await waitAtProvider(claim, arrival);
+        testContext.mock.timers.tick(7999);
+        await nextTurn();
+        assert.equal(responded, false, 'Setup must still wait just before the SDK deadline.');
+        testContext.mock.timers.tick(1);
+        const response = await Promise.race([
+          claim,
+          nextTurn().then(() => assert.fail('Setup did not respond at the eight-second SDK deadline.')),
+        ]);
+        testContext.mock.timers.reset();
+        assert.equal(response.status, 503);
+        assert.equal(response.cookies.has(SESSION_COOKIE), false);
+        assert.deepEqual(await response.json(), {
+          error: 'Publisher verification is temporarily unavailable. Try again in a moment.',
+        });
+        assert.deepEqual(await setupCounts(), emptySetup, 'The timed-out claim must leave setup empty.');
+
+        release.resolve();
+        await sdkResult;
+        await nextTurn();
+        assert.deepEqual(await setupCounts(), emptySetup, 'A late SDK success must leave setup empty.');
+      } finally {
+        testContext.mock.timers.reset();
+        release.resolve();
+        await Promise.allSettled([claim, sdkResult]);
+      }
+    };
+
+    await t.test('setup returns 503 when Google credential acquisition reaches its deadline', async t => {
+      const managedPublisher = 'https://publisher.example.invalid/cloud/auth/first-publisher';
+      process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = managedPublisher;
+      const fetch = globalThis.fetch;
+      const fetchIdToken = t.mock.fn(async () => 'synthetic-identity-token');
+      let publisherRequests = 0;
+      t.mock.method(globalThis, 'fetch', (resource, options) => {
+        if (String(resource) !== managedPublisher) return fetch(resource, options);
+        publisherRequests++;
+        return Promise.resolve(Response.json({ email: input.email }));
+      });
+      try {
+        await assertSetupDeadline(t, credentialCode, hold => {
+          t.mock.method(GoogleAuth.prototype, 'getIdTokenClient', audience => {
+            assert.equal(audience, managedPublisher);
+            return hold(() => ({ idTokenProvider: { fetchIdToken } }));
+          });
+        });
+        assert.equal(fetchIdToken.mock.callCount(), 1, 'The credential chain must finish after release.');
+        assert.equal(publisherRequests, 0, 'Late credentials must not start a publisher lookup.');
+      } finally {
+        process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = publisher.url;
+      }
+    });
+    const verificationCode = await freshCode();
+    await t.test('setup returns 503 when revocation-aware Firebase verification reaches its deadline', async t => {
+      const tenantId = auth.environment.NEANDER_AUTH_TENANT_ID;
+      const tenantAuth = getAuth(getApp('resolve')).tenantManager().authForTenant(tenantId);
+      const verifyIdToken = tenantAuth.verifyIdToken.bind(tenantAuth);
+      await assertSetupDeadline(t, verificationCode, hold => {
+        t.mock.method(tenantAuth, 'verifyIdToken', (idToken, checkRevoked) => {
+          assert.equal(checkRevoked, true);
+          return hold(async () => {
+            const verified = await verifyIdToken(idToken, checkRevoked);
+            assert.equal(verified.email, input.email);
+            assert.equal(verified.email_verified, true);
+            assert.equal(verified.firebase.tenant, tenantId);
+            return verified;
+          });
+        });
+      });
+    });
+
+    const code = await freshCode();
+    const secondCode = await freshCode();
+    const arrivals = [Promise.withResolvers(), Promise.withResolvers()];
+    const release = Promise.withResolvers();
+    let providerRequests = 0;
+    beforePublisherReply = () => {
+      arrivals[providerRequests++]?.resolve();
+      return release.promise;
+    };
+    const claims = [];
+    try {
+      claims.push(create(input.workspace, code));
+      await waitAtProvider(claims[0], arrivals[0]);
+      const pool = database();
+      assert.equal(pool.totalCount - pool.idleCount, 0, 'Waiting publisher verification must release the application connection.');
+      const { rows: [lock] } = await pool.query(`SELECT EXISTS (SELECT 1 FROM pg_locks
+        WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+        AND classid=0 AND objid=74283201 AND objsubid=1 AND granted) AS held`);
+      assert.equal(lock.held, false, 'Waiting publisher verification must leave the bootstrap lock free.');
+      claims.push(create('second-support', secondCode));
+      await waitAtProvider(claims[1], arrivals[1]);
+    } finally {
+      release.resolve();
+      await Promise.allSettled(claims);
+    }
+    const result = await Promise.all(claims);
+    assert.deepEqual(result.map(response => response.status).sort(), [200, 409]);
+    assert.deepEqual(await setupCounts(), { businesses: 1, admins: 1, sessions: 1 });
+    const winner = result.find(response => response.status === 200);
+    const session = winner.cookies.get(SESSION_COOKIE)?.value;
+    assert.ok(session);
+    const { user: administrator } = await workspaceData(session);
+    assert.equal(administrator.role, 'admin');
     assert.equal(await firstSetupAvailable(), false);
+    assert.equal((await create('another-support', code)).status, 409);
+    assert.equal(providerRequests, 2, 'Completed setup must reject claims before contacting the publisher.');
     await mutate(session, 'contact', { name: 'Support Agent', email: 'agent@example.invalid', role: 'agent' });
     const recipient = (await directory(session)).contacts.find(person => person.role === 'agent');
     assert.equal(recipient.can_invite, true);
     await rejected(issueInvitation(undefined, { user_id: recipient.id }), 401);
     const legacy = token(), managedRecovery = token();
-    const tenant = (await workspaceData(session)).user.tenant_id;
+    const tenant = administrator.tenant_id;
     await database().query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at)
       VALUES($1,$3,$4,now()+interval '30 minutes'),($2,$3,$4,now()+interval '30 minutes')`,
     [digest(legacy),digest(managedRecovery),tenant,recipient.id]);
@@ -369,7 +612,7 @@ test('browser setup and one-use invitations keep account roles and workspace bou
     await rejected(resetPassword({ token: oldLink, password: nextPassword }), 400);
     await resetPassword({ token: currentLink, password: nextPassword });
     await rejected(resetPassword({ token: currentLink, password: nextPassword }), 400);
-    const agent = await signIn({ workspace: input.workspace, email: recipient.email, password: nextPassword });
+    const agent = await signIn({ workspace: administrator.slug, email: recipient.email, password: nextPassword });
     assert.equal((await workspaceData(agent)).user.role, 'agent');
     assert.equal((await directory(session)).contacts.find(person => person.id === recipient.id).can_invite, false);
     await rejected(issueInvitation(agent, { user_id: recipient.id }), 403);

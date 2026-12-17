@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
     "build": "pnpm db:publish:check && next build && node .neander/prepare-standalone.mjs",
-    "start": "node .next/standalone/server.js",
+    "start": "node --import ./lib/sla-startup.ts .next/standalone/server.js",
     "check": "tsc --noEmit",
     "lint": "eslint .",
     "test": "node --test tests/*.test.mjs",

@@ -8,6 +8,7 @@ import { passwordResetMail } from './mail-template.ts';
 import { managedMailAvailable } from './managed-email-api.ts';
 import { dispatchManagedRecovery, saveManagedMail } from './managed-mail-jobs.ts';
 import { sendPublisherLink, verifyPublisher } from './publisher.ts';
+import { bindComposerBrowser, composerRecoveryTime } from './composer-logout-server.ts';
 
 export type Actor = { id: string; tenant_id: string; organization_id: string | null; name: string; email: string; role: 'admin' | 'manager' | 'agent' | 'customer'; business_name: string; slug: string };
 export const INVITATION_TOKEN_PREFIX = 'invitation:';
@@ -149,8 +150,49 @@ export async function signIn(input: Record<string, unknown>, source?: string) {
     throw error;
   }
 }
-export async function signOut(session: string | undefined) {
-  if (session) await transaction(client => client.query('UPDATE sessions SET revoked_at=now() WHERE token_hash=$1', [digest(session)]));
+export async function signOut(session: string | undefined, browser?: string, pageActor?: unknown, pageBrowser?: string) {
+  if (!session && !browser && !pageBrowser) return null;
+  return transaction(async client => {
+    // A pre-deployment session may reach the logout form before its first
+    // recovery check. Only a still-authenticated session can enroll here.
+    if (session && pageActor !== undefined) await bindComposerBrowser(client, session, browser ?? pageBrowser);
+    const result = session ? await client.query<{ user_id: string; composer_browser_token: string | null }>(
+      'UPDATE sessions SET revoked_at=now() WHERE token_hash=$1 RETURNING user_id, composer_browser_token', [digest(session)],
+    ) : undefined;
+    const revoked = result?.rows[0];
+    const currentBinding = revoked?.composer_browser_token ?? browser ?? pageBrowser;
+    const displayedBinding = pageBrowser ?? currentBinding;
+    const scopes = new Map<string, Set<string>>();
+    if (revoked && currentBinding) scopes.set(currentBinding, new Set([revoked.user_id]));
+    if (displayedBinding && typeof pageActor === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(pageActor)) {
+      const actors = scopes.get(displayedBinding) ?? new Set<string>();
+      actors.add(pageActor.toLowerCase());
+      scopes.set(displayedBinding, actors);
+    }
+    const notices: Array<{ browser: string; generations: Record<string, number> }> = [];
+    // Existing registrations attest both the binding and accounts previously
+    // authenticated in it. Only these registrations can be invalidated.
+    for (const binding of [...scopes.keys()].sort()) {
+      const generations: Record<string, number> = {};
+      for (const actorId of [...(scopes.get(binding) ?? [])].sort()) {
+        const { rows: [row] } = await client.query<{ generation: number }>(
+          'UPDATE composer_logouts SET generation=generation+1 WHERE browser_hash=$1 AND actor_id=$2 RETURNING generation',
+          [digest(binding), actorId],
+        );
+        if (row) generations[actorId] = row.generation;
+      }
+      if (Object.keys(generations).length) notices.push({ browser: binding, generations });
+    }
+    // A verified session token can identify the legacy account even if its
+    // session expired before browser registration existed.
+    const legacyActors = [...new Set([
+      ...notices.flatMap(notice => Object.keys(notice.generations)),
+      ...(revoked ? [revoked.user_id] : []),
+    ])];
+    return legacyActors.length
+      ? { browser: notices.length ? currentBinding : undefined, notices, legacyActors, signedOutAt: await composerRecoveryTime(client) }
+      : null;
+  });
 }
 export function mailConfigured() {
   const historicalFixture = process.env.RESOLVE_ISOLATED_TEST === '1' && process.env.RESEND_API_KEY && process.env.EMAIL_FROM;
@@ -221,14 +263,19 @@ async function redeemRecovery(secret: string, newPassword: string) {
     await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [tenant, user]);
   });
 }
+const bootstrapClosed = () => new AppError('Bootstrap is disabled because this database already contains a business. Existing accounts are preserved.', 409);
+
 export async function bootstrap(input: Record<string, unknown>, confirmPublisher?: (address: string) => Promise<void>) {
   const slug = workspace(input.workspace), name = text(input.business, 'Business name'), address = email(input.email), person = text(input.name, 'Your name');
   const hashed = await hashPassword(password(input.password));
+  if (confirmPublisher) {
+    if (!await firstSetupAvailable()) throw bootstrapClosed();
+    await confirmPublisher(address);
+  }
   return transaction(async client => {
     await client.query('SELECT pg_advisory_xact_lock(74283201)');
     const existing = await client.query('SELECT id FROM businesses LIMIT 1');
-    if (existing.rowCount) throw new AppError('Bootstrap is disabled because this database already contains a business. Existing accounts are preserved.', 409);
-    if (confirmPublisher) await confirmPublisher(address);
+    if (existing.rowCount) throw bootstrapClosed();
     const tenant = randomUUID();
     await client.query('INSERT INTO businesses(id,slug,name) VALUES($1,$2,$3)', [tenant, slug, name]);
     const user = randomUUID();

@@ -63,6 +63,126 @@ assert.equal(ready.headers.has('set-cookie'), false);
 const password = `Resolve-${randomUUID()}`;
 const workspace = 'resolve-staging';
 const action = (name, form = {}, options = {}) => app(`/api/actions/${name}`, { method: 'POST', form, ...options });
+const escalationPolicy = {
+  priority: '*', response_minutes: '1', resolution_minutes: '2',
+  timezone: 'UTC', weekly: JSON.stringify(Array.from({ length: 7 }, () => [[0, 1440]])),
+  holidays: '[]', enabled: 'yes', escalation_priority: 'urgent',
+};
+
+function formFields(html, names) {
+  const inputs = html.match(/<input\b[^>]*>/g) ?? [];
+  return Object.fromEntries(names.map(name => {
+    const input = inputs.find(tag => tag.includes(`name="${name}"`));
+    const value = input?.match(/\bvalue="([^"]+)"/)?.[1];
+    assert.ok(value, `The staff form includes ${name}`);
+    return [name, value];
+  }));
+}
+
+async function verifyServiceHandoff(path, subject, customerCookie) {
+  await action('group', { name: 'Fictional intake group' });
+  await action('group', { name: 'Fictional specialist group' });
+  const settingsPage = await (await app('/manage/service-check')).text();
+  const intake = settingsPage.match(/value="([a-f0-9-]{36})"[^>]*>Fictional intake group<\/option>/)?.[1];
+  const specialist = settingsPage.match(/value="([a-f0-9-]{36})"[^>]*>Fictional specialist group<\/option>/)?.[1];
+  assert.ok(intake && specialist, 'Staff settings offer both fictional support groups');
+  const label = 'Fictional equipment progress';
+  const policyName = 'Fictional specialist SLA';
+  await action('service-check-settings', { label, specialist_group_id: specialist });
+  await action('sla-policy', { ...escalationPolicy, name: policyName, group_id: specialist });
+
+  const ticket = async () => (await app(path)).text();
+  const fields = html => {
+    const section = html.match(/<section[^>]*aria-label="Staff service check"[^>]*>[\s\S]*?<\/section>/)?.[0];
+    assert.ok(section, 'The staff ticket renders its service check panel');
+    return formFields(section, ['ticket_id', 'actor_id', 'version', 'settings_revision', 'submission_id']);
+  };
+  const inGroup = async group => (await (await app(`/?queue=all&group=${group}`)).text()).includes(`href="${path}"`);
+  const initial = fields(await ticket());
+  await action('assign', {
+    ticket_id: initial.ticket_id, actor_id: initial.actor_id, version: initial.version, group_id: intake, priority: 'normal',
+  });
+  await action('service-check', { ...fields(await ticket()), outcome: 'passed' });
+  assert.ok((await ticket()).includes('Progress: Passed'), 'Passed persists on the original ticket');
+  assert.equal(await inGroup(intake), true, 'Passed leaves the ticket in the intake group');
+  assert.equal(await inGroup(specialist), false, 'Passed does not route the ticket to specialists');
+
+  const failure = { ...fields(await ticket()), outcome: 'failed' };
+  // Discard the first response and replay the same submission as a client would after losing it.
+  await (await action('service-check', failure)).body.cancel();
+  const repeated = await (await action('service-check', failure)).json();
+  assert.equal(repeated.redirect, path, 'Failed replay acknowledges the original ticket');
+  assert.equal(await inGroup(intake), false, 'Failed removes the original ticket from intake');
+  assert.equal(await inGroup(specialist), true, 'Failed routes the original ticket to the specialist group');
+  const staffPage = await ticket();
+  const note = 'Service check failed. Handed off to the specialist group.';
+  assert.ok(staffPage.includes('Progress: Failed'), 'Failed persists on the original ticket');
+  assert.ok(staffPage.includes(policyName), 'Staff ticket shows the specialist SLA policy');
+  assert.equal((staffPage.match(/<article\b[^>]*class="message private-note"[^>]*>[\s\S]*?<\/article>/g) ?? [])
+    .filter(article => article.includes(note)).length, 1, 'Failed replay leaves exactly one private handoff note');
+  const customerOptions = { headers: { Cookie: customerCookie } };
+  const customerInbox = await (await app('/?queue=all', customerOptions)).text();
+  const customerPage = await (await app(path, customerOptions)).text();
+  assert.ok(customerInbox.includes(`href="${path}"`), 'Customer inbox still links to the original ticket after handoff');
+  assert.ok(customerPage.includes(subject), 'Customer can still read the original ticket after handoff');
+  assert.ok(customerPage.includes('First human response:'), 'Customer still sees public SLA timing');
+  for (const [page, html] of [['inbox', customerInbox], ['ticket', customerPage]]) {
+    for (const internal of ['Fictional intake group', 'Fictional specialist group', intake, specialist, policyName, label, note]) {
+      assert.ok(!html.includes(internal), `Customer ${page} excludes ${internal}`);
+    }
+  }
+  console.info('PASS: hosted service check moved the original ticket once, kept it visible to the customer with SLA timing, and kept routing labels, progress, and the private handoff staff-only.');
+}
+
+async function verifyRequesterHistory(customerCookie) {
+  const email = 'fictional-history-agent@example.invalid';
+  const password = `Resolve-${randomUUID()}`;
+  const login = { workspace, email, password };
+  await action('contact', { name: 'Fictional history agent', email, role: 'agent', password });
+  const agentCookie = session(await action('login', login, { anonymous: true }));
+  const agentHeaders = { Cookie: agentCookie };
+  const { composer_actor_id: agentId } = formFields(await (await app('/', { headers: agentHeaders })).text(), ['composer_actor_id']);
+
+  const subjects = ['Fictional purchase conversation', 'Fictional refund conversation', 'Fictional restricted conversation'];
+  const create = async subject => {
+    const response = await action('create-ticket', { subject, body: 'Fictional purchase dispute' }, { headers: { Cookie: customerCookie } });
+    const { redirect } = await response.json();
+    assert.match(redirect, /^\/tickets\/[a-f0-9-]{36}$/);
+    return redirect;
+  };
+  const first = await create(subjects[0]);
+  const shared = await create(subjects[1]);
+  const restricted = await create(subjects[2]);
+  const current = await create('Fictional duplicate purchase dispute');
+  const note = 'Fictional staff-only refund note';
+  const fields = formFields(await (await app(shared)).text(), ['ticket_id', 'actor_id', 'version']);
+  await action('note', { ...fields, body: note, submission_id: randomUUID() });
+  for (const path of [first, shared, current]) {
+    await action('ticket-grant', { ticket_id: path.split('/').at(-1), kind: 'user', target_id: agentId });
+  }
+  const readHistory = async () => {
+    const html = await (await app(current, { headers: agentHeaders })).text();
+    const panel = html.match(/<section\b[^>]*aria-labelledby="requester-history-heading"[^>]*>[\s\S]*?<\/section>/)?.[0];
+    assert.ok(panel, 'Agent ticket renders requester history');
+    const links = [...panel.matchAll(/<a\b[^>]*href="([^"]+)"/g)].map(match => match[1]);
+    assert.deepEqual(links, [shared, first], 'History contains exactly the authorized prior conversations');
+    for (const hidden of [restricted, subjects[2], note]) assert.ok(!html.includes(hidden), 'Agent ticket excludes restricted history and private note text');
+    return links;
+  };
+  const links = await readHistory();
+  for (const [path, subject] of [[links[0], subjects[1]], [links[1], subjects[0]]]) {
+    const html = await (await app(path, { headers: agentHeaders })).text();
+    assert.ok(html.includes(subject), 'History link opens its conversation');
+    if (path === shared) assert.ok(html.includes(note), 'Private note is present on its own authorized conversation');
+  }
+  assert.deepEqual(await readHistory(), links, 'Authorized links persist after reloading the original ticket');
+  await app(restricted, { status: 404, headers: agentHeaders });
+  const customerPage = await (await app(current, { headers: { Cookie: customerCookie } })).text();
+  assert.ok(!customerPage.includes('requester-history-heading'), 'Requester history is staff-only');
+  await action('logout', {}, { headers: agentHeaders });
+  console.info('PASS: hosted requester history shows exactly two authorized links after reload, opens both conversations, and omits the restricted conversation and private note.');
+}
+
 const seen = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
 await action('setup-link', { email: inbox });
 const deadline = Date.now() + 150_000;
@@ -100,22 +220,21 @@ try {
   const customerEmail = 'fictional-resolve-customer@example.invalid';
   const customerPassword = `Resolve-${randomUUID()}`;
   await action('contact', { name: 'Fictional Resolve customer', email: customerEmail, role: 'customer', password: customerPassword });
-  await action('sla-policy', {
-    name: 'Fictional staging service target', priority: '*', response_minutes: '1', resolution_minutes: '2',
-    timezone: 'UTC', weekly: JSON.stringify(Array.from({length:7}, () => [[0,1440]])),
-    holidays: '[]', enabled: 'yes', escalation_priority: 'urgent',
-  });
+  await action('sla-policy', { ...escalationPolicy, name: 'Fictional staging service target' });
   const customer = session(await action('login', { workspace, email: customerEmail, password: customerPassword }, { anonymous: true }));
   cookie = customer;
   const subject = `Fictional service request ${randomUUID()}`;
   const created = await (await action('create-ticket', { subject, body: 'Fictional equipment report' })).json();
   assert.match(created.redirect, /^\/tickets\/[a-f0-9-]{36}$/);
   ticketId = created.redirect.split('/').at(-1);
-  await action('logout');
-
   cookie = adminCookie;
   const saved = await (await app(created.redirect)).text();
   assert.ok(saved.includes(subject), 'Staff can read the stored customer ticket');
+  await verifyServiceHandoff(created.redirect, subject, customer);
+  await verifyRequesterHistory(customer);
+  cookie = customer;
+  await action('logout');
+  cookie = adminCookie;
   const schedule = await (await action('enable-schedule')).json();
   assert.match(schedule.message, /scheduled sla checks enabled/i);
   await action('recover', { workspace, email: inbox }, { anonymous: true });

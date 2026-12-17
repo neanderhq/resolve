@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import Link from 'next/link';
+import { cookies } from 'next/headers';
+import { COMPOSER_BROWSER_COOKIE, composerBrowserToken } from '../../../lib/composer-logout-server.ts';
 import { notFound, redirect } from 'next/navigation';
 import { ticketData } from '../../../lib/resolve.ts';
 import { TicketGrants } from '../../ticket-grants';
@@ -27,13 +29,14 @@ const managedReceiptLabel: Record<string, string> = {
 
 export default async function TicketPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params, session = await sessionToken();
-  const data = await ticketData(session, id).catch(error => { if (error instanceof AppError && error.status === 401) redirect(`/login?session=ended&return_to=${encodeURIComponent(`/tickets/${id}`)}`); if (error instanceof AppError && [400, 404].includes(error.status)) notFound(); return handlePageError(error); });
-  const { user, ticket, messages, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices } = data;
+  const browser = composerBrowserToken((await cookies()).get(COMPOSER_BROWSER_COOKIE)?.value);
+  const data = await ticketData(session, id, browser ?? null).catch(error => { if (error instanceof AppError && error.status === 401) redirect(`/login?session=ended&return_to=${encodeURIComponent(`/tickets/${id}`)}`); if (error instanceof AppError && [400, 404].includes(error.status)) notFound(); return handlePageError(error); });
+  const { user, ticket, composerBrowser, composerGeneration, composerOpenedAt, messages, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices } = data;
   const writable = !ticket.merged_into;
   const staff = user.role !== 'customer', people = canAssign ? { groups: user.role === 'admin' ? groups : groups.filter(group => group.id === ticket.group_id), contacts: assignees } : null;
   const fields = <><input type="hidden" name="ticket_id" value={ticket.id} /><input type="hidden" name="actor_id" value={user.id} /><input type="hidden" name="version" value={ticket.version} /></>;
   const completed = ['resolved', 'closed'].includes(ticket.status);
-  return <Shell user={user}>
+  return <Shell user={user} composerBrowser={composerBrowser}>
     <Link className="back-link" href="/">← Back to inbox</Link>
     {user.role === 'admin' && <p><Link href="/intake">Review isolated email triage</Link></p>}
     <div className="page-heading"><div><p className="eyebrow">Conversation #{ticket.number}</p><h1>{ticket.subject}</h1><p className="muted">{ticket.requester} · {ticket.organization || 'Individual contact'} · Created <DateLabel date={ticket.created_at} /></p></div><Status status={ticket.status} /></div>
@@ -46,12 +49,37 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
       {ticket.followup_of && <p className="notice">This is a linked follow-up. Links do not grant access to the previous conversation.</p>}
       <div className="panel messages">{messages.map(message => <article id={`message-${message.id}`} key={message.id} className={`message ${message.private ? 'private-note' : ''}`}><header><span className="avatar">{message.author.slice(0, 1)}</span><div><strong>{message.author}</strong><small>{message.private ? 'Private note · staff only' : message.role === 'customer' ? 'Customer · public reply' : 'Staff · public reply'}</small></div><DateLabel date={message.created_at} /></header>{message.ticket_id !== ticket.id && <p className="muted">Preserved from a merged conversation. <Link href={`/tickets/${message.ticket_id}`}>View original</Link></p>}<p>{message.body}</p>{files.filter(file => file.message_id === message.id).map(file => <p key={file.id}><a href={`/api/files/${file.id}`}>Download {file.filename}</a></p>)}{writable && message.ticket_id === ticket.id && message.author_id === user.id && ticket.status !== 'closed' && <FileUpload ticket={ticket.id} message={message.id} id={randomUUID()} />}</article>)}</div>
       {writable && <div className="panel reply-panel"><h2>Keep the conversation moving.</h2><p className="muted">Replies appear in Resolve. With managed email and scheduled automation enabled, Resolve queues staff replies for email. Provider acceptance does not confirm inbox delivery. Files stay in Resolve behind sign-in. Late requester replies create an unshared triage follow-up.</p>
-        <TicketComposer ticketId={ticket.id} actorId={user.id} version={ticket.version} kind="reply" draft={drafts.find(draft => draft.kind === 'reply')} submissionId={randomUUID()} canned={canned} mentionChoices={mentionChoices} />
-        {staff && ticket.status !== 'closed' && <details><summary>Add a private note</summary><TicketComposer ticketId={ticket.id} actorId={user.id} version={ticket.version} kind="note" draft={drafts.find(draft => draft.kind === 'note')} submissionId={randomUUID()} canned={canned} mentionChoices={mentionChoices} /></details>}
+        <TicketComposer key={user.id + ticket.id + ":reply"} ticketId={ticket.id} actorId={user.id} browser={composerBrowser} logoutGeneration={composerGeneration} openedAt={composerOpenedAt} version={ticket.version} kind="reply" draft={drafts.find(draft => draft.kind === 'reply')} submissionId={randomUUID()} canned={canned} mentionChoices={mentionChoices} />
+        {staff && ticket.status !== 'closed' && <details><summary>Add a private note</summary><TicketComposer key={user.id + ticket.id + ":note"} ticketId={ticket.id} actorId={user.id} browser={composerBrowser} logoutGeneration={composerGeneration} openedAt={composerOpenedAt} version={ticket.version} kind="note" draft={drafts.find(draft => draft.kind === 'note')} submissionId={randomUUID()} canned={canned} mentionChoices={mentionChoices} /></details>}
       </div>}
-      {!writable && <><TicketComposer ticketId={ticket.id} actorId={user.id} version={ticket.version} kind="reply" submissionId={randomUUID()} recoveryOnly />{staff && <TicketComposer ticketId={ticket.id} actorId={user.id} version={ticket.version} kind="note" submissionId={randomUUID()} recoveryOnly />}</>}
+      {!writable && <><TicketComposer key={user.id + ticket.id + ":reply"} ticketId={ticket.id} actorId={user.id} browser={composerBrowser} logoutGeneration={composerGeneration} openedAt={composerOpenedAt} version={ticket.version} kind="reply" submissionId={randomUUID()} recoveryOnly />{staff && <TicketComposer key={user.id + ticket.id + ":note"} ticketId={ticket.id} actorId={user.id} browser={composerBrowser} logoutGeneration={composerGeneration} openedAt={composerOpenedAt} version={ticket.version} kind="note" submissionId={randomUUID()} recoveryOnly />}</>}
     </section><aside className="ticket-details" aria-label="Ticket details">
       <TicketSla state={data.sla} admin={user.role === 'admin'} />
+      {staff && <section className="panel" aria-labelledby="requester-history-heading">
+        <h2 id="requester-history-heading">Requester history</h2>
+        {data.requesterHistory.length ? <ul className="space-y-3 [overflow-wrap:anywhere]">
+          {data.requesterHistory.map(prior => <li key={prior.id}>
+            <Link className="underline" href={`/tickets/${prior.id}`}>#{prior.number} {prior.subject}</Link>
+            <div><Status status={prior.status} /></div>
+          </li>)}
+        </ul> : <p className="muted">No accessible prior conversations.</p>}
+      </section>}
+      {data.serviceCheck && <section className="panel" aria-label="Staff service check">
+        <h2>{data.serviceCheck.label}</h2>
+        <p>{`Progress: ${data.serviceCheck.outcome === 'passed' ? 'Passed' : data.serviceCheck.outcome === 'failed' ? 'Failed' : 'Not recorded'}`}</p>
+        {data.serviceCheck.revision && <ActionForm operation="service-check">
+          <p className="muted">The first Failed result sends this ticket to the specialist group and adds a private note.</p>
+          {fields}
+          <input type="hidden" name="settings_revision" value={data.serviceCheck.revision} />
+          <input type="hidden" name="submission_id" value={randomUUID()} />
+          <label>Record outcome<select name="outcome" defaultValue="" required>
+            <option value="" disabled>Choose an outcome</option>
+            <option value="passed">Passed</option>
+            <option value="failed">Failed</option>
+          </select></label>
+          <button className="secondary">Save outcome</button>
+        </ActionForm>}
+      </section>}
       {staff && data.automation.length > 0 && <section className="panel"><h2>Automation activity</h2>{data.automation.map(action => <p key={action.id}>{action.detail} · <DateLabel date={action.created_at} /></p>)}</section>}
       {user.role === 'admin' && writable && <section className="panel"><h2>Support tier</h2><ActionForm operation="sla-tier">{fields}<label>Tier<input name="support_tier" maxLength={80} defaultValue={ticket.support_tier} /></label><button className="secondary">Save support tier</button></ActionForm></section>}
       <div className="panel"><h2>Classification</h2><p>Intake: {ticket.channel.replaceAll('_', '-')}</p>{staff && writable ? <ActionForm operation="classify">{fields}<TicketClassification category={ticket.category} product={ticket.product} tags={ticket.tags} /><button className="secondary">Save classification</button></ActionForm> : <p>{[ticket.category, ticket.product, ...ticket.tags.map(tag => `#${tag}`)].filter(Boolean).join(' · ') || 'Not classified yet'}</p>}</div>
