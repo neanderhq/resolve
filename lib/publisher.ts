@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { GoogleAuth } from "google-auth-library";
 import { applicationDefault, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
@@ -22,6 +23,7 @@ function managedAuth() {
 }
 
 const google = new GoogleAuth();
+const requireRuntime = createRequire("/run/secrets/package.json");
 const providerTimeout = 8000;
 
 function unavailable() {
@@ -48,10 +50,20 @@ async function firstPublisherEmail() {
       url.username || url.password || url.search || url.hash) throw unavailable();
   let response: Response;
   try {
-    const token = local ? undefined : await withProviderDeadline(google.getIdTokenClient(url.href)
-      .then(client => client.idTokenProvider.fetchIdToken(url.href)));
-    response = await fetch(url, { method: "POST", headers: token ? { authorization: `Bearer ${token}` } : undefined,
-      redirect: "error", cache: "no-store", signal: AbortSignal.timeout(providerTimeout) });
+    if (process.env.NEANDER_AUTH_CREDENTIAL_MODE === "app-pass") {
+      if (url.protocol !== "https:" || url.origin !== process.env.NEANDER_PUBLISHED_RUNTIME_URL) {
+        throw unavailable();
+      }
+      const { requestFirstPublisher } = requireRuntime("./publisher.cjs") as {
+        requestFirstPublisher: () => Promise<Response>;
+      };
+      response = await withProviderDeadline(requestFirstPublisher());
+    } else {
+      const token = local ? undefined : await withProviderDeadline(google.getIdTokenClient(url.href)
+        .then(client => client.idTokenProvider.fetchIdToken(url.href)));
+      response = await fetch(url, { method: "POST", headers: token ? { authorization: `Bearer ${token}` } : undefined,
+        redirect: "error", cache: "no-store", signal: AbortSignal.timeout(providerTimeout) });
+    }
   } catch { throw unavailable(); }
   if (response.status === 409) throw new AppError("The original publisher needs to verify their account in Neander.", 409);
   if (!response.ok) throw unavailable();
