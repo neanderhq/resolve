@@ -41,16 +41,23 @@ async function withProviderDeadline<T>(request: Promise<T>): Promise<T> {
   finally { clearTimeout(timer); }
 }
 
+const credentialModes = new Set(["google-id-token", "app-pass"]);
+
 async function firstPublisherEmail() {
   const address = process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
   if (!address) throw new AppError("Publish in Neander before setting up Resolve.", 503);
+  // Absent means the legacy binding. Reject anything else Neander did not define
+  // before any credential is requested, so an unknown mode never falls back.
+  const mode = process.env.NEANDER_AUTH_CREDENTIAL_MODE;
+  if (mode !== undefined && !credentialModes.has(mode)) throw unavailable();
   const url = URL.parse(address);
-  const local = url?.protocol === "http:" && url.hostname === "127.0.0.1" && Boolean(managedAuth().emulator);
+  const local = mode === undefined && url?.protocol === "http:" && url.hostname === "127.0.0.1"
+    && Boolean(managedAuth().emulator);
   if (!url || (!local && url.protocol !== "https:") || url.pathname !== "/cloud/auth/first-publisher" ||
       url.username || url.password || url.search || url.hash) throw unavailable();
   let response: Response;
   try {
-    if (process.env.NEANDER_AUTH_CREDENTIAL_MODE === "app-pass") {
+    if (mode === "app-pass") {
       const runtime = URL.parse(process.env.NEANDER_PUBLISHED_RUNTIME_URL ?? "");
       if (url.protocol !== "https:" || runtime?.href !== `${url.origin}/`) {
         throw unavailable();
@@ -68,9 +75,10 @@ async function firstPublisherEmail() {
   } catch { throw unavailable(); }
   if (response.status === 409) throw new AppError("The original publisher needs to verify their account in Neander.", 409);
   if (!response.ok) throw unavailable();
-  const body = await response.json().catch(() => null);
-  if (typeof body?.email !== "string") throw unavailable();
-  return body.email as string;
+  const body: unknown = await response.json().catch(() => null);
+  if (typeof body !== "object" || body === null || !("email" in body)
+    || typeof body.email !== "string" || !body.email.trim()) throw unavailable();
+  return body.email;
 }
 
 async function providerRequest(action: string, body: Record<string, unknown>) {
