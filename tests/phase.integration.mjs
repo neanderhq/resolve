@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { setImmediate as nextTurn, setTimeout } from 'node:timers/promises';
 import { getApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { GoogleAuth } from 'google-auth-library';
+import Module from 'node:module';
 import { NextRequest } from 'next/server.js';
 import { POST as submitAction } from '../app/api/actions/[operation]/route.ts';
 import { migrate } from '../scripts/migrate.mjs';
@@ -514,28 +514,27 @@ test('browser setup and one-use invitations keep account roles and workspace bou
       }
     };
 
-    await t.test('setup returns 503 when Google credential acquisition reaches its deadline', async t => {
-      const managedPublisher = 'https://publisher.example.invalid/cloud/auth/first-publisher';
-      process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = managedPublisher;
-      const fetch = globalThis.fetch;
-      const fetchIdToken = t.mock.fn(async () => 'synthetic-identity-token');
-      let publisherRequests = 0;
-      t.mock.method(globalThis, 'fetch', (resource, options) => {
-        if (String(resource) !== managedPublisher) return fetch(resource, options);
-        publisherRequests++;
-        return Promise.resolve(Response.json({ email: input.email }));
-      });
+    await t.test('setup returns 503 when the mounted publisher adapter reaches its deadline', async t => {
+      const runtime = 'https://publisher.example.invalid';
+      process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = runtime + '/cloud/auth/first-publisher';
+      process.env.NEANDER_AUTH_CREDENTIAL_MODE = 'app-pass';
+      process.env.NEANDER_PUBLISHED_RUNTIME_URL = runtime;
+      const originalRequire = Module.prototype.require;
+      let adapterCalls = 0;
       try {
         await assertSetupDeadline(t, credentialCode, hold => {
-          t.mock.method(GoogleAuth.prototype, 'getIdTokenClient', audience => {
-            assert.equal(audience, managedPublisher);
-            return hold(() => ({ idTokenProvider: { fetchIdToken } }));
+          t.mock.method(Module.prototype, 'require', function(name) {
+            if (this.filename === '/run/secrets/package.json' && name === './publisher.cjs') {
+              return {requestFirstPublisher: () => { adapterCalls++; return hold(() => Response.json({email: input.email})); }};
+            }
+            return originalRequire.call(this, name);
           });
         });
-        assert.equal(fetchIdToken.mock.callCount(), 1, 'The credential chain must finish after release.');
-        assert.equal(publisherRequests, 0, 'Late credentials must not start a publisher lookup.');
+        assert.equal(adapterCalls, 1);
       } finally {
         process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = publisher.url;
+        delete process.env.NEANDER_AUTH_CREDENTIAL_MODE;
+        delete process.env.NEANDER_PUBLISHED_RUNTIME_URL;
       }
     });
     const verificationCode = await freshCode();
