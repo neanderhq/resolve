@@ -21,6 +21,19 @@ else:
 package = json.loads((ROOT / 'package.json').read_text())
 require(package['name'] == 'resolve' and package['license'] == 'MIT', 'Keep Resolve identity and MIT license')
 require(not set(package['scripts']).intersection(['preinstall', 'install', 'postinstall', 'prepare']), 'Review lifecycle hooks before execution')
+compose = yaml.safe_load((ROOT / '.neander/compose.yaml').read_text())
+bindings = compose['x-neander']['environment']
+publisher_services = {entry['service'] for entry in bindings if entry['name'] == 'NEANDER_AUTH_FIRST_PUBLISHER_URL'}
+credential_mode_services = {
+    entry['service'] for entry in bindings
+    if entry['name'] == 'NEANDER_AUTH_CREDENTIAL_MODE'
+    and entry.get('source') == 'provisioned'
+    and entry.get('provider') == 'IdentityPlatform'
+    and entry.get('required') is False
+}
+require('web' in publisher_services, 'Declare NEANDER_AUTH_FIRST_PUBLISHER_URL for web')
+missing_modes = ', '.join(sorted(publisher_services - credential_mode_services))
+require(not missing_modes, f'{missing_modes}: declare NEANDER_AUTH_CREDENTIAL_MODE as optional and provisioned by IdentityPlatform')
 for filename in (ROOT / '.github/workflows').glob('*.yml'):
     raw = filename.read_text()
     data = yaml.load(raw, Loader=yaml.BaseLoader)
