@@ -21,6 +21,10 @@ else:
 package = json.loads((ROOT / 'package.json').read_text())
 require(package['name'] == 'resolve' and package['license'] == 'MIT', 'Keep Resolve identity and MIT license')
 require(not set(package['scripts']).intersection(['preinstall', 'install', 'postinstall', 'prepare']), 'Review lifecycle hooks before execution')
+template = yaml.safe_load((ROOT / '.neander/template.yaml').read_text())
+gallery = [template['thumbnail'], *template['screenshots']]
+require(gallery == [f'.neander/screenshots/{name}.png' for name in ('cover', 'setup', 'conversation', 'knowledge', 'reports')],
+        'Keep the Resolve gallery cover and editorial order')
 for filename in (ROOT / '.github/workflows').glob('*.yml'):
     raw = filename.read_text()
     data = yaml.load(raw, Loader=yaml.BaseLoader)
