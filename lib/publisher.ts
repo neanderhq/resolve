@@ -1,7 +1,7 @@
-import { GoogleAuth } from "google-auth-library";
+import { isAbsolute } from "node:path";
 import { applicationDefault, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
-import { AppError } from "./security.ts";
+import { AppError, email as normalizeEmail } from "./security.ts";
 
 function managedAuth() {
   const projectId = process.env.NEANDER_AUTH_PROJECT_ID;
@@ -21,7 +21,8 @@ function managedAuth() {
   return { emulator, tenantId, auth, apiKey, root };
 }
 
-const google = new GoogleAuth();
+// The platform mounts these modules outside the standalone application bundle.
+const requireRuntime = process.getBuiltinModule("node:module")!.createRequire("/run/secrets/package.json");
 const providerTimeout = 8000;
 
 function unavailable() {
@@ -41,23 +42,51 @@ async function withProviderDeadline<T>(request: Promise<T>): Promise<T> {
 
 async function firstPublisherEmail() {
   const address = process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
-  if (!address) throw new AppError("Publish in Neander before setting up Resolve.", 503);
+  if (!address) {
+    const helper = process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
+    if (!helper) throw new AppError("Publish or open a managed Preview in Neander before setting up Resolve.", 503);
+    if (!isAbsolute(helper)) throw unavailable();
+    let owner: unknown;
+    try {
+      const { requestPreviewOwner } = requireRuntime(helper) as { requestPreviewOwner: () => Promise<string | null> };
+      owner = await withProviderDeadline(requestPreviewOwner());
+    } catch { throw unavailable(); }
+    if (owner === null) throw new AppError("Only the project owner can set up Resolve in Preview.", 403);
+    return publisherEmail(owner);
+  }
+
+  const mode = process.env.NEANDER_AUTH_CREDENTIAL_MODE;
   const url = URL.parse(address);
-  const local = url?.protocol === "http:" && url.hostname === "127.0.0.1" && Boolean(managedAuth().emulator);
-  if (!url || (!local && url.protocol !== "https:") || url.pathname !== "/cloud/auth/first-publisher" ||
+  const local = mode === undefined && url?.protocol === "http:" && url.hostname === "127.0.0.1"
+    && Boolean(managedAuth().emulator);
+  if (!url || url.pathname !== "/cloud/auth/first-publisher" ||
       url.username || url.password || url.search || url.hash) throw unavailable();
+  if (!local) {
+    const runtime = URL.parse(process.env.NEANDER_PUBLISHED_RUNTIME_URL ?? "");
+    if (mode !== "app-pass" || url.protocol !== "https:" || runtime?.href !== `${url.origin}/`) throw unavailable();
+  }
+
   let response: Response;
   try {
-    const token = local ? undefined : await withProviderDeadline(google.getIdTokenClient(url.href)
-      .then(client => client.idTokenProvider.fetchIdToken(url.href)));
-    response = await fetch(url, { method: "POST", headers: token ? { authorization: `Bearer ${token}` } : undefined,
-      redirect: "error", cache: "no-store", signal: AbortSignal.timeout(providerTimeout) });
+    if (local) {
+      response = await fetch(url, { method: "POST", redirect: "error", cache: "no-store",
+        signal: AbortSignal.timeout(providerTimeout) });
+    } else {
+      const { requestFirstPublisher } = requireRuntime("./publisher.cjs") as {
+        requestFirstPublisher: () => Promise<Response>;
+      };
+      response = await withProviderDeadline(requestFirstPublisher());
+    }
   } catch { throw unavailable(); }
   if (response.status === 409) throw new AppError("The original publisher needs to verify their account in Neander.", 409);
   if (!response.ok) throw unavailable();
   const body = await response.json().catch(() => null);
-  if (typeof body?.email !== "string") throw unavailable();
-  return body.email as string;
+  return publisherEmail(body?.email);
+}
+
+function publisherEmail(value: unknown) {
+  try { return normalizeEmail(value); }
+  catch { throw unavailable(); }
 }
 
 async function providerRequest(action: string, body: Record<string, unknown>) {

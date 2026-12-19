@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync,spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { randomUUID,randomBytes } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
@@ -20,8 +22,12 @@ import project from '../project.json' with { type:'json' };
 const image=process.env.NEANDER_TEMPLATE_IMAGE||'neander-app-starter:ci';
 const name='resolve-check-'+randomUUID(),port=await freePort(),origin=`http://127.0.0.1:${port}`;
 const network=name+'-net',db=name+'-db',password=randomBytes(24).toString('hex');
+const publisherDirectory=mkdtempSync(join(tmpdir(),'resolve-publisher-'));
+const publisherAdapter=join(publisherDirectory,'publisher.cjs');
+const publisherOrigin='https://runtime.example.invalid';
 let browser;
 try {
+  writeFileSync(publisherAdapter,'exports.requestFirstPublisher = async () => new Response(null, { status: 409 });\n',{mode:0o644});
   execFileSync('docker',['network','create',network],{stdio:'pipe'});
   execFileSync('docker',['run','--detach','--name',db,'--network',network,'-e',`POSTGRES_PASSWORD=${password}`,'-e','POSTGRES_DB=resolve_synthetic','--publish','127.0.0.1::5432','postgres:17-alpine'],{stdio:'pipe'});
   let ready=false;
@@ -35,7 +41,12 @@ try {
   process.env.RESOLVE_ISOLATED_TEST='1';
   await migrate();
   await closeDatabase();
-  execFileSync('docker',['run','--detach','--name',name,'--network',network,'-e',`DATABASE_URL=postgres://postgres:${password}@${db}:5432/resolve_synthetic`,'-e',`APP_ORIGIN=${origin}`,'--publish',`127.0.0.1:${port}:8080`,image],{stdio:'pipe'});
+  execFileSync('docker',['run','--detach','--name',name,'--network',network,
+    '-e',`DATABASE_URL=postgres://postgres:${password}@${db}:5432/resolve_synthetic`,'-e',`APP_ORIGIN=${origin}`,
+    '-e','NEANDER_AUTH_CREDENTIAL_MODE=app-pass','-e',`NEANDER_PUBLISHED_RUNTIME_URL=${publisherOrigin}`,
+    '-e',`NEANDER_AUTH_FIRST_PUBLISHER_URL=${publisherOrigin}/cloud/auth/first-publisher`,
+    '--mount',`type=bind,source=${publisherAdapter},target=/run/secrets/publisher.cjs,readonly`,
+    '--publish',`127.0.0.1:${port}:8080`,image],{stdio:'pipe'});
   await waitReady(origin);
   const restartWeb=async()=>{
     execFileSync('docker',['restart',name],{stdio:'pipe'});
@@ -44,6 +55,11 @@ try {
   execFileSync('docker',['exec',name,'node','scripts/migrate.mjs'],{stdio:'pipe'});
   const response=await fetch(origin+'/api/health');assert.deepEqual(await response.json(),{status:'ok'});
   assert.equal((await fetch(origin+'/api/missing')).status,404);
+  const publisher=await fetch(origin+'/api/actions/setup-link',{
+    method:'POST',headers:{origin},body:new URLSearchParams({email:'owner@example.invalid'}),
+  });
+  assert.equal(publisher.status,409,'The built app loaded the mounted publisher adapter');
+  assert.deepEqual(await publisher.json(),{error:'The original publisher needs to verify their account in Neander.'});
   browser=await chromium.launch({headless:true});
   const setupPage=await browser.newPage({viewport:{width:375,height:812}});
   await setupPage.goto(origin);
@@ -267,5 +283,6 @@ try {
   const web=spawnSync('docker',['rm','--force','--volumes',name],{stdio:'pipe'});
   const postgres=spawnSync('docker',['rm','--force','--volumes',db],{stdio:'pipe'});
   const net=spawnSync('docker',['network','rm',network],{stdio:'pipe'});
+  rmSync(publisherDirectory,{recursive:true,force:true});
   if(web.status!==0||postgres.status!==0||net.status!==0)throw new Error('Test container/network cleanup failed: '+name);
 }
