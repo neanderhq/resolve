@@ -13,6 +13,7 @@
     "check": "tsc --noEmit",
     "lint": "eslint .",
     "test": "node --test tests/*.test.mjs",
+    "gallery": "node scripts/gallery.mjs",
     "test:policy": "python3 scripts/check_repository.py",
     "verify": "pnpm db:publish:check && pnpm check && pnpm lint && pnpm test && pnpm test:policy && pnpm build",
     "test:production": "node scripts/verify-production.mjs",

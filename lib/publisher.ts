@@ -24,6 +24,7 @@ function managedAuth() {
 // The platform mounts these modules outside the standalone application bundle.
 const requireRuntime = process.getBuiltinModule("node:module")!.createRequire("/run/secrets/package.json");
 const providerTimeout = 8000;
+const publisherPath = "/cloud/auth/first-publisher";
 
 function unavailable() {
   return new AppError("Publisher verification is temporarily unavailable. Try again in a moment.", 503);
@@ -42,7 +43,8 @@ async function withProviderDeadline<T>(request: Promise<T>): Promise<T> {
 
 async function firstPublisherEmail() {
   const address = process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
-  if (!address) {
+  const mode = process.env.NEANDER_AUTH_CREDENTIAL_MODE;
+  if (!address && mode === undefined) {
     const helper = process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
     if (!helper) throw new AppError("Publish or open a managed Preview in Neander before setting up Resolve.", 503);
     if (!isAbsolute(helper)) throw unavailable();
@@ -55,15 +57,15 @@ async function firstPublisherEmail() {
     return publisherEmail(owner);
   }
 
-  const mode = process.env.NEANDER_AUTH_CREDENTIAL_MODE;
-  const url = URL.parse(address);
+  const url = URL.parse(address ?? "");
   const local = mode === undefined && url?.protocol === "http:" && url.hostname === "127.0.0.1"
     && Boolean(managedAuth().emulator);
-  if (!url || url.pathname !== "/cloud/auth/first-publisher" ||
+  if (!url || url.pathname !== publisherPath ||
       url.username || url.password || url.search || url.hash) throw unavailable();
   if (!local) {
     const runtime = URL.parse(process.env.NEANDER_PUBLISHED_RUNTIME_URL ?? "");
-    if (mode !== "app-pass" || url.protocol !== "https:" || runtime?.href !== `${url.origin}/`) throw unavailable();
+    if (mode !== "app-pass" || runtime?.protocol !== "https:" || runtime.href !== `${runtime.origin}/` ||
+        url.href !== new URL(publisherPath, runtime).href) throw unavailable();
   }
 
   let response: Response;

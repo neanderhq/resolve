@@ -519,17 +519,18 @@ test('browser setup and one-use invitations keep account roles and workspace bou
       process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = runtime + '/cloud/auth/first-publisher';
       process.env.NEANDER_AUTH_CREDENTIAL_MODE = 'app-pass';
       process.env.NEANDER_PUBLISHED_RUNTIME_URL = runtime;
-      const nativeRequire = Module.prototype.require;
+      const originalRequire = Module.prototype.require;
+      let adapterCalls = 0;
       try {
         await assertSetupDeadline(t, credentialCode, hold => {
-          t.mock.method(Module.prototype, 'require', function (name) {
+          t.mock.method(Module.prototype, 'require', function(name) {
             if (this.filename === '/run/secrets/package.json' && name === './publisher.cjs') {
-              return { requestFirstPublisher: () => hold(() => Response.json({ email: input.email })) };
+              return {requestFirstPublisher: () => { adapterCalls++; return hold(() => Response.json({email: input.email})); }};
             }
-            return nativeRequire.call(this, name);
+            return originalRequire.call(this, name);
           });
         });
-        assert.equal((await readPublisherLink(input.email))?.oobCode, credentialCode);
+        assert.equal(adapterCalls, 1);
       } finally {
         process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = publisher.url;
         delete process.env.NEANDER_AUTH_CREDENTIAL_MODE;

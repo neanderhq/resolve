@@ -34,6 +34,10 @@ credential_mode_services = {
 require('web' in publisher_services, 'Declare NEANDER_AUTH_FIRST_PUBLISHER_URL for web')
 missing_modes = ', '.join(sorted(publisher_services - credential_mode_services))
 require(not missing_modes, f'{missing_modes}: declare NEANDER_AUTH_CREDENTIAL_MODE as optional and provisioned by IdentityPlatform')
+template = yaml.safe_load((ROOT / '.neander/template.yaml').read_text())
+gallery = [template['thumbnail'], *template['screenshots']]
+require(gallery == [f'.neander/screenshots/{name}.png' for name in ('cover', 'setup', 'conversation', 'knowledge', 'reports')],
+        'Keep the Resolve gallery cover and editorial order')
 for filename in (ROOT / '.github/workflows').glob('*.yml'):
     raw = filename.read_text()
     data = yaml.load(raw, Loader=yaml.BaseLoader)

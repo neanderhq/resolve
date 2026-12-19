@@ -66,6 +66,9 @@ test('published setup rejects absent or obsolete modes, untrusted origins and un
   });
   const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected direct request'));
 
+  delete process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
+  await assert.rejects(sendPublisherLink(owner, origin), { status: 503 });
+  process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = runtime + '/cloud/auth/first-publisher';
   delete process.env.NEANDER_AUTH_CREDENTIAL_MODE;
   await assert.rejects(sendPublisherLink(owner, origin), { status: 503 });
   for (const mode of ['google-id-token', 'unsupported']) {
@@ -82,6 +85,9 @@ test('published setup rejects absent or obsolete modes, untrusted origins and un
     process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = address;
     await assert.rejects(sendPublisherLink(owner, origin), { status: 503 });
   }
+  process.env.NEANDER_PUBLISHED_RUNTIME_URL = 'http://127.0.0.1:9099';
+  process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = 'http://127.0.0.1:9099/cloud/auth/first-publisher';
+  await assert.rejects(sendPublisherLink(owner, origin), { status: 503 });
   assert.equal(requestFirstPublisher.mock.callCount(), 0);
   assert.equal(requestPreviewOwner.mock.callCount(), 0);
   assert.equal(fetch.mock.callCount(), 0);
