@@ -21,7 +21,7 @@ included:
   - PostgreSQL migrations and custom session authentication
   - Fictional companies, people, tickets, articles and attachment bytes
   - Local setup and optional provider configuration documentation
-thumbnail: .neander/thumbnail.png
+thumbnail: .neander/screenshots/cover.png
 screenshots:
   - .neander/screenshots/setup.png
   - .neander/screenshots/conversation.png

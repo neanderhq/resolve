@@ -12,6 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium,request } from '@playwright/test';
 import { Client } from 'pg';
 import { business,workspace,people,tickets,seedId } from './template-fixtures.mjs';
+import { openTemplateView, templateInbox, templateViews } from './gallery-journeys.mjs';
 import { attachmentFixtures } from '../tests/attachment-fixtures.mjs';
 const exec=promisify(execFile);
 async function json(response,status=200){assert.equal(response.status(),status,await response.text());return status>=400?undefined:response.json();}
@@ -73,7 +74,7 @@ async function main(){
   const customerPage=await (await customer.get('/tickets/'+tickets[0].id)).text();assert.ok(!customerPage.includes('Internal note: review the workspace checklist'));
   for(const [index,file]of attachmentFixtures.entries()){const response=await customer.get('/api/files/'+seedId('attachment:'+index));assert.equal(response.status(),200);assert.deepEqual(await response.body(),file.content);assert.ok(response.headers()['content-disposition'].startsWith('attachment;'));assert.equal((await other.get('/api/files/'+seedId('attachment:'+index))).status(),404);}
   browser=await chromium.launch();const context=await browser.newContext({viewport:{width:1500,height:1000},ignoreHTTPSErrors:true,storageState:await admin.storageState()});const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.goto(origin);await page.getByRole('heading',{name:'Your inbox. A little clearer.',exact:true}).waitFor();
+  await openTemplateView(page, origin, templateInbox);
   await page.getByRole('button', {name: /Account menu for Avery Chen$/}).click();
   const account = page.getByRole('menu');
   await account.getByText('Avery Chen', {exact:true}).waitFor();
@@ -81,7 +82,10 @@ async function main(){
   await account.waitFor({state:'hidden'});
   assert.equal(await page.title(),'Resolve');
   const capture=process.env.RESOLVE_CAPTURE_DIRECTORY;if(capture){await mkdir(join(capture,'screenshots'),{recursive:true});await page.screenshot({path:join(capture,'thumbnail.png'),animations:'disabled',fullPage:true});}
-  for(const [route,heading,content,file]of [['/tickets/'+tickets[0].id,tickets[0].subject,tickets[0].body,'conversation'],['/manage/knowledge','Knowledge base','Start with a clear support request','knowledge'],['/reports','Reports','Visible tickets','reports']]){await page.goto(origin+route);await page.getByRole('heading',{name:heading,exact:true}).waitFor();await page.getByText(content,{exact:false}).first().waitFor();if(capture)await page.screenshot({path:join(capture,'screenshots',file+'.png'),animations:'disabled',fullPage:true});}
+  for (const view of templateViews) {
+    await openTemplateView(page, origin, view);
+    if (capture) await page.screenshot({path:join(capture,'screenshots',view.file),animations:'disabled',fullPage:true});
+  }
   await page.goto(origin+'/tickets/'+tickets[0].id);await page.getByLabel('Public reply').fill('Verified persistent template reply');await page.getByRole('button',{name:'Send public reply'}).click();await page.locator('article.message').getByText('Verified persistent template reply',{exact:true}).waitFor();
   await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));assert.deepEqual(errors,[]);await context.close();await browser.close();browser=undefined;
   await seed();await exec('docker',['restart',name],{timeout:60000});await ready();assert.ok((await (await customer.get('/tickets/'+tickets[0].id)).text()).includes('Verified persistent template reply'));assert.deepEqual((await db.query('SELECT id,password_hash FROM users ORDER BY id')).rows,hashes);
