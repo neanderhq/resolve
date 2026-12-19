@@ -114,6 +114,11 @@ async function renderGallery(origin, directory) {
     await screenshot(setupFile);
 
     assert.equal(await seedTemplate(passwords), 'initialized');
+    // The seed runs outside the app server's frozen JS clock. Pin its completed
+    // tickets inside this disposable database before measuring resolution time.
+    await database().query(`
+      UPDATE tickets SET resolved_at = now() WHERE resolved_at IS NOT NULL
+    `);
     // The normal seed uses a single transaction. Give attachments an explicit
     // relative order so the ticket query never depends on ties in created_at.
     await database().query(`
@@ -130,6 +135,9 @@ async function renderGallery(origin, directory) {
     await screenshot(templateInbox.file);
     for (const view of templateViews) {
       await openTemplateView(page, origin, view);
+      if (view.file === 'conversation.png') {
+        await page.getByRole('status').filter({ hasText: 'No other agents currently viewing.' }).waitFor();
+      }
       if (view.file === 'reports.png') {
         const snapshot = page.locator('.page-heading time');
         assert.equal(await snapshot.getAttribute('datetime'), fixedTime, 'The report uses the fixture database clock');
