@@ -81,7 +81,7 @@ try {
   const submit=setupPage.getByRole('button',{name:'Create workspace',exact:true});
   assert.equal(await submit.getAttribute('data-slot'),'button');
   assert.ok(await submit.evaluate(button=>{const probe=document.createElement('span');probe.style.backgroundColor='var(--primary)';document.body.append(probe);const expected=getComputedStyle(probe).backgroundColor;probe.remove();return getComputedStyle(button).backgroundColor===expected;}));
-  assert.ok(await submit.evaluate(button=>{const context=document.createElement('canvas').getContext('2d');context.fillStyle=getComputedStyle(button).backgroundColor;context.fillRect(0,0,1,1);return [...context.getImageData(0,0,1,1).data].slice(0,3).every(channel=>channel<=40);}));
+  assert.equal(await submit.evaluate(button=>getComputedStyle(button).backgroundColor), 'rgb(37, 99, 235)');
   assert.ok((await submit.boundingBox()).height>=44);
   mkdirSync('test-results',{recursive:true});
   await setupPage.screenshot({path:'test-results/setup-mobile.png',fullPage:true});
