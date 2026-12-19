@@ -183,6 +183,94 @@ async function verifyRequesterHistory(customerCookie) {
   console.info('PASS: hosted requester history shows exactly two authorized links after reload, opens both conversations, and omits the restricted conversation and private note.');
 }
 
+const staffReminder = 'Staff follow-up reminder. The ticket follow-up is due within 24 hours or is overdue.';
+const reminderCount = html => html.split(`<p>${staffReminder}`).length - 1;
+
+async function prepareFollowups(customerCookie) {
+  const customerOptions = { headers: { Cookie: customerCookie } };
+  const create = async subject => {
+    const response = await action('create-ticket', { subject, body: 'Fictional staff follow-up fixture' }, customerOptions);
+    const { redirect } = await response.json();
+    assert.match(redirect, /^\/tickets\/[a-f0-9-]{36}$/);
+    return redirect;
+  };
+  const ticket = async (path, options) => (await app(path, options)).text();
+  const followupPanel = html => {
+    const panel = html.match(/<section\b[^>]*aria-label="Staff follow-up"[^>]*>[\s\S]*?<\/section>/)?.[0];
+    assert.ok(panel, 'Scoped staff can see the follow-up form');
+    return panel;
+  };
+  const finance = await create('Fictional Finance follow-up');
+  const cancelled = await create('Fictional cancelled Finance follow-up');
+  const pending = await create('Fictional Pending Customer follow-up');
+  const user = { email: 'fictional-finance-agent@example.invalid', password: `Resolve-${randomUUID()}` };
+  await action('contact', { ...user, name: 'Fictional Finance agent', role: 'agent' });
+  const agent = session(await action('login', { workspace, ...user }, { anonymous: true }));
+  const agentOptions = { headers: { Cookie: agent } };
+  const { composer_actor_id: agentId } = formFields(await ticket('/', agentOptions), ['composer_actor_id']);
+
+  // The due time is still tomorrow. Its 24-hour reminder is already eligible on the first tick.
+  const minute = 60_000;
+  const due = new Date(Math.floor(Date.now() / minute) * minute + 23 * 60 * minute);
+  const financeSettings = {
+    due_local: new Date(due.getTime() - 4 * 60 * minute).toISOString().slice(0, 16), utc_offset: '-04:00', reminder: 'day-before', followup_revision: '',
+  };
+  await app(finance, { ...agentOptions, status: 404 });
+  await action('save-followup', { ...financeSettings, ticket_id: finance.split('/').at(-1), actor_id: agentId }, { ...agentOptions, status: 404 });
+  await action('ticket-grant', { ticket_id: finance.split('/').at(-1), kind: 'user', target_id: agentId });
+  const financeFields = formFields(followupPanel(await ticket(finance, agentOptions)), ['ticket_id', 'actor_id']);
+  await action('save-followup', { ...financeFields, ...financeSettings }, agentOptions);
+  const savedFinance = followupPanel(await ticket(finance, agentOptions));
+  assert.ok(savedFinance.includes(`dateTime="${due.toISOString()}"`), 'Finance due time reloads at the selected offset');
+  const reminderAt = new Date(due.getTime() - 24 * 60 * minute);
+  assert.ok(savedFinance.includes(`dateTime="${reminderAt.toISOString()}"`), 'Finance reminder is anchored exactly 24 hours before the due time');
+
+  const saveDueReminder = async path => {
+    const fields = formFields(followupPanel(await ticket(path)), ['ticket_id', 'actor_id']);
+    await action('save-followup', { ...fields, ...financeSettings });
+  };
+  await saveDueReminder(cancelled);
+  await action('cancel-followup', formFields(followupPanel(await ticket(cancelled)), ['ticket_id', 'actor_id', 'followup_revision']));
+  assert.ok(followupPanel(await ticket(cancelled)).includes('No follow-up scheduled.'));
+
+  await action('status', { ...formFields(await ticket(pending), ['ticket_id', 'actor_id', 'version']), status: 'pending_customer' });
+  const serviceTargets = html => html.match(/<section\b[^>]*aria-label="Service targets"[^>]*>[\s\S]*?<\/section>/)?.[0]
+    ?.replace(/<p>Calculated at <time\b[^>]*>[^<]*<\/time>\.<\/p>/, '');
+  const before = await ticket(pending);
+  assert.match(serviceTargets(before), /Paused/);
+  const pendingFields = formFields(followupPanel(before), ['ticket_id', 'actor_id']);
+  await action('save-followup', { ...pendingFields, ...financeSettings, reminder: 'none' });
+  const after = await ticket(pending);
+  assert.ok(followupPanel(after).includes(`dateTime="${due.toISOString()}"`), 'Pending Customer follow-up survives reload');
+  assert.equal(serviceTargets(after), serviceTargets(before), 'Pending Customer SLA timing and policy stay unchanged');
+  await action('logout', {}, agentOptions);
+
+  return async () => {
+    async function waitForReminder(path) {
+      const deadline = Date.now() + 380_000;
+      while (Date.now() < deadline) {
+        const count = reminderCount(await ticket(path));
+        if (count) { assert.equal(count, 1, 'Scheduled check records exactly one staff reminder'); return; }
+        await pause(5_000);
+      }
+      assert.fail('The scheduled check did not record the staff follow-up reminder');
+    }
+    await waitForReminder(finance);
+    // A newly scheduled due ticket shows that the real scheduler ran again after the Finance reminder.
+    const witness = await create('Fictional next scheduled check');
+    await saveDueReminder(witness);
+    await waitForReminder(witness);
+    const financePage = await ticket(finance);
+    assert.equal(reminderCount(financePage), 1, 'A subsequent scheduled check does not duplicate the Finance reminder');
+    assert.equal(reminderCount(await ticket(cancelled)), 0, 'Cancellation prevents the scheduled check from recording a reminder');
+    assert.match(financePage, /<h3>Email queue<\/h3><p>No queued mail\.<\/p>/, 'Finance reminder does not enqueue customer mail');
+    const customerPage = await ticket(finance, customerOptions);
+    assert.ok(!customerPage.includes('aria-label="Staff follow-up"') && !customerPage.includes(staffReminder), 'Customer sees neither the staff date nor the reminder');
+    assert.equal((customerPage.match(/<article id="message-/g) ?? []).length, 1, 'The Finance reminder adds no public reply');
+    console.info('PASS: hosted staff follow-ups preserve timezone and Pending Customer SLA timing, enforce ticket scope, and produce one Finance reminder across scheduled checks without customer contact.');
+  };
+}
+
 const seen = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
 await action('setup-link', { email: inbox });
 const deadline = Date.now() + 150_000;
@@ -232,9 +320,7 @@ try {
   assert.ok(saved.includes(subject), 'Staff can read the stored customer ticket');
   await verifyServiceHandoff(created.redirect, subject, customer);
   await verifyRequesterHistory(customer);
-  cookie = customer;
-  await action('logout');
-  cookie = adminCookie;
+  const verifyFollowups = await prepareFollowups(customer);
   const schedule = await (await action('enable-schedule')).json();
   assert.match(schedule.message, /scheduled sla checks enabled/i);
   await action('recover', { workspace, email: inbox }, { anonymous: true });
@@ -247,6 +333,8 @@ try {
     if (!escalated) await pause(5_000);
   }
   assert.ok(escalated, 'The scheduled function applies the configured escalation after an SLA breach');
+  await verifyFollowups();
+  await action('logout', {}, { headers: { Cookie: customer } });
 } finally {
   cookie = adminCookie;
   await action('logout');

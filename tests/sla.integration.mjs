@@ -37,7 +37,7 @@ before(async () => {
   await database().query('CREATE SCHEMA sla_synthetic'); await closeDatabase();
   const url = new URL(process.env.DATABASE_URL); url.searchParams.set('options', '-csearch_path=sla_synthetic'); process.env.DATABASE_URL = url.href;
   await migrate(); await migrate(); fixture = await fixtures(); sessions = {};
-  for (const key of ['admin', 'agent', 'manager', 'customer', 'otherAdmin', 'otherAgent']) sessions[key] = await signIn({ ...fixture.users[key], password: fixture.password });
+  for (const key of ['admin', 'agent', 'manager', 'customer', 'outsideManager', 'otherAdmin', 'otherAgent', 'otherCustomer']) sessions[key] = await signIn({ ...fixture.users[key], password: fixture.password });
 });
 after(closeDatabase);
 
@@ -200,6 +200,83 @@ test('local automation uses active-agent round robin, raises breached priority o
   assert.equal(denied.status, 1); assert.match(denied.stderr, /Explicit --confirm-automation/);
   const confirmed = spawnSync(process.execPath, ['scripts/run-automation.mjs', '--confirm-automation'], { encoding: 'utf8' });
   assert.equal(confirmed.status, 0); assert.ok(JSON.parse(confirmed.stdout).processed > 0);
+});
+
+test('ticket follow-ups use an explicit time offset, run once without an SLA policy, and stay private', async t => {
+  const tenant = fixture.businesses.harbor;
+  const create = async subject => (await submit(sessions.otherAdmin, 'create-ticket', {
+    subject, body: 'Fictional internal follow-up fixture', requester_id: fixture.users.otherCustomer.id, group_id: fixture.groups.harbor,
+  })).split('/').pop();
+  const finance = await create('Fictional Finance follow-up');
+  const cancelled = await create('Fictional cancelled Finance follow-up');
+  assert.equal((await ticketData(sessions.otherAgent, finance)).sla.policy, null);
+
+  const settings = {
+    actor_id: fixture.users.otherAgent.id, followup_revision: '', due_local: '2030-03-10T11:30', utc_offset: '-04:00', reminder: 'day-before',
+  };
+  const save = (id, change = {}) => submit(sessions.otherAgent, 'save-followup', { ...settings, ticket_id: id, ...change });
+  await assert.rejects(save(finance, { due_local: '2030-02-30T11:30' }), error => error.status === 400);
+  await assert.rejects(save(finance, { utc_offset: '+14:01' }), error => error.status === 400);
+  await save(finance);
+  await save(cancelled);
+  const { followup } = await ticketData(sessions.otherAgent, finance);
+  assert.equal(followup.due_at.toISOString(), '2030-03-10T15:30:00.000Z');
+  assert.equal(followup.utc_offset_minutes, -240);
+  await save(finance, { followup_revision: followup.revision });
+  assert.equal((await ticketData(sessions.otherAgent, finance)).followup.revision, followup.revision);
+  await assert.rejects(submit(sessions.otherCustomer, 'save-followup', { ...settings, actor_id: fixture.users.otherCustomer.id, ticket_id: finance }), error => error.status === 403);
+  await assert.rejects(submit(sessions.admin, 'cancel-followup', { actor_id: fixture.users.admin.id, ticket_id: finance, followup_revision: followup.revision }), error => error.status === 404);
+  const cancelFields = { actor_id: settings.actor_id, ticket_id: cancelled };
+  await assert.rejects(submit(sessions.otherAgent, 'cancel-followup', { ...cancelFields, followup_revision: '' }), error => error.status === 409);
+  await submit(sessions.otherAgent, 'cancel-followup', {
+    ...cancelFields, followup_revision: (await ticketData(sessions.otherAgent, cancelled)).followup.revision,
+  });
+
+  let clock = '2030-03-09T15:29:59.999Z';
+  const query = pg.Client.prototype.query;
+  t.mock.method(pg.Client.prototype, 'query', function (sql, ...args) {
+    if (sql === 'SELECT clock_timestamp() time') return query.call(this, 'SELECT $1::timestamptz time', [clock]);
+    return query.call(this, sql, ...args);
+  });
+  assert.equal((await runAutomation(100, tenant)).actions, 0);
+  clock = '2030-03-09T15:30:00.000Z';
+  const ticks = await Promise.all([runAutomation(100, tenant), runAutomation(100, tenant)]);
+  assert.equal(ticks[0].actions + ticks[1].actions, 1);
+  await save(finance, { followup_revision: followup.revision, due_local: '2030-03-10T10:30', utc_offset: '-05:00' });
+  assert.equal((await runAutomation(100, tenant)).actions, 0);
+  const financeStaff = await ticketData(sessions.otherAgent, finance);
+  assert.equal(financeStaff.followup.utc_offset_minutes, -300);
+  assert.deepEqual(financeStaff.automation.map(action => action.kind), ['followup']);
+  assert.equal(financeStaff.messages.length, 1);
+  assert.equal(financeStaff.deliveries.length, 0);
+  const financeCustomer = await ticketData(sessions.otherCustomer, finance);
+  assert.equal(financeCustomer.followup, null);
+  assert.equal(financeCustomer.automation.length, 0);
+  assert.equal(financeCustomer.messages.length, 1);
+  const cancelledStaff = await ticketData(sessions.otherAgent, cancelled);
+  assert.equal(cancelledStaff.followup.due_at, null);
+  assert.equal(cancelledStaff.automation.length, 0);
+});
+
+test('Pending Customer preserves its SLA state when authorized staff save a separate follow-up date', async () => {
+  const id = (await submit(sessions.admin, 'create-ticket', {
+    subject: 'Fictional Pending Customer follow-up', body: 'Fictional case fixture', requester_id: fixture.users.customer.id, group_id: fixture.groups.cedar,
+  })).split('/').pop();
+  await mutate(sessions.admin, 'status', { ticket_id: id, status: 'pending_customer' });
+  const before = await ticketData(sessions.manager, id);
+  assert.ok(before.sla.policy && before.sla.paused);
+  const eventCount = async () => (await database().query('SELECT count(*)::int AS total FROM sla_events WHERE ticket_id=$1', [id])).rows[0].total;
+  const events = await eventCount();
+  const fields = { ticket_id: id, actor_id: fixture.users.manager.id, followup_revision: '', due_local: '2030-11-03T01:30', utc_offset: '-05:00', reminder: 'none' };
+  await assert.rejects(ticketData(sessions.outsideManager, id), error => error.status === 404);
+  await assert.rejects(submit(sessions.outsideManager, 'save-followup', { ...fields, actor_id: fixture.users.outsideManager.id }), error => error.status === 404);
+  await submit(sessions.manager, 'save-followup', fields);
+  const after = await ticketData(sessions.manager, id);
+  assert.equal(after.ticket.status, 'pending_customer');
+  assert.equal(after.followup.due_at.toISOString(), '2030-11-03T06:30:00.000Z');
+  assert.equal(after.followup.remind_day_before, false);
+  assert.deepEqual({ ...after.sla, asOf: null }, { ...before.sla, asOf: null });
+  assert.equal(await eventCount(), events);
 });
 
 test('breaches are permanent and duplicate-safe after policy relaxation, restart and replay', async () => {
