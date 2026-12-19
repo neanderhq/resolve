@@ -1,129 +1,149 @@
 import assert from 'node:assert/strict';
 import Module from 'node:module';
 import { test } from 'node:test';
-import { sendPublisherLink } from '../lib/publisher.ts';
+import { getApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { sendPublisherLink, verifyPublisher } from '../lib/publisher.ts';
 
-test('shared first-publisher lookup authorizes sending the setup link through the runtime adapter', async (t) => {
-  const originalEnv = process.env;
-  const origin = 'https://runtime.example.test';
-  const email = 'owner@example.test';
+const runtime = 'https://runtime.example.invalid';
+const origin = 'https://resolve.example.invalid';
+const owner = 'owner@example.invalid';
+const tenant = 'synthetic-tenant';
+const previewHelper = '/runtime/preview-helper.cjs';
+
+function publisherEnvironment(t) {
+  const previous = process.env;
+  t.after(() => { process.env = previous; });
   process.env = {
-    ...originalEnv,
+    ...previous,
     NEANDER_AUTH_CREDENTIAL_MODE: 'app-pass',
-    NEANDER_AUTH_FIRST_PUBLISHER_URL: origin + '/cloud/auth/first-publisher',
-    NEANDER_PUBLISHED_RUNTIME_URL: origin + ':443',
-    NEANDER_AUTH_PROJECT_ID: 'demo-resolve-app-pass',
-    NEANDER_AUTH_TENANT_ID: 'test-tenant',
+    NEANDER_AUTH_FIRST_PUBLISHER_URL: runtime + '/cloud/auth/first-publisher',
+    NEANDER_PUBLISHED_RUNTIME_URL: runtime + ':443',
+    NEANDER_AUTH_PROJECT_ID: 'demo-resolve-publisher',
+    NEANDER_AUTH_TENANT_ID: tenant,
     NEANDER_AUTH_API_KEY: 'resolve-fixture-key',
     FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099',
   };
-  t.after(() => { process.env = originalEnv; });
+  delete process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
+}
 
-  const requestFirstPublisher = t.mock.fn(async () => Response.json({ email }));
-  const originalRequire = Module.prototype.require;
+function mockMountedHelper(t, path, exports) {
+  const nativeRequire = Module.prototype.require;
   t.mock.method(Module.prototype, 'require', function (name) {
-    if (this.filename === '/run/secrets/package.json' && name === './publisher.cjs') {
-      return { requestFirstPublisher };
-    }
-    return originalRequire.call(this, name);
+    if (this.filename === '/run/secrets/package.json' && name === path) return exports;
+    return nativeRequire.call(this, name);
   });
-  const providerRequest = t.mock.method(globalThis, 'fetch', async (url, options) => {
+}
+
+test('published setup uses the mounted adapter and issues the existing tenant sign-in link', async t => {
+  publisherEnvironment(t);
+  const requestFirstPublisher = t.mock.fn(async () => Response.json({ email: owner }));
+  mockMountedHelper(t, './publisher.cjs', { requestFirstPublisher });
+  const send = t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(new URL(url).pathname, '/identitytoolkit.googleapis.com/v1/accounts:sendOobCode');
-    const body = JSON.parse(options.body);
-    assert.equal(body.email, email);
-    assert.equal(body.tenantId, 'test-tenant');
+    assert.equal(options.redirect, 'error');
+    assert.deepEqual(JSON.parse(options.body), {
+      email: owner, requestType: 'EMAIL_SIGNIN', continueUrl: origin + '/setup', canHandleCodeInApp: true, tenantId: tenant,
+    });
     return Response.json({});
   });
-
-  await sendPublisherLink(email, 'https://resolve.example.test');
-
-  process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = 'https://other.example.test/cloud/auth/first-publisher';
-  await assert.rejects(sendPublisherLink(email, 'https://resolve.example.test'), { status: 503 });
-  process.env.NEANDER_PUBLISHED_RUNTIME_URL = 'http://127.0.0.1:8042';
-  process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = 'http://127.0.0.1:8042/cloud/auth/first-publisher';
-  await assert.rejects(sendPublisherLink(email, 'https://resolve.example.test'), { status: 503 });
-
-  assert.equal(requestFirstPublisher.mock.callCount(), 1);
-  assert.equal(providerRequest.mock.callCount(), 1);
+  await sendPublisherLink('other@example.invalid', origin);
+  assert.equal(send.mock.callCount(), 0);
+  await sendPublisherLink(owner, origin);
+  assert.equal(requestFirstPublisher.mock.callCount(), 2);
+  assert.equal(send.mock.callCount(), 1);
 });
 
-const email = 'owner@example.test';
-
-function publisherEnvironment(t, overrides) {
-  const originalEnv = process.env;
-  process.env = {
-    ...originalEnv,
-    NEANDER_AUTH_FIRST_PUBLISHER_URL: 'https://runtime.example.test/cloud/auth/first-publisher',
-    NEANDER_PUBLISHED_RUNTIME_URL: 'https://runtime.example.test',
-    NEANDER_AUTH_PROJECT_ID: 'demo-resolve-app-pass',
-    NEANDER_AUTH_TENANT_ID: 'test-tenant',
-    NEANDER_AUTH_API_KEY: 'resolve-fixture-key',
-    FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099',
-    ...overrides,
-  };
-  for (const [name, value] of Object.entries(overrides)) if (value === undefined) delete process.env[name];
-  t.after(() => { process.env = originalEnv; });
-}
-
-function mockAdapter(t, requestFirstPublisher) {
-  const originalRequire = Module.prototype.require;
+test('published setup rejects absent or obsolete modes, untrusted origins and unsupported URLs', async t => {
+  publisherEnvironment(t);
+  const requestFirstPublisher = t.mock.fn(async () => Response.json({ email: owner }));
+  const requestPreviewOwner = t.mock.fn(async () => owner);
+  process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER = previewHelper;
+  const nativeRequire = Module.prototype.require;
   t.mock.method(Module.prototype, 'require', function (name) {
-    if (this.filename === '/run/secrets/package.json' && name === './publisher.cjs') return { requestFirstPublisher };
-    return originalRequire.call(this, name);
+    if (this.filename !== '/run/secrets/package.json') return nativeRequire.call(this, name);
+    return { requestFirstPublisher, requestPreviewOwner };
   });
-}
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected direct request'));
 
-test('an unknown credential mode is refused before any credential or request', async (t) => {
-  publisherEnvironment(t, { NEANDER_AUTH_CREDENTIAL_MODE: 'service-account-key' });
-  const requestFirstPublisher = t.mock.fn(async () => Response.json({ email }));
-  mockAdapter(t, requestFirstPublisher);
-  const directFetch = t.mock.method(globalThis, 'fetch', () => assert.fail('An unknown mode must not make a request'));
-
-  await assert.rejects(sendPublisherLink(email, 'https://resolve.example.test'), { status: 503 });
-  assert.equal(requestFirstPublisher.mock.callCount(), 0);
-  assert.equal(directFetch.mock.callCount(), 0);
-});
-
-test('an app-pass adapter failure does not fall back to native credentials', async (t) => {
-  publisherEnvironment(t, { NEANDER_AUTH_CREDENTIAL_MODE: 'app-pass' });
-  const directFetch = t.mock.method(globalThis, 'fetch', () => assert.fail('A failed app pass must not make a request'));
-
-  for (const failure of [
-    async () => { throw new Error('adapter unavailable'); },
-    async () => new Response('unavailable', { status: 503 }),
-    async () => new Response('not json', { status: 200 }),
-    async () => Response.json({ email: '' }),
-  ]) {
-    const requestFirstPublisher = t.mock.fn(failure);
-    mockAdapter(t, requestFirstPublisher);
-    await assert.rejects(sendPublisherLink(email, 'https://resolve.example.test'), { status: 503 });
-    assert.equal(requestFirstPublisher.mock.callCount(), 1);
-    Module.prototype.require.mock.restore();
+  delete process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
+  await assert.rejects(sendPublisherLink(owner, origin), { status: 503 });
+  process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = runtime + '/cloud/auth/first-publisher';
+  delete process.env.NEANDER_AUTH_CREDENTIAL_MODE;
+  await assert.rejects(sendPublisherLink(owner, origin), { status: 503 });
+  for (const mode of ['google-id-token', 'unsupported']) {
+    process.env.NEANDER_AUTH_CREDENTIAL_MODE = mode;
+    await assert.rejects(sendPublisherLink(owner, origin), { status: 503 });
   }
-  mockAdapter(t, t.mock.fn(async () => new Response(null, { status: 409 })));
-  await assert.rejects(sendPublisherLink(email, 'https://resolve.example.test'), { status: 409 });
-  assert.equal(directFetch.mock.callCount(), 0);
+  process.env.NEANDER_AUTH_CREDENTIAL_MODE = 'app-pass';
+  for (const address of [
+    'https://different.example.invalid/cloud/auth/first-publisher',
+    runtime + '/cloud/auth/account-link',
+    runtime + '/cloud/auth/first-publisher?unexpected=true',
+    'http://127.0.0.1:9099/cloud/auth/first-publisher',
+  ]) {
+    process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = address;
+    await assert.rejects(sendPublisherLink(owner, origin), { status: 503 });
+  }
+  process.env.NEANDER_PUBLISHED_RUNTIME_URL = 'http://127.0.0.1:9099';
+  process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = 'http://127.0.0.1:9099/cloud/auth/first-publisher';
+  await assert.rejects(sendPublisherLink(owner, origin), { status: 503 });
+  assert.equal(requestFirstPublisher.mock.callCount(), 0);
+  assert.equal(requestPreviewOwner.mock.callCount(), 0);
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
-for (const mode of ['google-id-token', undefined]) {
-  test(`retired publisher mode ${mode} is refused`, async t => {
-    publisherEnvironment(t, { NEANDER_AUTH_CREDENTIAL_MODE: mode });
-    mockAdapter(t, () => assert.fail('A retired mode must not call the adapter'));
-    t.mock.method(globalThis, 'fetch', () => assert.fail('A retired mode must not make a request'));
-    await assert.rejects(sendPublisherLink(email, 'https://resolve.example.test'), { status: 503 });
-  });
-}
+test('adapter failures and unverified publisher responses stop before Firebase', async t => {
+  publisherEnvironment(t);
+  let lookup = async () => { throw new Error('Adapter unavailable'); };
+  mockMountedHelper(t, './publisher.cjs', { requestFirstPublisher: () => lookup() });
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected direct request'));
+  await assert.rejects(sendPublisherLink(owner, origin), { status: 503 });
+  for (const [response, status] of [
+    [new Response(null, { status: 409 }), 409],
+    [new Response(null, { status: 503 }), 503],
+    [new Response('invalid JSON'), 503],
+    [Response.json({ email: '' }), 503],
+  ]) {
+    lookup = async () => response;
+    await assert.rejects(verifyPublisher(owner, 'synthetic-code'), { status });
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
 
-test('Preview uses the mounted owner helper', async t => {
-  publisherEnvironment(t, { NEANDER_AUTH_FIRST_PUBLISHER_URL: undefined, NEANDER_AUTH_CREDENTIAL_MODE: undefined,
-    NEANDER_PREVIEW_ACCOUNT_LINK_HELPER: '/run/secrets/preview-fixture.cjs' });
-  const requestPreviewOwner = t.mock.fn(async () => email);
-  const originalRequire = Module.prototype.require;
-  t.mock.method(Module.prototype, 'require', function(name) {
-    if (this.filename === '/run/secrets/package.json' && name === '/run/secrets/preview-fixture.cjs') return { requestPreviewOwner };
-    return originalRequire.call(this, name);
+test('Preview setup requires the mounted owner and a verified sign-in in the configured tenant', async t => {
+  publisherEnvironment(t);
+  delete process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
+  delete process.env.NEANDER_AUTH_CREDENTIAL_MODE;
+  process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER = previewHelper;
+  let previewOwner = null;
+  mockMountedHelper(t, previewHelper, { requestPreviewOwner: async () => previewOwner });
+  const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(new URL(url).hostname, '127.0.0.1');
+    assert.equal(JSON.parse(options.body).tenantId, tenant);
+    return Response.json({ idToken: 'synthetic-firebase-result' });
   });
-  t.mock.method(globalThis, 'fetch', () => assert.fail('A nonpublisher must not make a provider request'));
-  await sendPublisherLink('other@example.test', 'https://resolve.example.test');
-  assert.equal(requestPreviewOwner.mock.callCount(), 1);
+
+  await assert.rejects(verifyPublisher(owner, 'synthetic-code'), { status: 403 });
+  previewOwner = owner;
+  await assert.rejects(verifyPublisher('other@example.invalid', 'synthetic-code'), { status: 403 });
+  assert.equal(request.mock.callCount(), 0);
+  await sendPublisherLink(owner, origin);
+
+  const tenantAuth = getAuth(getApp('resolve')).tenantManager().authForTenant(tenant);
+  let identity = { email: owner, email_verified: true, firebase: { tenant } };
+  t.mock.method(tenantAuth, 'verifyIdToken', async (value, checkRevoked) => {
+    assert.equal(value, 'synthetic-firebase-result');
+    assert.equal(checkRevoked, true);
+    return identity;
+  });
+  await verifyPublisher(owner, 'synthetic-code');
+  for (const rejectedIdentity of [
+    { ...identity, email: 'other@example.invalid' },
+    { ...identity, email_verified: false },
+    { ...identity, firebase: { tenant: 'other-tenant' } },
+  ]) {
+    identity = rejectedIdentity;
+    await assert.rejects(verifyPublisher(owner, 'synthetic-code'), { status: 403 });
+  }
 });
