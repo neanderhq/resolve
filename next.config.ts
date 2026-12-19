@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 const securityPolicy = "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
 const config: NextConfig = {
   output: "standalone", outputFileTracingRoot: process.cwd(),
+  serverExternalPackages: ["@aws-sdk/client-scheduler"],
   // Worker imports run outside the Next bundle; include their parser assets.
   outputFileTracingIncludes: { '/api/files': ['./lib/file-validator.mjs', './node_modules/pdfjs-dist/**/*', './node_modules/sharp/**/*', './node_modules/@img/**/*', './node_modules/@napi-rs/**/*', './node_modules/.pnpm/@napi-rs+canvas*/node_modules/@napi-rs/**/*'], '/api/mail/resend': ['./lib/file-validator.mjs', './node_modules/pdfjs-dist/**/*', './node_modules/sharp/**/*', './node_modules/@img/**/*', './node_modules/@napi-rs/**/*', './node_modules/.pnpm/@napi-rs+canvas*/node_modules/@napi-rs/**/*'] },
   async headers() {
