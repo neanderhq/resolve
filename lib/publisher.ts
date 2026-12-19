@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { GoogleAuth } from "google-auth-library";
+import { isAbsolute } from "node:path";
 import { applicationDefault, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { AppError } from "./security.ts";
@@ -22,7 +22,6 @@ function managedAuth() {
   return { emulator, tenantId, auth, apiKey, root };
 }
 
-const google = new GoogleAuth();
 const requireRuntime = createRequire("/run/secrets/package.json");
 const providerTimeout = 8000;
 
@@ -41,37 +40,35 @@ async function withProviderDeadline<T>(request: Promise<T>): Promise<T> {
   finally { clearTimeout(timer); }
 }
 
-const credentialModes = new Set(["google-id-token", "app-pass"]);
+const publisherPath = "/cloud/auth/first-publisher";
 
 async function firstPublisherEmail() {
   const address = process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
-  if (!address) throw new AppError("Publish in Neander before setting up Resolve.", 503);
-  // Absent means the legacy binding. Reject anything else Neander did not define
-  // before any credential is requested, so an unknown mode never falls back.
   const mode = process.env.NEANDER_AUTH_CREDENTIAL_MODE;
-  if (mode !== undefined && !credentialModes.has(mode)) throw unavailable();
-  const url = URL.parse(address);
+  if (!address && !mode) {
+    const helper = process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
+    if (!helper || !isAbsolute(helper)) throw new AppError("Publish in Neander before setting up Resolve.", 503);
+    let owner: unknown;
+    try { owner = await withProviderDeadline(requireRuntime(helper).requestPreviewOwner()); }
+    catch { throw unavailable(); }
+    if (owner === null) throw new AppError("The original publisher needs to verify their account in Neander.", 409);
+    if (typeof owner !== "string" || !owner.trim()) throw unavailable();
+    return owner;
+  }
+  const url = URL.parse(address ?? "");
   const local = mode === undefined && url?.protocol === "http:" && url.hostname === "127.0.0.1"
     && Boolean(managedAuth().emulator);
-  if (!url || (!local && url.protocol !== "https:") || url.pathname !== "/cloud/auth/first-publisher" ||
-      url.username || url.password || url.search || url.hash) throw unavailable();
+  if (!url || url.pathname !== publisherPath || url.username || url.password || url.search || url.hash) throw unavailable();
+  if (!local) {
+    const runtime = URL.parse(process.env.NEANDER_PUBLISHED_RUNTIME_URL ?? "");
+    if (mode !== "app-pass" || runtime?.protocol !== "https:" || runtime.href !== `${runtime.origin}/` ||
+        url.href !== new URL(publisherPath, runtime).href) throw unavailable();
+  }
   let response: Response;
   try {
-    if (mode === "app-pass") {
-      const runtime = URL.parse(process.env.NEANDER_PUBLISHED_RUNTIME_URL ?? "");
-      if (url.protocol !== "https:" || runtime?.href !== `${url.origin}/`) {
-        throw unavailable();
-      }
-      const { requestFirstPublisher } = requireRuntime("./publisher.cjs") as {
-        requestFirstPublisher: () => Promise<Response>;
-      };
-      response = await withProviderDeadline(requestFirstPublisher());
-    } else {
-      const token = local ? undefined : await withProviderDeadline(google.getIdTokenClient(url.href)
-        .then(client => client.idTokenProvider.fetchIdToken(url.href)));
-      response = await fetch(url, { method: "POST", headers: token ? { authorization: `Bearer ${token}` } : undefined,
-        redirect: "error", cache: "no-store", signal: AbortSignal.timeout(providerTimeout) });
-    }
+    response = local
+      ? await fetch(url, {method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(providerTimeout)})
+      : await withProviderDeadline(requireRuntime("./publisher.cjs").requestFirstPublisher());
   } catch { throw unavailable(); }
   if (response.status === 409) throw new AppError("The original publisher needs to verify their account in Neander.", 409);
   if (!response.ok) throw unavailable();
