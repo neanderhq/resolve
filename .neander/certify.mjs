@@ -240,7 +240,7 @@ async function verifyLowRatings(customerCookie) {
   const section = html => html.match(/<section\b[^>]*aria-labelledby="low-ratings-heading"[^>]*>[\s\S]*?<\/section>/)?.[0];
   const report = section(await (await app(reportPath, { headers: manager })).text());
   assert.ok(report, 'A support manager can open the low ratings report');
-  const rows = [...report.matchAll(/<tr><td><a\b[^>]*href="([^"]+)"[^>]*>#(\d+)<\/a><\/td><td>([12])\/5<\/td><td><time datetime="([^"]+)">([\d-]+)<\/time><\/td><td>(\d+)<\/td><\/tr>/g)];
+  const rows = [...report.matchAll(/<tr><td><a\b[^>]*href="([^"]+)"[^>]*>#(\d+)<\/a><\/td><td>([1-5])\/5<\/td><td><time datetime="([^"]+)">([\d-]+)<\/time><\/td><td>(\d+)<\/td><\/tr>/gi)];
   assert.deepEqual(rows.map(([, path, , rating, , , cycle]) => [path, rating, cycle]).sort((a, b) => a[2] - b[2]),
     [[low, '1', '1'], [low, '2', '2']], 'Only the team’s two answered low ratings appear with their own resolution cycles');
   for (const [, , , , timestamp, date] of rows) {
@@ -331,7 +331,7 @@ try {
 
 await writeFile(process.argv[2], JSON.stringify({
   auth: { status: 'passed', reference: `workspace:${workspace}` },
-  database: { status: 'passed', reference: `ticket:${ticketId}` },
+  database: { status: 'passed', reference: `ticket:${ticketId}; low-ratings:utc-dates,resolution-cycles,history,roles,ticket-grants` },
   email: { status: 'passed', reference: `message:${messageId}` },
   scheduling: { status: 'passed', reference: `scheduled-sla:${ticketId}` },
   functions: { status: 'passed', reference: `resolve-sla-escalation:${ticketId}` },

@@ -51,6 +51,8 @@ before(async () => {
   await database().query('INSERT INTO satisfaction_invitations(id,tenant_id,ticket_id,requester_id,cycle) VALUES(gen_random_uuid(),$1,$2,$3,1)', [fixture.businesses.cedar, tickets.done, fixture.users.customer.id]);
   for (const status of ['resolved', 'open']) await database().query('INSERT INTO sla_events(tenant_id,ticket_id,snapshot) VALUES($1,$2,$3)', [fixture.businesses.cedar, tickets.fresh, { status, merged: false, policy: null }]);
 });
+after(closeDatabase);
+
 test('low ratings use UTC response dates, resolution cycles and current lead ticket scope', async () => {
   const day = { from: '2025-02-10', through: '2025-02-10' };
   const filtered = await reportData(sessions.manager, day);
@@ -76,8 +78,17 @@ test('low ratings use UTC response dates, resolution cycles and current lead tic
   assert.deepEqual((await reportData(sessions.manager)).lowRatings.rows.map(row => row.ticket_id), [tickets.hidden, ticket.id]);
   await send('admin', 'ticket-grant', { ...grant, remove: 'yes' });
   assert.deepEqual((await reportData(sessions.manager)).lowRatings.rows.map(row => row.ticket_id), [ticket.id]);
+
+  await database().query(`INSERT INTO satisfaction_invitations(id,tenant_id,ticket_id,requester_id,cycle,rating,answered_at)
+    SELECT gen_random_uuid(),tenant_id,id,requester_id,cycle,1,'2025-02-10T12:00:00Z'
+    FROM tickets CROSS JOIN generate_series(2,51) AS cycles(cycle) WHERE id=$1`, [tickets.foreign]);
+  const firstPage = (await reportData(sessions.otherAdmin, day)).lowRatings;
+  const nextPage = (await reportData(sessions.otherAdmin, { ...day, ratingsPage: '2' })).lowRatings;
+  assert.equal(firstPage.rows.length, 50);
+  assert.equal(firstPage.hasNext, true);
+  assert.deepEqual(nextPage.rows.map(row => row.cycle), [51]);
+  assert.equal(nextPage.hasNext, false);
 });
-after(closeDatabase);
 
 test('reports scope tickets before aggregates and reconcile counts, age, workload, minutes, reopens and satisfaction', async () => {
   const data = await reportData(sessions.agent);
@@ -90,7 +101,7 @@ test('reports scope tickets before aggregates and reconcile counts, age, workloa
   const admin = await reportData(sessions.admin); assert.equal(admin.total, 5); assert.equal(admin.backlog, 3); assert.deepEqual(admin.aging, [1, 1, 0, 1]);
   assert.deepEqual(admin.resolution, { count: 2, total_minutes: 360, mean_minutes: 180 });
   assert.equal((await reportData(sessions.otherAdmin)).total, 1);
-  assert.equal((await reportData(sessions.outsideAgent)).satisfaction.invited, 0);
+  assert.deepEqual((await reportData(sessions.outsideAgent)).satisfaction, { invited: 2, answered: 2, rating_sum: 4, positive: 0, mean: 2 });
   for (const key of ['customer', 'otherCustomer']) { await rejected(reportData(sessions[key]), 403); await rejected(reportExport(sessions[key], '1'), 403); }
   await rejected(reportData(undefined), 401);
 });
