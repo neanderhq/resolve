@@ -4,17 +4,18 @@ import { reportData, reportDefinitions } from '../../lib/reports.ts';
 import { Shell, handlePageError, sessionToken } from '../ui';
 
 function LowRatings({ ratings }: { ratings: NonNullable<Awaited<ReturnType<typeof reportData>>['lowRatings']> }) {
-  const { from, through, page, hasNext, rows } = ratings;
+  const { from, through, page, hasNext, rows, rangeError } = ratings;
   const pageLink = (next: number) => `/reports?${new URLSearchParams({ from, through, ratingsPage: String(next) })}#low-ratings-heading`;
   return <section className="panel" aria-labelledby="low-ratings-heading">
     <h2 id="low-ratings-heading">Low satisfaction ratings</h2>
     <p>Answered ratings of 1–2 in your ticket scope. Response dates are in UTC.</p>
     <form action="/reports#low-ratings-heading" className="my-4 flex flex-wrap items-end gap-3">
-      <label>From<input name="from" type="date" defaultValue={from} /></label>
-      <label>Through<input name="through" type="date" defaultValue={through} /></label>
+      <label>From<input name="from" type="date" defaultValue={from} aria-invalid={rangeError ? true : undefined} aria-describedby={rangeError ? 'low-ratings-range-error' : undefined} /></label>
+      <label>Through<input name="through" type="date" defaultValue={through} aria-invalid={rangeError ? true : undefined} aria-describedby={rangeError ? 'low-ratings-range-error' : undefined} /></label>
       <button className="primary">Apply dates</button>
     </form>
-    {rows.length ? <div className="overflow-x-auto">
+    {rangeError && <p id="low-ratings-range-error" role="alert" className="notice error">{rangeError}</p>}
+    {rows.length > 0 && <div className="overflow-x-auto">
       <table className="w-full text-left">
         <thead><tr><th scope="col">Ticket</th><th scope="col">Rating</th><th scope="col">Response date</th><th scope="col">Resolution cycle</th></tr></thead>
         <tbody>{rows.map(row => <tr key={`${row.ticket_id}:${row.cycle}`}>
@@ -24,8 +25,9 @@ function LowRatings({ ratings }: { ratings: NonNullable<Awaited<ReturnType<typeo
           <td>{row.cycle}</td>
         </tr>)}</tbody>
       </table>
-    </div> : <p>No low ratings on this page.</p>}
-    {(page > 1 || hasNext) && <nav className="mt-4 flex gap-4" aria-label="Low ratings pages">
+    </div>}
+    {!rangeError && rows.length === 0 && <p>No low ratings on this page.</p>}
+    {!rangeError && (page > 1 || hasNext) && <nav className="mt-4 flex gap-4" aria-label="Low ratings pages">
       {page > 1 && <Link href={pageLink(page - 1)}>Previous</Link>}
       {hasNext && <Link href={pageLink(page + 1)}>Next</Link>}
     </nav>}

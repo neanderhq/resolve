@@ -71,10 +71,12 @@ function responseDate(value: RatingFilters['from']) {
 
 async function lowRatings(client: PoolClient, user: Actor, tickets: ReportTicket[], filters: RatingFilters) {
   const from = responseDate(filters.from), through = responseDate(filters.through);
-  if (from && through && from > through) throw new AppError('The start date must be on or before the end date.');
   const pageInput = filters.ratingsPage ?? '1';
   if (typeof pageInput !== 'string' || !/^[1-9]\d{0,7}$/.test(pageInput)) throw new AppError('Invalid ratings page.');
   const page = Number(pageInput);
+  if (from && through && from > through) {
+    return { from, through, page, hasNext: false, rows: [], rangeError: 'The start date must be on or before the end date.' };
+  }
   const rows = (await client.query<LowRating>(`SELECT t.id ticket_id,t.number,s.rating,s.answered_at,s.cycle
     FROM satisfaction_invitations s JOIN tickets t ON t.tenant_id=s.tenant_id AND t.id=s.ticket_id
     WHERE s.tenant_id=$1 AND s.ticket_id=ANY($2::uuid[]) AND s.rating BETWEEN 1 AND 2 AND s.answered_at IS NOT NULL
@@ -82,7 +84,7 @@ async function lowRatings(client: PoolClient, user: Actor, tickets: ReportTicket
       AND ($4::date IS NULL OR s.answered_at < (($4::date + 1)::timestamp AT TIME ZONE 'UTC'))
     ORDER BY s.answered_at DESC,s.ticket_id,s.cycle LIMIT $5 OFFSET $6`,
   [user.tenant_id, tickets.map(ticket => ticket.id), from || null, through || null, ratingsPageSize + 1, (page - 1) * ratingsPageSize])).rows;
-  return { from, through, page, hasNext: rows.length > ratingsPageSize, rows: rows.slice(0, ratingsPageSize) };
+  return { from, through, page, hasNext: rows.length > ratingsPageSize, rows: rows.slice(0, ratingsPageSize), rangeError: null };
 }
 
 export async function reportData(session: string | undefined, filters: RatingFilters = {}) {

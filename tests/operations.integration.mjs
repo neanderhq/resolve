@@ -71,7 +71,12 @@ test('low ratings use UTC response dates, resolution cycles and current lead tic
   assert.equal((await reportData(sessions.agent, day)).lowRatings, null);
   await rejected(reportData(sessions.customer, day), 403);
   await rejected(reportData(sessions.manager, { from: '2025-02-30' }), 400);
-  await rejected(reportData(sessions.manager, { from: '2025-02-11', through: day.through }), 400);
+  const reversed = await reportData(sessions.manager, { from: '2025-02-11', through: day.through });
+  assert.deepEqual(reversed.satisfaction, filtered.satisfaction);
+  assert.deepEqual(reversed.lowRatings, {
+    from: '2025-02-11', through: day.through, page: 1, hasNext: false, rows: [],
+    rangeError: 'The start date must be on or before the end date.',
+  });
 
   const grant = { ticket_id: tickets.hidden, kind: 'user', target_id: fixture.users.manager.id };
   await send('admin', 'ticket-grant', grant);

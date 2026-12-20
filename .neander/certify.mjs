@@ -238,8 +238,15 @@ async function verifyLowRatings(customerCookie) {
   const through = new Date().toISOString().slice(0, 10);
   const reportPath = `/reports?from=${from}&through=${through}`;
   const section = html => html.match(/<section\b[^>]*aria-labelledby="low-ratings-heading"[^>]*>[\s\S]*?<\/section>/)?.[0];
+  const invalidThrough = '2000-01-01';
+  const invalidPage = await (await app(`/reports?from=${from}&through=${invalidThrough}`, { headers: manager })).text();
+  assert.ok(invalidPage.includes('<h1>Reports</h1>') && invalidPage.includes('<h2>Satisfaction</h2>'), 'An invalid date range preserves Reports and its aggregates');
+  const invalid = section(invalidPage);
+  assert.ok(invalid?.includes('The start date must be on or before the end date.'), 'An invalid range shows an inline error');
+  assert.deepEqual(formFields(invalid, ['from', 'through']), { from, through: invalidThrough }, 'Both entered dates remain available for correction');
   const report = section(await (await app(reportPath, { headers: manager })).text());
   assert.ok(report, 'A support manager can open the low ratings report');
+  assert.ok(!report.includes('low-ratings-range-error'), 'Correcting the dates clears the error');
   const rows = [...report.matchAll(/<tr><td><a\b[^>]*href="([^"]+)"[^>]*>#(\d+)<\/a><\/td><td>([1-5])\/5<\/td><td><time datetime="([^"]+)">([\d-]+)<\/time><\/td><td>(\d+)<\/td><\/tr>/gi)];
   assert.deepEqual(rows.map(([, path, , rating, , , cycle]) => [path, rating, cycle]).sort((a, b) => a[2] - b[2]),
     [[low, '1', '1'], [low, '2', '2']], 'Only the team’s two answered low ratings appear with their own resolution cycles');
