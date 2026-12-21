@@ -15,5 +15,5 @@ export async function boundedBody(request: Request | Response, maximum: number) 
   return Buffer.concat(chunks);
 }
 export function requestError(error: unknown) {
-  return Response.json({ error: error instanceof AppError ? error.message : 'Resolve could not complete this request.' }, { status: error instanceof AppError ? error.status : 503, headers: { 'Cache-Control': 'private, no-store' } });
+  return Response.json({ error: error instanceof AppError ? error.message : 'Support Desk could not complete this request.' }, { status: error instanceof AppError ? error.status : 503, headers: { 'Cache-Control': 'private, no-store' } });
 }

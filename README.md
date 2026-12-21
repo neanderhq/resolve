@@ -1,8 +1,8 @@
-# Resolve
+# Support Desk
 
-Resolve is an open-source customer-support workspace: a shared inbox, customer portal, scoped staff queues, public replies, private notes, protected attachments, a knowledge base, service targets and reporting. It takes inspiration from established help-desk products while keeping its own identity and implementation.
+Support Desk is an open-source customer-support workspace: a shared inbox, customer portal, scoped staff queues, public replies, private notes, protected attachments, a knowledge base, service targets and reporting. It takes inspiration from established help-desk products while keeping its own identity and implementation.
 
-## Resolve and Neander
+## Support Desk and Neander
 
 This repository is a reusable [Neander](https://neander.ai) template. **Use Template** copies its source into a fresh project, initializes PostgreSQL and opens the normal publishing workflow. Continue with ordinary prompts, edit the code and republish. Use the local seed command to explore fictional sample data during development.
 
@@ -38,13 +38,13 @@ pnpm dev
 
 Open http://127.0.0.1:3000. Sign in to **juniper-support** with admin@example.invalid (administrator), manager@example.invalid, agent@example.invalid or one of the three customer addresses (alex@example.invalid, jordan@example.invalid and bailey@example.invalid). Each account uses the password configured for that address. The .invalid addresses do not receive mail. Replace fictional accounts and rotate credentials before accepting real customer data. Rerunning initialization preserves all edited records and password hashes; it refuses an unrelated populated database.
 
-Publish Resolve in Neander and select **Set up Resolve** on its sign-in page. Enter the email address you used to publish, then open the sign-in link to create the first administrator. In **People & teams**, add a staff or customer record with no initial password, then create a setup link on the person’s record. Share the link, workspace ID and recipient email through a private channel. The link expires after 30 minutes, and issuing a replacement invalidates the previous one.
+Publish Support Desk in Neander and select **Set up Support Desk** on its sign-in page. Enter the email address you used to publish, then open the sign-in link to create the first administrator. In **People & teams**, add a staff or customer record with no initial password, then create a setup link on the person’s record. Share the link, workspace ID and recipient email through a private channel. The link expires after 30 minutes, and issuing a replacement invalidates the previous one.
 
 For scripted initialization without fictional fixtures, use `pnpm db:bootstrap` with BOOTSTRAP_WORKSPACE, BOOTSTRAP_BUSINESS, BOOTSTRAP_NAME and BOOTSTRAP_EMAIL; pipe the initial password on standard input. Bootstrap refuses an existing business database. Never use test fixtures or bootstrap to overwrite existing accounts.
 
 ## Production and migrations
 
-The canonical recipe is [.neander/compose.yaml](.neander/compose.yaml); library metadata and initialization commands are in [.neander/template.yaml](.neander/template.yaml). Database-backed Publish uses PostgreSQL with the supported nextjs-drizzle migration profile. Resolve itself continues to use raw SQL and pg, not an ORM.
+The canonical recipe is [.neander/compose.yaml](.neander/compose.yaml); library metadata and initialization commands are in [.neander/template.yaml](.neander/template.yaml). Database-backed Publish uses PostgreSQL with the supported nextjs-drizzle migration profile. Support Desk itself continues to use raw SQL and pg, not an ORM.
 
 `migrations/*.sql` is the only editable schema source. The small generator produces a checksum-aware SQL bridge and Drizzle journal for Publish. After adding a new migration, run **pnpm db:publish:generate** and commit the generated files. Never change an already applied migration. The normal build fails if the bridge is stale. Both the ordinary db:migrate command and Publish accept a database initialized by the other, retain checksum validation and preserve existing records. The same generation command appends an adapter and journal entry for a new raw migration; existing generated entries stay immutable. See [migration maintenance](docs/migrations.md).
 
@@ -66,6 +66,6 @@ The integration and recovery suites own disposable loopback PostgreSQL container
 
 From a clean checkout with the project dependencies, Docker and Playwright Chromium available, run `pnpm gallery` to generate the ordered PNGs in `.neander/screenshots` from fictional data. `pnpm gallery --verify` captures twice using fresh app processes, databases and browser sessions, then compares their pixels without writing the checked-in PNGs.
 
-An administrator can enable Neander’s five-minute SLA routing, escalation and reminder checks under **People & teams → SLA policies & scheduled checks**. Resolve can finish deferred SLA calculations in the background after ticket activity, even with scheduled checks disabled. Outbound dispatch and inbound mail still use the existing optional mail setup.
+An administrator can enable Neander’s five-minute SLA routing, escalation and reminder checks under **People & teams → SLA policies & scheduled checks**. Support Desk can finish deferred SLA calculations in the background after ticket activity, even with scheduled checks disabled. Outbound dispatch and inbound mail still use the existing optional mail setup.
 
 See [security](SECURITY.md), [limitations](docs/limitations.md), [permissions](docs/permissions.md), [operations](docs/operations.md) and [verification coverage](docs/testing.md). MIT licensed; starter provenance remains in docs/starter-provenance.json.
