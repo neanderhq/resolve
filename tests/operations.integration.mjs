@@ -37,11 +37,63 @@ before(async () => {
     await database().query('INSERT INTO messages(id,tenant_id,ticket_id,author_id,body,human_response,created_at) SELECT gen_random_uuid(),tenant_id,id,$2,\'Human reply\',true,created_at+$3*interval \'1 minute\' FROM tickets WHERE id=$1', [tickets[name], fixture.users.admin.id, minutes]);
   }
   await database().query("INSERT INTO messages(id,tenant_id,ticket_id,author_id,body,private) VALUES(gen_random_uuid(),$1,$2,$3,'Private intake is not first response',true)", [fixture.businesses.cedar, tickets.waiting, fixture.users.admin.id]);
-  for (const [cycle, rating] of [[1, 5], [2, 1]]) await database().query("INSERT INTO satisfaction_invitations(id,tenant_id,ticket_id,requester_id,cycle,rating,answered_at) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,now())", [fixture.businesses.cedar, tickets.fresh, fixture.users.customer.id, cycle, rating]);
+  const ratings = [
+    ['fresh', 1, 5, '2025-02-10T00:00:00Z'],
+    ['fresh', 2, 1, '2025-02-10T23:59:59Z'],
+    ['old', 1, 2, '2025-02-09T23:59:59Z'],
+    ['hidden', 1, 2, '2025-02-11T00:00:00Z'],
+    ['foreign', 1, 1, '2025-02-10T12:00:00Z'],
+  ];
+  for (const [ticket, cycle, rating, date] of ratings) {
+    await database().query(`INSERT INTO satisfaction_invitations(id,tenant_id,ticket_id,requester_id,cycle,rating,answered_at,comment)
+      SELECT gen_random_uuid(),tenant_id,id,requester_id,$2,$3,$4,'Private synthetic feedback' FROM tickets WHERE id=$1`, [tickets[ticket], cycle, rating, date]);
+  }
   await database().query('INSERT INTO satisfaction_invitations(id,tenant_id,ticket_id,requester_id,cycle) VALUES(gen_random_uuid(),$1,$2,$3,1)', [fixture.businesses.cedar, tickets.done, fixture.users.customer.id]);
   for (const status of ['resolved', 'open']) await database().query('INSERT INTO sla_events(tenant_id,ticket_id,snapshot) VALUES($1,$2,$3)', [fixture.businesses.cedar, tickets.fresh, { status, merged: false, policy: null }]);
 });
 after(closeDatabase);
+
+test('low ratings use UTC response dates, resolution cycles and current lead ticket scope', async () => {
+  const day = { from: '2025-02-10', through: '2025-02-10' };
+  const filtered = await reportData(sessions.manager, day);
+  const unfiltered = await reportData(sessions.manager);
+  const ticket = unfiltered.tickets.find(row => row.id === tickets.fresh);
+  assert.deepEqual(filtered.lowRatings.rows, [{
+    ticket_id: ticket.id, number: ticket.number, rating: 1, answered_at: new Date('2025-02-10T23:59:59Z'), cycle: 2,
+  }]);
+  assert.deepEqual(filtered.satisfaction, unfiltered.satisfaction);
+  assert.equal((await ticketData(sessions.manager, ticket.id)).ticket.id, ticket.id);
+  await rejected(ticketData(sessions.manager, tickets.hidden), 404);
+  await rejected(ticketData(sessions.manager, tickets.foreign), 404);
+  assert.deepEqual((await reportData(sessions.admin, day)).lowRatings.rows.map(row => row.ticket_id), [ticket.id]);
+  assert.deepEqual((await reportData(sessions.admin)).lowRatings.rows.map(row => row.ticket_id), [tickets.hidden, ticket.id, tickets.old]);
+  assert.deepEqual((await reportData(sessions.otherAdmin, day)).lowRatings.rows.map(row => row.ticket_id), [tickets.foreign]);
+  assert.equal((await reportData(sessions.agent, day)).lowRatings, null);
+  await rejected(reportData(sessions.customer, day), 403);
+  await rejected(reportData(sessions.manager, { from: '2025-02-30' }), 400);
+  const reversed = await reportData(sessions.manager, { from: '2025-02-11', through: day.through });
+  assert.deepEqual(reversed.satisfaction, filtered.satisfaction);
+  assert.deepEqual(reversed.lowRatings, {
+    from: '2025-02-11', through: day.through, page: 1, hasNext: false, rows: [],
+    rangeError: 'The start date must be on or before the end date.',
+  });
+
+  const grant = { ticket_id: tickets.hidden, kind: 'user', target_id: fixture.users.manager.id };
+  await send('admin', 'ticket-grant', grant);
+  assert.deepEqual((await reportData(sessions.manager)).lowRatings.rows.map(row => row.ticket_id), [tickets.hidden, ticket.id]);
+  await send('admin', 'ticket-grant', { ...grant, remove: 'yes' });
+  assert.deepEqual((await reportData(sessions.manager)).lowRatings.rows.map(row => row.ticket_id), [ticket.id]);
+
+  await database().query(`INSERT INTO satisfaction_invitations(id,tenant_id,ticket_id,requester_id,cycle,rating,answered_at)
+    SELECT gen_random_uuid(),tenant_id,id,requester_id,cycle,1,'2025-02-10T12:00:00Z'
+    FROM tickets CROSS JOIN generate_series(2,51) AS cycles(cycle) WHERE id=$1`, [tickets.foreign]);
+  const firstPage = (await reportData(sessions.otherAdmin, day)).lowRatings;
+  const nextPage = (await reportData(sessions.otherAdmin, { ...day, ratingsPage: '2' })).lowRatings;
+  assert.equal(firstPage.rows.length, 50);
+  assert.equal(firstPage.hasNext, true);
+  assert.deepEqual(nextPage.rows.map(row => row.cycle), [51]);
+  assert.equal(nextPage.hasNext, false);
+});
 
 test('reports scope tickets before aggregates and reconcile counts, age, workload, minutes, reopens and satisfaction', async () => {
   const data = await reportData(sessions.agent);
@@ -54,7 +106,7 @@ test('reports scope tickets before aggregates and reconcile counts, age, workloa
   const admin = await reportData(sessions.admin); assert.equal(admin.total, 5); assert.equal(admin.backlog, 3); assert.deepEqual(admin.aging, [1, 1, 0, 1]);
   assert.deepEqual(admin.resolution, { count: 2, total_minutes: 360, mean_minutes: 180 });
   assert.equal((await reportData(sessions.otherAdmin)).total, 1);
-  assert.equal((await reportData(sessions.outsideAgent)).satisfaction.invited, 0);
+  assert.deepEqual((await reportData(sessions.outsideAgent)).satisfaction, { invited: 2, answered: 2, rating_sum: 4, positive: 0, mean: 2 });
   for (const key of ['customer', 'otherCustomer']) { await rejected(reportData(sessions[key]), 403); await rejected(reportExport(sessions[key], '1'), 403); }
   await rejected(reportData(undefined), 401);
 });
@@ -146,7 +198,9 @@ test('file and ticket archives preserve bytes, grants, lifecycle, feedback and h
   for (const key of ['admin', 'agent', 'customer']) await rejected(ticketData(sessions[key], tickets.fresh), 404);
   await rejected(downloadFile(sessions.admin, id), 404);
   assert.ok(!(await workspaceData(sessions.customer, 'all')).tickets.some(ticket => ticket.id === tickets.fresh));
-  assert.ok(!(await reportData(sessions.admin)).tickets.some(ticket => ticket.id === tickets.fresh));
+  const report = await reportData(sessions.admin);
+  assert.ok(!report.tickets.some(ticket => ticket.id === tickets.fresh));
+  assert.ok(!report.lowRatings.rows.some(row => row.ticket_id === tickets.fresh));
   const invitation = (await database().query('SELECT id FROM satisfaction_invitations WHERE ticket_id=$1 LIMIT 1', [tickets.fresh])).rows[0].id;
   await rejected(send('customer', 'satisfaction-answer', { invitation_id: invitation, rating: '5', comment: '' }), 404);
   const delivery = randomUUID(); await database().query('INSERT INTO mail_outbox(id,tenant_id,ticket_id,message_id,recipient_id) VALUES($1,$2,$3,$4,$5)', [delivery, fixture.businesses.cedar, tickets.fresh, message, fixture.users.customer.id]);

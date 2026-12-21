@@ -187,6 +187,85 @@ async function verifyRequesterHistory(customerCookie) {
   console.info('PASS: hosted requester history shows exactly two authorized links after reload, opens both conversations, and omits the restricted conversation and private note.');
 }
 
+async function verifyLowRatings(customerCookie) {
+  async function staffAccount(role) {
+    const email = `fictional-ratings-${role}@example.invalid`;
+    const password = `Resolve-${randomUUID()}`;
+    await action('contact', { name: `Fictional ratings ${role}`, email, role, password });
+    const signedIn = session(await action('login', { workspace, email, password }, { anonymous: true }));
+    return { Cookie: signedIn };
+  }
+  const manager = await staffAccount('manager');
+  const agent = await staffAccount('agent');
+  const customer = { Cookie: customerCookie };
+  const directory = await (await app('/manage')).text();
+  const managerEntry = [...directory.matchAll(/<details\b[^>]*class="person"[^>]*>[\s\S]*?<\/details>/g)]
+    .find(([entry]) => entry.includes('fictional-ratings-manager@example.invalid'));
+  assert.ok(managerEntry, 'The fictional support manager is in the directory');
+  const { id: managerId } = formFields(managerEntry[0], ['id']);
+
+  async function createTicket(subject, share = true) {
+    const response = await action('create-ticket', { subject, body: 'Fictional rating fixture conversation' }, { headers: customer });
+    const { redirect } = await response.json();
+    assert.match(redirect, /^\/tickets\/[a-f0-9-]{36}$/);
+    if (share) await action('ticket-grant', { ticket_id: redirect.split('/').at(-1), kind: 'user', target_id: managerId });
+    return redirect;
+  }
+  async function setStatus(path, status) {
+    const html = await (await app(path)).text();
+    const fields = formFields(html, ['ticket_id', 'actor_id', 'version']);
+    await action('status', { ...fields, status, resolution_details: 'Fictional resolution' });
+  }
+  const comment = 'Fictional confidential feedback';
+  async function answer(path, rating) {
+    const html = await (await app(path, { headers: customer })).text();
+    const section = html.match(/<section\b[^>]*class="panel satisfaction"[^>]*>[\s\S]*?<\/section>/)?.[0];
+    assert.ok(section, 'The requester has a satisfaction panel');
+    await action('satisfaction-answer', { ...formFields(section, ['actor_id', 'invitation_id']), rating, comment }, { headers: customer });
+  }
+  const lowSubject = 'Fictional reopened ratings ticket';
+  const low = await createTicket(lowSubject);
+  const positive = await createTicket('Fictional satisfied rating ticket');
+  const unanswered = await createTicket('Fictional unanswered rating ticket');
+  const restricted = await createTicket('Fictional restricted rating ticket', false);
+  const from = new Date().toISOString().slice(0, 10);
+  await setStatus(low, 'resolved'); await answer(low, '1');
+  await setStatus(low, 'open');
+  await setStatus(low, 'resolved'); await answer(low, '2');
+  await setStatus(positive, 'resolved'); await answer(positive, '5');
+  await setStatus(unanswered, 'resolved');
+  await setStatus(restricted, 'resolved'); await answer(restricted, '1');
+  const through = new Date().toISOString().slice(0, 10);
+  const reportPath = `/reports?from=${from}&through=${through}`;
+  const section = html => html.match(/<section\b[^>]*aria-labelledby="low-ratings-heading"[^>]*>[\s\S]*?<\/section>/)?.[0];
+  const invalidThrough = '2000-01-01';
+  const invalidPage = await (await app(`/reports?from=${from}&through=${invalidThrough}`, { headers: manager })).text();
+  assert.ok(invalidPage.includes('<h1>Reports</h1>') && invalidPage.includes('<h2>Satisfaction</h2>'), 'An invalid date range preserves Reports and its aggregates');
+  const invalid = section(invalidPage);
+  assert.ok(invalid?.includes('The start date must be on or before the end date.'), 'An invalid range shows an inline error');
+  assert.deepEqual(formFields(invalid, ['from', 'through']), { from, through: invalidThrough }, 'Both entered dates remain available for correction');
+  const report = section(await (await app(reportPath, { headers: manager })).text());
+  assert.ok(report, 'A support manager can open the low ratings report');
+  assert.ok(!report.includes('low-ratings-range-error'), 'Correcting the dates clears the error');
+  const rows = [...report.matchAll(/<tr><td><a\b[^>]*href="([^"]+)"[^>]*>#(\d+)<\/a><\/td><td>([1-5])\/5<\/td><td><time datetime="([^"]+)">([\d-]+)<\/time><\/td><td>(\d+)<\/td><\/tr>/gi)];
+  assert.deepEqual(rows.map(([, path, , rating, , , cycle]) => [path, rating, cycle]).sort((a, b) => a[2] - b[2]),
+    [[low, '1', '1'], [low, '2', '2']], 'Only the team’s two answered low ratings appear with their own resolution cycles');
+  for (const [, , , , timestamp, date] of rows) {
+    assert.ok(date >= from && date <= through && timestamp.startsWith(date), 'Both rows show their UTC response dates');
+  }
+  for (const hidden of [positive, unanswered, restricted, comment]) assert.ok(!report.includes(hidden), 'Excluded fixture data stays out of the report');
+  const conversation = await (await app(rows[0][1], { headers: manager })).text();
+  assert.ok(conversation.includes(lowSubject) && conversation.includes('Fictional rating fixture conversation'), 'Report link opens the ticket history');
+  await app(restricted, { headers: manager, status: 404 });
+  const old = section(await (await app('/reports?through=2000-01-01', { headers: manager })).text());
+  assert.ok(old?.includes('No low ratings on this page.'), 'Earlier response dates exclude the fictional ratings');
+  assert.equal(section(await (await app(reportPath, { headers: agent })).text()), undefined, 'Agent keeps aggregate Reports only');
+  await app(reportPath, { headers: customer, status: 404 });
+  await action('logout', {}, { headers: manager });
+  await action('logout', {}, { headers: agent });
+  console.info('PASS: hosted low ratings report filters UTC response dates, shows both reopened resolution cycles, opens ticket history and respects staff roles and ticket grants.');
+}
+
 const seen = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
 await action('setup-link', { email: inbox });
 const deadline = Date.now() + 150_000;
@@ -236,6 +315,7 @@ try {
   assert.ok(saved.includes(subject), 'Staff can read the stored customer ticket');
   await verifyServiceHandoff(created.redirect, subject, customer);
   await verifyRequesterHistory(customer);
+  await verifyLowRatings(customer);
   cookie = customer;
   await action('logout');
   cookie = adminCookie;
@@ -258,7 +338,7 @@ try {
 
 await writeFile(process.argv[2], JSON.stringify({
   auth: { status: 'passed', reference: `workspace:${workspace}` },
-  database: { status: 'passed', reference: `ticket:${ticketId}` },
+  database: { status: 'passed', reference: `ticket:${ticketId}; low-ratings:utc-dates,resolution-cycles,history,roles,ticket-grants` },
   email: { status: 'passed', reference: `message:${messageId}` },
   scheduling: { status: 'passed', reference: `scheduled-sla:${ticketId}` },
   functions: { status: 'passed', reference: `resolve-sla-escalation:${ticketId}` },

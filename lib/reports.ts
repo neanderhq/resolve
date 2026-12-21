@@ -8,6 +8,9 @@ import { csvDocument } from './csv.ts';
 
 type ReportTicket = { id: string; number: string; subject: string; status: string; assignee_id: string | null; assignee: string | null; created_at: Date; resolved_at: Date | null; first_response_at: Date | null; reopens: number };
 type Feedback = { invited: number; answered: number; rating_sum: number; positive: number };
+type RatingFilters = { from?: string | string[]; through?: string | string[]; ratingsPage?: string | string[] };
+type LowRating = { ticket_id: string; number: string; rating: number; answered_at: Date; cycle: number };
+const ratingsPageSize = 50;
 export const reportDefinitions = [
   'Scope: current ticket access, current business, nonmerged and nonarchived tickets, all creation dates. Hidden tickets are removed before every aggregate.',
   'Backlog: new/open/pending_customer. Age is wall-clock time since creation at the report timestamp; buckets are <1 day, 1–<7, 7–<30 and 30+ days. Workload counts backlog by current assignee.',
@@ -57,8 +60,40 @@ async function reportSnapshot(client: PoolClient, user: Actor) {
   const resolution = durations(tickets.filter(ticket => ['resolved', 'closed'].includes(ticket.status) && ticket.resolved_at).map(ticket => Math.max(0, ticket.resolved_at!.getTime() - ticket.created_at.getTime()) / 60000));
   return { at, tickets, total: tickets.length, backlog: backlog.length, aging, workload: [...workload.values()], response, resolution, reopens: tickets.reduce((total, ticket) => total + ticket.reopens, 0), sla, satisfaction: { ...feedback, mean: feedback.answered ? feedback.rating_sum / feedback.answered : null } };
 }
-export async function reportData(session: string | undefined) {
-  return transaction(async client => { const user = await authorized(client, session); return { user, ...await reportSnapshot(client, user) }; });
+function responseDate(value: RatingFilters['from']) {
+  if (value === undefined || value === '') return '';
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000') ||
+      !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) {
+    throw new AppError('Use valid response dates.');
+  }
+  return value;
+}
+
+async function lowRatings(client: PoolClient, user: Actor, tickets: ReportTicket[], filters: RatingFilters) {
+  const from = responseDate(filters.from), through = responseDate(filters.through);
+  const pageInput = filters.ratingsPage ?? '1';
+  if (typeof pageInput !== 'string' || !/^[1-9]\d{0,7}$/.test(pageInput)) throw new AppError('Invalid ratings page.');
+  const page = Number(pageInput);
+  if (from && through && from > through) {
+    return { from, through, page, hasNext: false, rows: [], rangeError: 'The start date must be on or before the end date.' };
+  }
+  const rows = (await client.query<LowRating>(`SELECT t.id ticket_id,t.number,s.rating,s.answered_at,s.cycle
+    FROM satisfaction_invitations s JOIN tickets t ON t.tenant_id=s.tenant_id AND t.id=s.ticket_id
+    WHERE s.tenant_id=$1 AND s.ticket_id=ANY($2::uuid[]) AND s.rating BETWEEN 1 AND 2 AND s.answered_at IS NOT NULL
+      AND ($3::date IS NULL OR s.answered_at >= ($3::date::timestamp AT TIME ZONE 'UTC'))
+      AND ($4::date IS NULL OR s.answered_at < (($4::date + 1)::timestamp AT TIME ZONE 'UTC'))
+    ORDER BY s.answered_at DESC,s.ticket_id,s.cycle LIMIT $5 OFFSET $6`,
+  [user.tenant_id, tickets.map(ticket => ticket.id), from || null, through || null, ratingsPageSize + 1, (page - 1) * ratingsPageSize])).rows;
+  return { from, through, page, hasNext: rows.length > ratingsPageSize, rows: rows.slice(0, ratingsPageSize), rangeError: null };
+}
+
+export async function reportData(session: string | undefined, filters: RatingFilters = {}) {
+  return transaction(async client => {
+    const user = await authorized(client, session);
+    const snapshot = await reportSnapshot(client, user);
+    const ratings = user.role === 'admin' || user.role === 'manager' ? await lowRatings(client, user, snapshot.tickets, filters) : null;
+    return { user, ...snapshot, lowRatings: ratings };
+  });
 }
 export async function auditEvent(client: PoolClient, user: Actor, kind: string, resource: string | null, detail: Record<string, unknown> = {}) {
   await client.query('INSERT INTO operation_events(tenant_id,actor_id,kind,resource_id,detail) VALUES($1,$2,$3,$4,$5)', [user.tenant_id, user.id, kind, resource, detail]);
