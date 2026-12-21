@@ -1,7 +1,8 @@
 import type { PoolClient } from 'pg';
 import { staff, type Actor } from './auth.ts';
 import { transaction } from './db.ts';
-import { authorized, scope, visibility } from './resolve.ts';
+import { authorized, scope } from './resolve.ts';
+import { ticketVisibility } from './collaboration.ts';
 import { AppError } from './security.ts';
 import { replaySla, type SlaEvent } from './sla-clock.ts';
 import { csvDocument } from './csv.ts';
@@ -13,7 +14,7 @@ export const reportSlaWorkLimit = 8192;
 const historyBatchSize = 256;
 const activeStatuses = ['new', 'open', 'pending_customer'];
 const completedStatuses = ['resolved', 'closed'];
-const reportScope = `t.tenant_id=$1 AND ${visibility} AND t.merged_into IS NULL AND t.archived_at IS NULL`;
+const reportScope = `t.tenant_id=$1 AND ${ticketVisibility('$2::text', '$3', '$4')} AND t.merged_into IS NULL AND t.archived_at IS NULL`;
 
 export const reportDefinitions = [
   'Scope: current ticket access, current business, nonmerged and nonarchived tickets, all creation dates. Hidden tickets are removed before every aggregate.',
