@@ -141,7 +141,11 @@ async function verifyRequesterHistory(customerCookie) {
   await action('contact', { name: 'Fictional history agent', email, role: 'agent', password });
   const agentCookie = session(await action('login', login, { anonymous: true }));
   const agentHeaders = { Cookie: agentCookie };
-  const { composer_actor_id: agentId } = formFields(await (await app('/', { headers: agentHeaders })).text(), ['composer_actor_id']);
+  const directory = await (await app('/manage')).text();
+  const people = [...directory.matchAll(/<details\b[^>]*class="person"[^>]*>[\s\S]*?<\/details>/g)]
+    .map(match => match[0]).filter(person => person.includes(email));
+  assert.equal(people.length, 1, 'The admin directory contains the newly created fictional agent');
+  const { id: agentId } = formFields(people[0], ['id']);
 
   const subjects = ['Fictional purchase conversation', 'Fictional refund conversation', 'Fictional restricted conversation'];
   const create = async subject => {
