@@ -24,13 +24,13 @@ import project from '../project.json' with { type:'json' };
 async function verifyNativeCredentialForms(browser, origin) {
   const password = `synthetic-${randomUUID()}`;
   const journeys = [
-    { path: '/login', fields: { workspace: 'synthetic-cedar', email: 'native-form@example.invalid', password } },
-    { path: '/reset', fields: { password } },
-    { path: '/accept', fields: { password } },
+    { path: '/login', button: 'Sign in', fields: { workspace: 'synthetic-cedar', email: 'native-form@example.invalid', password } },
+    { path: '/reset', button: 'Set new password', fields: { password } },
+    { path: '/accept', button: 'Set new password', fields: { password } },
   ];
   const context = await browser.newContext({ javaScriptEnabled: false });
   try {
-    for (const { path, fields } of journeys) {
+    for (const { path, button, fields } of journeys) {
       const page = await context.newPage();
       await page.goto(origin + path);
       const form = page.locator('form').filter({ has: page.locator('input[name="password"]') });
@@ -45,7 +45,8 @@ async function verifyNativeCredentialForms(browser, origin) {
         : route.fallback());
       const [request] = await Promise.all([
         page.waitForRequest(request => request.isNavigationRequest() && request.frame() === page.mainFrame()),
-        form.locator('[type="submit"]').click(),
+        page.waitForEvent('framenavigated', frame => frame === page.mainFrame()),
+        form.getByRole('button', { name: button, exact: true }).click(),
       ]);
       await page.waitForLoadState();
       assert.equal(request.method(), 'POST', `${path} submits a native POST`);
@@ -58,7 +59,7 @@ async function verifyNativeCredentialForms(browser, origin) {
       const session = await context.newCDPSession(page);
       const { entries, currentIndex } = await session.send('Page.getNavigationHistory');
       assert.ok(currentIndex > 0, `${path} commits the submission to navigation history`);
-      assert.ok(entries.slice(1).every(entry => entry.url === origin + path), `${path} keeps credentials out of navigation history`);
+      assert.ok(entries.every(entry => entry.url === origin + path || entry.url === 'about:blank'), `${path} keeps credentials out of navigation history`);
       await page.close();
     }
   } finally {
