@@ -130,7 +130,7 @@ try {
   const outbound = attempts[beforeOutbound];
   assert.ok(!Object.hasOwn(outbound.payload, 'reply_to'), 'Outbound-only provider payload omits Reply-To');
   assert.deepEqual(outbound.payload.to, [fixture.users.customer.email]);
-  assert.equal(outbound.payload.from, 'Resolve <support@example.invalid>');
+  assert.equal(outbound.payload.from, 'Support Desk <support@example.invalid>');
   assert.ok(outbound.payload.text.includes('Outbound-only packaged worker reply'));
   const outboundStored = (await database().query('SELECT * FROM mail_outbox WHERE id=$1', [outbound.key])).rows[0];
   assert.equal(outboundStored.ticket_id, outboundTicket);
