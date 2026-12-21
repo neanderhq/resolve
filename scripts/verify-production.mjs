@@ -20,6 +20,54 @@ import { browserAttachments } from './attachment-browser.mjs';
 import { browserOperations } from './operations-browser.mjs';
 import { openSetup, openSetupClaim } from './gallery-journeys.mjs';
 import project from '../project.json' with { type:'json' };
+
+async function verifyNativeCredentialForms(browser, origin) {
+  const password = `synthetic-${randomUUID()}`;
+  const journeys = [
+    { path: '/login', button: 'Sign in', fields: { workspace: 'synthetic-cedar', email: 'native-form@example.invalid', password } },
+    { path: '/reset', button: 'Set new password', fields: { password } },
+    { path: '/accept', button: 'Set new password', fields: { password } },
+  ];
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  try {
+    for (const { path, button, fields } of journeys) {
+      const page = await context.newPage();
+      await page.goto(origin + path);
+      const form = page.locator('form').filter({ has: page.locator('input[name="password"]') });
+      assert.equal(await form.getAttribute('method'), 'post', `${path} declares a native POST before entering credentials`);
+      for (const [name, value] of Object.entries(fields)) {
+        await form.locator(`input[name="${name}"]`).fill(value);
+      }
+
+      // Commit the native navigation in Chromium without invoking a server action.
+      await page.route('**/*', route => route.request().isNavigationRequest()
+        ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Submitted</title>' })
+        : route.fallback());
+      const [request] = await Promise.all([
+        page.waitForRequest(request => request.isNavigationRequest() && request.frame() === page.mainFrame()),
+        page.waitForEvent('framenavigated', frame => frame === page.mainFrame()),
+        form.getByRole('button', { name: button, exact: true }).click(),
+      ]);
+      await page.waitForLoadState();
+      assert.equal(request.method(), 'POST', `${path} submits a native POST`);
+      assert.ok(request.url() === origin + path, `${path} keeps credentials out of the request URL`);
+      const body = new URLSearchParams(request.postData());
+      for (const [name, value] of Object.entries(fields)) {
+        assert.ok(body.get(name) === value, `${path} sends ${name} only in the body`);
+      }
+
+      const session = await context.newCDPSession(page);
+      const { entries, currentIndex } = await session.send('Page.getNavigationHistory');
+      assert.ok(currentIndex > 0, `${path} commits the submission to navigation history`);
+      assert.ok(entries.every(entry => entry.url === origin + path || entry.url === 'about:blank'), `${path} keeps credentials out of navigation history`);
+      await page.close();
+    }
+  } finally {
+    await context.close();
+  }
+  console.log('PASS: Chromium with scripts disabled keeps sign-in, reset and invitation credentials in POST bodies and out of request URLs and navigation history.');
+}
+
 const image=process.env.NEANDER_TEMPLATE_IMAGE||'neander-app-starter:ci';
 const name='resolve-check-'+randomUUID(),port=await freePort(),origin=`http://127.0.0.1:${port}`;
 const network=name+'-net',db=name+'-db',password=randomBytes(24).toString('hex');
@@ -62,6 +110,7 @@ try {
   assert.equal(publisher.status,409,'The built app loaded the mounted publisher adapter');
   assert.deepEqual(await publisher.json(),{error:'The original publisher needs to verify their account in Neander.'});
   browser=await chromium.launch({headless:true});
+  await verifyNativeCredentialForms(browser, origin);
   const setupPage=await browser.newPage({viewport:{width:375,height:812}});
   await openSetup(setupPage, origin);
   const setupCard=setupPage.locator('[data-slot="card"]');
