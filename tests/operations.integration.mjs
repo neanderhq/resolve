@@ -10,7 +10,7 @@ import { database, closeDatabase } from '../lib/db.ts';
 import { signIn, resetPassword } from '../lib/auth.ts';
 import { digest, SESSION_COOKIE } from '../lib/security.ts';
 import { mutate, ticketData, workspaceData } from '../lib/resolve.ts';
-import { reportData, reportExport } from '../lib/reports.ts';
+import { reportData, reportExport, reportSlaWorkLimit } from '../lib/reports.ts';
 import { operationsData } from '../lib/operations.ts';
 import { uploadFile, downloadFile } from '../lib/files.ts';
 import { dispatchMail } from '../lib/mail-outbox.ts';
@@ -99,6 +99,56 @@ test('CSV exports are scoped, spreadsheet-safe, audited and revoked access is re
   assert.equal((await reportData(sessions.agent)).total, 0);
   assert.ok(!(await reportExport(sessions.agent, '1')).includes('HYPERLINK'));
   await database().query('INSERT INTO group_members VALUES($1,$2,$3)', [fixture.businesses.cedar, fixture.groups.cedar, fixture.users.agent.id]);
+});
+test('report viewing and both CSV variants share a cumulative SLA history budget', { timeout: 10000 }, async () => {
+  const tenant = fixture.businesses.cedar;
+  const fixtureId = randomUUID();
+  const appendHistory = (ids, count) => database().query(`INSERT INTO sla_events(tenant_id,ticket_id,occurred_at,snapshot)
+    SELECT $1,ticket_id,statement_timestamp(),jsonb_build_object('status',CASE WHEN n%2=1 THEN 'open' ELSE 'resolved' END,
+      'merged',false,'policy',null,'fixture',$4::text) FROM unnest($2::uuid[]) AS tickets(ticket_id)
+    CROSS JOIN generate_series(1,$3::int) AS events(n) ORDER BY ticket_id,n`, [tenant, ids, count, fixtureId]);
+  const countAudits = async () => (await database().query(`SELECT count(*)::int AS count FROM operation_events
+    WHERE tenant_id=$1 AND kind='report-export'`, [tenant])).rows[0].count;
+  async function exportResponse(kind) {
+    const url = new URL(`/api/reports/export?kind=${kind}`, process.env.APP_ORIGIN);
+    const headers = { cookie: `${SESSION_COOKIE}=${sessions.agent}`, origin: url.origin };
+    return exportRoute.POST(new NextRequest(url, { method: 'POST', headers }));
+  }
+
+  try {
+    await appendHistory([tickets.hidden], reportSlaWorkLimit + 1);
+    await appendHistory([tickets.fresh], 257);
+    const view = await reportData(sessions.agent);
+    assert.equal(view.oversized, null);
+    assert.equal(view.total, 3);
+    assert.equal(view.reopens, 129);
+    const summary = await exportResponse('summary');
+    assert.equal(summary.status, 200);
+    assert.match(await summary.text(), /"reopen_transitions","129","3"/);
+    const initialAudits = await countAudits();
+
+    // Each ticket fits on its own. The combined replay exceeds the budget even though the loaded rows fit.
+    await appendHistory([tickets.fresh, tickets.done], Math.floor(reportSlaWorkLimit / 3));
+    async function assertOversized() {
+      const view = await reportData(sessions.agent);
+      assert.match(view.oversized, /SLA history work limit/);
+      assert.equal(view.total, undefined);
+      for (const kind of ['tickets', 'summary']) {
+        const response = await exportResponse(kind);
+        assert.equal(response.status, 413);
+        assert.equal(response.headers.get('content-type'), 'application/json');
+        assert.deepEqual(await response.json(), { error: view.oversized });
+      }
+      assert.equal(await countAudits(), initialAudits);
+    }
+    await assertOversized();
+
+    // The cumulative row loading limit also rejects before replay when histories grow further.
+    await appendHistory([tickets.fresh, tickets.done], Math.floor(reportSlaWorkLimit / 5));
+    await assertOversized();
+  } finally {
+    await database().query("DELETE FROM sla_events WHERE tenant_id=$1 AND snapshot->>'fixture'=$2", [tenant, fixtureId]);
+  }
 });
 test('admin CSV imports validate all rows atomically, strict headers, duplicate keys and tenant references', async () => {
   const run = (kind, csv, key = 'admin') => send(key, 'ops-import', { kind, csv });
