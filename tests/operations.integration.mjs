@@ -127,12 +127,12 @@ test('CSV export rejects access lost after the snapshot and records no successfu
   const membership = [fixture.businesses.cedar, fixture.groups.cedar, fixture.users.agent.id];
   const initialAudits = await countReportExports();
   const query = pg.Client.prototype.query;
-  let snapshotClient, revoked = false;
+  const snapshotClients = new WeakSet();
+  let revoked = false;
   const probe = t.mock.method(pg.Client.prototype, 'query', function (sql, ...args) {
-    if (sql === 'SELECT clock_timestamp() at') snapshotClient = this;
+    if (sql === 'SELECT clock_timestamp() at') snapshotClients.add(this);
     const result = query.call(this, sql, ...args);
-    if (sql !== 'COMMIT' || this !== snapshotClient) return result;
-    snapshotClient = undefined;
+    if (sql !== 'COMMIT' || !snapshotClients.delete(this)) return result;
     // Commit releases the snapshot's shared lock. Make the permission change before export can begin the audit.
     return result.then(async commit => {
       await transaction(async writer => {
@@ -187,7 +187,7 @@ test('report viewing and both CSV variants share a cumulative SLA history budget
     const batchSizes = [];
     t.mock.method(pg.Client.prototype, 'query', function (sql, ...args) {
       const result = query.call(this, sql, ...args);
-      if (typeof sql !== 'string' || !/\bFROM\s+sla_events\b/i.test(sql)) return result;
+      if (typeof sql !== 'string' || !/^\s*SELECT\b[\s\S]*\bFROM\s+sla_events\b/i.test(sql)) return result;
       return result.then(batch => {
         batchSizes.push(batch.rowCount);
         return batch;
