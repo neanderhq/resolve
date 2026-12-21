@@ -10,7 +10,7 @@ type ReportTicket = { id: string; number: string; subject: string; status: strin
 type ReportEvent = SlaEvent & { id: string; ticket_id: string };
 type Feedback = { invited: number; answered: number; rating_sum: number; positive: number };
 export const reportSlaWorkLimit = 8192;
-const historyBatchSize = 128;
+const historyBatchSize = 256;
 const activeStatuses = ['new', 'open', 'pending_customer'];
 const completedStatuses = ['resolved', 'closed'];
 const reportScope = `t.tenant_id=$1 AND ${visibility} AND t.merged_into IS NULL AND t.archived_at IS NULL`;
@@ -42,6 +42,7 @@ async function readReport(client: PoolClient, user: Actor) {
   let remaining = reportSlaWorkLimit;
   let afterTicket = '00000000-0000-0000-0000-000000000000', afterEvent = '0';
   while (ids.length) {
+    // Follow the tenant/ticket/id index and read one extra row only to detect exhaustion.
     const limit = Math.min(historyBatchSize, remaining + 1);
     const { rows } = await client.query<ReportEvent>(`SELECT ticket_id,id,occurred_at,snapshot,human_response FROM sla_events
       WHERE tenant_id=$1 AND ticket_id=ANY($2::uuid[]) AND (ticket_id,id)>($3::uuid,$4::bigint)
@@ -63,6 +64,7 @@ async function readReport(client: PoolClient, user: Actor) {
 
 function summarizeReport({ at, tickets, feedback, history, remaining }: Awaited<ReturnType<typeof readReport>>) {
   function run<T>(work: Generator<void, T>) {
+    // The replay yields for each event and for calendar work, even on cache hits.
     let step = work.next();
     while (!step.done) {
       if (remaining === 0) throw oversizedHistory();

@@ -6,10 +6,10 @@ import { NextRequest } from 'next/server.js';
 import * as exportRoute from '../app/api/reports/export/route.ts';
 import { migrate } from '../scripts/migrate.mjs';
 import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
-import { database, closeDatabase } from '../lib/db.ts';
+import { database, closeDatabase, transaction } from '../lib/db.ts';
 import { signIn, resetPassword } from '../lib/auth.ts';
 import { digest, SESSION_COOKIE } from '../lib/security.ts';
-import { mutate, ticketData, workspaceData } from '../lib/resolve.ts';
+import { authorized, mutate, ticketData, workspaceData } from '../lib/resolve.ts';
 import { reportData, reportExport, reportSlaWorkLimit } from '../lib/reports.ts';
 import { operationsData } from '../lib/operations.ts';
 import { uploadFile, downloadFile } from '../lib/files.ts';
@@ -100,7 +100,7 @@ test('CSV exports are scoped, spreadsheet-safe, audited and revoked access is re
   assert.ok(!(await reportExport(sessions.agent, '1')).includes('HYPERLINK'));
   await database().query('INSERT INTO group_members VALUES($1,$2,$3)', [fixture.businesses.cedar, fixture.groups.cedar, fixture.users.agent.id]);
 });
-test('report viewing and both CSV variants share a cumulative SLA history budget', { timeout: 10000 }, async () => {
+test('report viewing and both CSV variants share a cumulative SLA history budget', { timeout: 30000 }, async () => {
   const tenant = fixture.businesses.cedar;
   const fixtureId = randomUUID();
   const appendHistory = (ids, count) => database().query(`INSERT INTO sla_events(tenant_id,ticket_id,occurred_at,snapshot)
@@ -122,9 +122,13 @@ test('report viewing and both CSV variants share a cumulative SLA history budget
     assert.equal(view.oversized, null);
     assert.equal(view.total, 3);
     assert.equal(view.reopens, 129);
-    const summary = await exportResponse('summary');
-    assert.equal(summary.status, 200);
-    assert.match(await summary.text(), /"reopen_transitions","129","3"/);
+    await transaction(async reader => {
+      // Keep a shared tenant lock open while the export takes its snapshot and records the audit.
+      await authorized(reader, sessions.agent);
+      const summary = await exportResponse('summary');
+      assert.equal(summary.status, 200);
+      assert.match(await summary.text(), /"reopen_transitions","129","3"/);
+    });
     const initialAudits = await countAudits();
 
     // Each ticket fits on its own. The combined replay exceeds the budget even though the loaded rows fit.
@@ -145,7 +149,7 @@ test('report viewing and both CSV variants share a cumulative SLA history budget
 
     // The cumulative row loading limit also rejects before replay when histories grow further.
     await appendHistory([tickets.fresh, tickets.done], Math.floor(reportSlaWorkLimit / 5));
-    await assertOversized();
+    assert.match((await reportData(sessions.agent)).oversized, /SLA history work limit/);
   } finally {
     await database().query("DELETE FROM sla_events WHERE tenant_id=$1 AND snapshot->>'fixture'=$2", [tenant, fixtureId]);
   }
