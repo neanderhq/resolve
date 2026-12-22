@@ -3,7 +3,7 @@ import { tickets } from './template-fixtures.mjs';
 
 export async function openSetup(page, origin) {
   await page.goto(origin);
-  await page.getByRole('link', { name: 'Set up Support Desk', exact: true }).press('Enter');
+  await page.getByRole('link', { name: 'Set up Neander Support Desk', exact: true }).press('Enter');
   await page.waitForURL(`${origin}/setup`);
   await page.getByRole('heading', { name: 'Set up your support workspace', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Send sign-in link', exact: true }).waitFor();

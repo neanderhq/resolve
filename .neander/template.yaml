@@ -1,7 +1,7 @@
 contract_version: 1
 minimum_neander_release: "2026.12.1797358504"
 id: resolve
-title: Support Desk
+title: Neander Support Desk
 description: |
   **Give every support conversation a clear next step.**
 

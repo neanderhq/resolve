@@ -3,7 +3,7 @@ import { AppError, email } from './security.ts';
 export type ProviderMail = { to: string; subject: string; text: string; html?: string; idempotencyKey: string; signal: AbortSignal; replyTo?: string; from?: string };
 export function configuredSender() {
   const configured = process.env.EMAIL_FROM || '';
-  return `Support Desk <${email(configured.match(/^[^<>\r\n]*<([^<>\r\n]+)>$/)?.[1] || configured)}>`;
+  return `Neander Support Desk <${email(configured.match(/^[^<>\r\n]*<([^<>\r\n]+)>$/)?.[1] || configured)}>`;
 }
 export async function sendProviderMail(mail: ProviderMail, request: typeof fetch = fetch): Promise<{ id: string }> {
   if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) throw new AppError('Email provider is not configured.', 503);

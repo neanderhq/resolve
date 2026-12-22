@@ -307,7 +307,7 @@ try {
       assert.equal((await post('reset',{token:legacyInvitation,password:fixture.password})).status,400);
       const invitePage=await browser.newPage({viewport:{width:375,height:812}});
       await invitePage.goto(await setupLink.inputValue());
-      await invitePage.getByRole('heading',{name:'Accept your Support Desk invitation',exact:true}).waitFor();
+      await invitePage.getByRole('heading',{name:'Accept your Neander Support Desk invitation',exact:true}).waitFor();
       const newPassword=invitePage.getByLabel('New password',{exact:true});
       assert.equal(await newPassword.getAttribute('data-slot'),'input');
       assert.ok(await invitePage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

@@ -46,14 +46,14 @@ async function firstPublisherEmail() {
   const mode = process.env.NEANDER_AUTH_CREDENTIAL_MODE;
   if (!address && mode === undefined) {
     const helper = process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
-    if (!helper) throw new AppError("Publish or open a managed Preview in Neander before setting up Support Desk.", 503);
+    if (!helper) throw new AppError("Publish or open a managed Preview in Neander before setting up Neander Support Desk.", 503);
     if (!isAbsolute(helper)) throw unavailable();
     let owner: unknown;
     try {
       const { requestPreviewOwner } = requireRuntime(helper) as { requestPreviewOwner: () => Promise<string | null> };
       owner = await withProviderDeadline(requestPreviewOwner());
     } catch { throw unavailable(); }
-    if (owner === null) throw new AppError("Only the project owner can set up Support Desk in Preview.", 403);
+    if (owner === null) throw new AppError("Only the project owner can set up Neander Support Desk in Preview.", 403);
     return publisherEmail(owner);
   }
 

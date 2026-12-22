@@ -80,7 +80,7 @@ async function main(){
   await account.getByText('Avery Chen', {exact:true}).waitFor();
   await page.keyboard.press('Escape');
   await account.waitFor({state:'hidden'});
-  assert.equal(await page.title(),'Support Desk');
+  assert.equal(await page.title(),'Neander Support Desk');
   const capture=process.env.RESOLVE_CAPTURE_DIRECTORY;if(capture){await mkdir(join(capture,'screenshots'),{recursive:true});await page.screenshot({path:join(capture,'thumbnail.png'),animations:'disabled',fullPage:true});}
   for (const view of templateViews) {
     await openTemplateView(page, origin, view);

@@ -24,16 +24,16 @@ function layout(preview: string, title: string, content: string) {
     '<tr><td align="center" style="padding:20px 12px;">' +
     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;max-width:560px;table-layout:fixed;background:#ffffff;border:1px solid #e4e8df;border-radius:12px;">' +
     '<tr><td align="left" style="padding:24px 24px 20px;font:16px/1.5 Arial,Helvetica,sans-serif;color:#22372f;' + wrapping + '">' +
-    '<p style="margin:0 0 18px;color:' + brand + ';font-size:19px;font-weight:700;">Support Desk</p>' +
+    '<p style="margin:0 0 18px;color:' + brand + ';font-size:19px;font-weight:700;">Neander Support Desk</p>' +
     '<h1 style="margin:0 0 18px;font-size:25px;line-height:1.25;' + wrapping + '">' + escapeText(title) + '</h1>' +
     content +
-    '<p style="margin:22px 0 0;padding-top:16px;border-top:1px solid #e4e8df;color:#4e6359;font-size:14px;">Support Desk support workspace</p>' +
+    '<p style="margin:22px 0 0;padding-top:16px;border-top:1px solid #e4e8df;color:#4e6359;font-size:14px;">Neander Support Desk support workspace</p>' +
     '</td></tr></table></td></tr></table></body></html>';
 }
 
 export function passwordResetMail(workspace: string, resetUrl: string) {
-  const subject = 'Reset your Support Desk password';
-  const explanation = 'A password reset was requested for your Support Desk account in ' + workspace +
+  const subject = 'Reset your Neander Support Desk password';
+  const explanation = 'A password reset was requested for your Neander Support Desk account in ' + workspace +
     '. This link expires in 30 minutes and can be used once.';
   const footer = 'If you did not request this, ignore this email.';
   return {
@@ -52,9 +52,9 @@ export function ticketReplyMail(subject: string, reply: string, conversation: st
   const htmlFiles = files.map(file =>
     '<li style="margin:0 0 8px;">' + action('Open ' + file.name, file.url, false) + '</li>').join('');
   return {
-    subject: 'Support Desk: ' + subject,
+    subject: 'Neander Support Desk: ' + subject,
     text: reply + '\n\n' + context + ': ' + conversation + (plainFiles.length ? '\n' + plainFiles.join('\n') : ''),
-    html: layout('A staff member replied to your ticket in Support Desk.', subject,
+    html: layout('A staff member replied to your ticket in Neander Support Desk.', subject,
       '<p style="' + paragraph + 'white-space:pre-wrap;' + wrapping + '">' +
       escapeText(reply).replace(/\r\n|\r|\n/g, '<br>') + '</p>' +
       '<p style="' + paragraph + '">' + context + '</p>' +
