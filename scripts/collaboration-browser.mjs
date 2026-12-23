@@ -73,7 +73,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       if (savePayloads.length === 1) await route.abort('failed'); else await route.fulfill({ response });
     });
     await noteForm.getByRole('button', { name: 'Save private draft', exact: true }).click();
-    await noteForm.getByRole('status').filter({ hasText: 'Could not reach Neander Support Desk.' }).waitFor();
+    await noteForm.getByRole('status').filter({ hasText: 'Could not reach Neander Customer Help Desk.' }).waitFor();
     await page.reload();
     await page.getByText('Add a private note', { exact: true }).click();
     const session = (await context.cookies()).find(cookie => cookie.name === SESSION_COOKIE);

@@ -37,6 +37,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
       <nav className="tabs" aria-label="Ticket queues">{tabs.map(([key, label]) => <Link key={key} className={filters.queue === key ? 'active' : ''} href={workspaceHref({ ...filters, queue: key as typeof filters.queue })}>{label}{counts[key] !== undefined && <span>{counts[key]}</span>}</Link>)}</nav>
       {tickets.length ? <WorkspaceTickets tickets={tickets} actorId={user.id} staff={staff} assignees={assignees} /> : <div className="empty-state"><span>✳</span><h3>A little breathing room.</h3><p>No tickets in this view. Adjust your filters or start a new conversation.</p><Link href="/tickets/new">Create a ticket ↗</Link></div>}
       <nav className="pagination" aria-label="Ticket pages">{page > 1 ? <Link className="secondary button" href={workspaceHref(filters, page - 1)}>← Previous</Link> : <span />}<p aria-live="polite">{total ? `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)}` : '0'} of {total} · Page {page} of {pages}</p>{page < pages ? <Link className="secondary button" href={workspaceHref(filters, page + 1)}>Next →</Link> : <span />}</nav>
-    </section><div className="bottom-note"><span>✧</span><p>Behind every ticket is a person. You’ve got this.</p><span>Neander Support Desk · {new Date().getUTCFullYear()}</span></div>
+    </section><div className="bottom-note"><span>✧</span><p>Behind every ticket is a person. You’ve got this.</p><span>Neander Customer Help Desk · {new Date().getUTCFullYear()}</span></div>
   </Shell>;
 }

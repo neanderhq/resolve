@@ -40,7 +40,7 @@ test('Resend adapter uses server credentials, stable key, Resolve sender and opa
       assert.equal(options.headers['Idempotency-Key'], mail.idempotencyKey);
       assert.equal(options.headers.Authorization, 'Bearer synthetic-only');
       const body = JSON.parse(options.body);
-      assert.equal(body.from, 'Neander Support Desk <support@example.invalid>'); assert.equal(body.reply_to, mail.replyTo);
+      assert.equal(body.from, 'Neander Customer Help Desk <support@example.invalid>'); assert.equal(body.reply_to, mail.replyTo);
       assert.equal(body.text, 'Public only'); assert.ok(!body.cc); assert.ok(!body.attachments);
       assert.ok(!Object.hasOwn(body, 'html'), 'Previously snapshotted text-only payload remains text-only');
       return Response.json({ id: randomUUID() });
@@ -61,7 +61,7 @@ test('new Resolve email payloads retain plain text and include escaped HTML with
     const reply = 'Hi Avery,\n\nCafé & Tokyo <review>.\n\n  Jordan';
     const reset = passwordResetMail(workspace, resetUrl);
     const ticket = ticketReplyMail('R&D <review>', reply, conversation, [{ name: 'Notes.txt', url: attachment }]);
-    assert.equal(reset.text, 'A password reset was requested for your Neander Support Desk account in ' + workspace +
+    assert.equal(reset.text, 'A password reset was requested for your Neander Customer Help Desk account in ' + workspace +
       '. This link expires in 30 minutes and can be used once.\n\n' + resetUrl + '\n\nIf you did not request this, ignore this email.');
     assert.equal(ticket.text, reply + '\n\nFiles and conversation (sign in required): ' + conversation + '\nNotes.txt: ' + attachment);
     assert.ok(ticket.html.includes('Café &amp; Tokyo &lt;review&gt;.<br><br>  Jordan'));

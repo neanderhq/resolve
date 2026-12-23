@@ -81,7 +81,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
   } catch (error) {
     const duplicate = typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
     const status = error instanceof AppError ? error.status : duplicate ? 409 : 503;
-    const message = error instanceof AppError ? error.message : duplicate ? 'That name or email already exists in this business.' : 'Neander Support Desk could not complete this request. Ask your administrator to check the database connection and migrations.';
+    const message = error instanceof AppError ? error.message : duplicate ? 'That name or email already exists in this business.' : 'Neander Customer Help Desk could not complete this request. Ask your administrator to check the database connection and migrations.';
     return NextResponse.json({ error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
   }
 }

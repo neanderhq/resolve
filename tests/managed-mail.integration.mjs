@@ -189,7 +189,7 @@ test('outbound persists the same signed request across a killed worker, competin
   const route = (await database().query('SELECT token,managed_alias FROM mail_reply_routes WHERE ticket_id=$1', [activeTicket])).rows[0];
   assert.equal(route.token, legacyRoute);
   assert.ok(replyAddress.includes('+' + route.managed_alias + '@'));
-  assert.equal(sent.subject, 'Neander Support Desk: Legacy conversation');
+  assert.equal(sent.subject, 'Neander Customer Help Desk: Legacy conversation');
   assert.ok(sent.text.includes('/api/files/' + publicFile) && sent.html.includes('/api/files/' + publicFile));
   assert.ok(!JSON.stringify(sent).includes(privateFile) && !JSON.stringify(sent).includes('PRIVATE STAFF NOTE'));
   assert.equal((await downloadFile(uses.customer, publicFile)).filename, 'public.txt');

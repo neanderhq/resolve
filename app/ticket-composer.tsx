@@ -152,7 +152,7 @@ export function TicketComposer({ ticketId, actorId, browser, logoutGeneration, o
         window.location.assign(result.redirect);
         redirecting.current = true;
       }
-    } catch (error) { setNotice(error instanceof RequestError ? error.message : submission.current ? 'Send not confirmed. Retry with the original text to recover the result safely. Sign in again if your session expired; recovery stays in this browser tab across reloads.' : 'Could not reach Neander Support Desk. Recovery stays in this browser tab. Retry saving before leaving.'); }
+    } catch (error) { setNotice(error instanceof RequestError ? error.message : submission.current ? 'Send not confirmed. Retry with the original text to recover the result safely. Sign in again if your session expired; recovery stays in this browser tab across reloads.' : 'Could not reach Neander Customer Help Desk. Recovery stays in this browser tab. Retry saving before leaving.'); }
     finally { if (!redirecting.current) { locked.current = false; setPending(false); } }
   }
   function changeBody(value: string) { setBody(value); persist(value, mentions); }

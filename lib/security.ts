@@ -32,7 +32,7 @@ export function password(value: unknown) {
 }
 let activeHashes = 0;
 async function derive(secret: string, salt: string): Promise<Buffer> {
-  if (activeHashes >= 2) throw new AppError('Neander Support Desk is busy securing another sign-in. Please try again shortly.', 429);
+  if (activeHashes >= 2) throw new AppError('Neander Customer Help Desk is busy securing another sign-in. Please try again shortly.', 429);
   activeHashes++;
   try {
     return await new Promise<Buffer>((resolve, reject) => scrypt(secret, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }, (error, key) => error ? reject(error) : resolve(key)));
@@ -57,7 +57,7 @@ export function validateOrigin(origin: string | null, expected = process.env.APP
   try { canonical = new URL(expected); } catch { throw new AppError('APP_ORIGIN is invalid.', 503); }
   const localHttp = canonical.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(canonical.hostname);
   if (canonical.origin !== expected || (canonical.protocol !== 'https:' && !localHttp)) throw new AppError('APP_ORIGIN must be an HTTPS origin (HTTP is allowed only on localhost).', 503);
-  if (origin !== canonical.origin) throw new AppError('This request did not come from your Neander Support Desk workspace. Reload and try again.', 403);
+  if (origin !== canonical.origin) throw new AppError('This request did not come from your Neander Customer Help Desk workspace. Reload and try again.', 403);
 }
 export function cookieOptions() {
   return { httpOnly: true, secure: !process.env.APP_ORIGIN?.startsWith('http://'), sameSite: 'lax' as const, path: '/', maxAge: 60 * 60 * 24 * 7 };

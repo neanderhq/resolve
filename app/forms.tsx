@@ -34,7 +34,7 @@ export function ActionForm({ operation, children, className = '', focusFeedback 
         window.location.assign(result.redirect);
       }
       else setMessage(result.message);
-    } catch { setError('Could not reach Neander Support Desk. Check your connection and try again.'); }
+    } catch { setError('Could not reach Neander Customer Help Desk. Check your connection and try again.'); }
     finally { setPending(false); }
   }
   return <form method="post" onSubmit={submit} className={className} aria-busy={pending}><fieldset disabled={pending}>{children}</fieldset><div ref={feedback} tabIndex={focusFeedback ? -1 : undefined} aria-live="polite">{pending && <p className="muted">Saving…</p>}{error && <p className="notice error" role="alert">{error}</p>}{message && <p className="notice success" role={focusFeedback ? "status" : undefined}>{message}</p>}</div></form>;
@@ -81,7 +81,7 @@ export function InviteForm({ userId }: { userId: string }) {
       const result = await response.json();
       if (!response.ok) return setError(result.error || 'Could not create the setup link.');
       setLink(new URL(result.invitation, window.location.origin).href);
-    } catch { setError('Could not reach Neander Support Desk. Try again.'); }
+    } catch { setError('Could not reach Neander Customer Help Desk. Try again.'); }
     finally { setPending(false); }
   }
 
