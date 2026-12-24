@@ -3,14 +3,15 @@ import { after, before, test } from 'node:test';
 import { randomUUID, randomBytes, createHmac } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { NextRequest } from 'next/server.js';
+import pg from 'pg';
 import * as exportRoute from '../app/api/reports/export/route.ts';
 import { migrate } from '../scripts/migrate.mjs';
 import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
-import { database, closeDatabase } from '../lib/db.ts';
+import { database, closeDatabase, transaction } from '../lib/db.ts';
 import { signIn, resetPassword } from '../lib/auth.ts';
 import { digest, SESSION_COOKIE } from '../lib/security.ts';
-import { mutate, ticketData, workspaceData } from '../lib/resolve.ts';
-import { reportData, reportExport } from '../lib/reports.ts';
+import { authorized, mutate, ticketData, workspaceData } from '../lib/resolve.ts';
+import { reportData, reportExport, reportSlaWorkLimit } from '../lib/reports.ts';
 import { operationsData } from '../lib/operations.ts';
 import { uploadFile, downloadFile } from '../lib/files.ts';
 import { dispatchMail } from '../lib/mail-outbox.ts';
@@ -20,6 +21,28 @@ import { receiveWebhook } from '../lib/mail-inbound.ts';
 let fixture, sessions;
 const tickets = {}, now = Date.now(), rejected = (promise, status) => assert.rejects(promise, error => error.status === status);
 const send = (key, operation, input) => mutate(sessions[key], operation, { actor_id: fixture.users[key].id, ...input });
+const countReportExports = async () => (await database().query(`SELECT count(*)::int AS count FROM operation_events
+  WHERE tenant_id=$1 AND kind='report-export'`, [fixture.businesses.cedar])).rows[0].count;
+function exportResponse(kind) {
+  const url = new URL(`/api/reports/export?kind=${kind}`, process.env.APP_ORIGIN);
+  const headers = { cookie: `${SESSION_COOKIE}=${sessions.agent}`, origin: url.origin };
+  return exportRoute.POST(new NextRequest(url, { method: 'POST', headers }));
+}
+
+async function assertOversizedReport() {
+  const initialAudits = await countReportExports();
+  const view = await reportData(sessions.agent);
+  assert.match(view.oversized, /SLA history work limit/);
+  assert.equal(view.total, undefined);
+  for (const kind of ['tickets', 'summary']) {
+    const response = await exportResponse(kind);
+    assert.equal(response.status, 413);
+    assert.equal(response.headers.get('content-type'), 'application/json');
+    assert.deepEqual(await response.json(), { error: view.oversized });
+  }
+  assert.equal(await countReportExports(), initialAudits);
+}
+
 before(async () => {
   requireIsolatedDatabase();
   await database().query('CREATE SCHEMA operations_synthetic'); await closeDatabase();
@@ -99,6 +122,101 @@ test('CSV exports are scoped, spreadsheet-safe, audited and revoked access is re
   assert.equal((await reportData(sessions.agent)).total, 0);
   assert.ok(!(await reportExport(sessions.agent, '1')).includes('HYPERLINK'));
   await database().query('INSERT INTO group_members VALUES($1,$2,$3)', [fixture.businesses.cedar, fixture.groups.cedar, fixture.users.agent.id]);
+});
+test('CSV export rejects access lost after the snapshot and records no successful export', async t => {
+  const membership = [fixture.businesses.cedar, fixture.groups.cedar, fixture.users.agent.id];
+  const initialAudits = await countReportExports();
+  const query = pg.Client.prototype.query;
+  const snapshotClients = new WeakSet();
+  let revoked = false;
+  const probe = t.mock.method(pg.Client.prototype, 'query', function (sql, ...args) {
+    if (sql === 'SELECT clock_timestamp() at') snapshotClients.add(this);
+    const result = query.call(this, sql, ...args);
+    if (sql !== 'COMMIT' || !snapshotClients.delete(this)) return result;
+    // Commit releases the snapshot's shared lock. Make the permission change before export can begin the audit.
+    return result.then(async commit => {
+      await transaction(async writer => {
+        await authorized(writer, sessions.admin, true);
+        const removed = await writer.query('DELETE FROM group_members WHERE tenant_id=$1 AND group_id=$2 AND user_id=$3', membership);
+        assert.equal(removed.rowCount, 1);
+      });
+      revoked = true;
+      return commit;
+    });
+  });
+  try {
+    const response = await exportResponse('summary');
+    assert.equal(revoked, true);
+    assert.equal(response.status, 409);
+    assert.equal(response.headers.get('content-disposition'), null);
+    assert.deepEqual(await response.json(), { error: 'Report access changed during export. Please try again.' });
+    assert.equal(await countReportExports(), initialAudits);
+  } finally {
+    probe.mock.restore();
+    if (revoked) await database().query('INSERT INTO group_members VALUES($1,$2,$3)', membership);
+  }
+});
+test('report viewing and both CSV variants share a cumulative SLA history budget', { timeout: 30000 }, async t => {
+  const tenant = fixture.businesses.cedar;
+  const fixtureId = randomUUID();
+  const appendHistory = (ids, count) => database().query(`INSERT INTO sla_events(tenant_id,ticket_id,occurred_at,snapshot)
+    SELECT $1,ticket_id,statement_timestamp(),jsonb_build_object('status',CASE WHEN n%2=1 THEN 'open' ELSE 'resolved' END,
+      'merged',false,'policy',null,'fixture',$4::text) FROM unnest($2::uuid[]) AS tickets(ticket_id)
+    CROSS JOIN generate_series(1,$3::int) AS events(n) ORDER BY ticket_id,n`, [tenant, ids, count, fixtureId]);
+  try {
+    await appendHistory([tickets.hidden], reportSlaWorkLimit + 1);
+    await appendHistory([tickets.fresh], 257);
+    const view = await reportData(sessions.agent);
+    assert.equal(view.oversized, null);
+    assert.equal(view.total, 3);
+    assert.equal(view.reopens, 129);
+    await transaction(async reader => {
+      // Keep a shared tenant lock open while the export takes its snapshot and records the audit.
+      await authorized(reader, sessions.agent);
+      const summary = await exportResponse('summary');
+      assert.equal(summary.status, 200);
+      assert.match(await summary.text(), /"reopen_transitions","129","3"/);
+    });
+    // Each ticket fits on its own. The combined replay exceeds the budget even though the loaded rows fit.
+    await appendHistory([tickets.fresh, tickets.done], Math.floor(reportSlaWorkLimit / 3));
+    await assertOversizedReport();
+
+    // Measure rows actually returned by PostgreSQL, including the one-row exhaustion check.
+    await appendHistory([tickets.fresh, tickets.done], Math.floor(reportSlaWorkLimit / 5));
+    const query = pg.Client.prototype.query;
+    const batchSizes = [];
+    t.mock.method(pg.Client.prototype, 'query', function (sql, ...args) {
+      const result = query.call(this, sql, ...args);
+      if (typeof sql !== 'string' || !/^\s*SELECT\b[\s\S]*\bFROM\s+sla_events\b/i.test(sql)) return result;
+      return result.then(batch => {
+        batchSizes.push(batch.rowCount);
+        return batch;
+      });
+    });
+    assert.match((await reportData(sessions.agent)).oversized, /SLA history work limit/);
+    assert.ok(batchSizes.length > 1);
+    assert.ok(batchSizes.every(size => size <= 256), 'Report history query exceeded the batch cap');
+    assert.equal(batchSizes.reduce((total, size) => total + size, 0), reportSlaWorkLimit + 1);
+  } finally {
+    await database().query("DELETE FROM sla_events WHERE tenant_id=$1 AND snapshot->>'fixture'=$2", [tenant, fixtureId]);
+  }
+});
+test('a small SLA history can exhaust the shared report calendar budget', async () => {
+  const tenant = fixture.businesses.cedar;
+  const id = randomUUID();
+  const policy = { id: randomUUID(), name: 'Synthetic long-running policy', timezone: 'UTC', weekly: Array.from({ length: 7 }, () => [[0, 1440]]), holidays: [], response_minutes: 60, resolution_minutes: 120 };
+  await database().query(`INSERT INTO tickets(id,tenant_id,requester_id,group_id,subject,status)
+    VALUES($1,$2,$3,$4,'Synthetic calendar budget','open')`, [id, tenant, fixture.users.customer.id, fixture.groups.cedar]);
+  try {
+    // One event spans more two-day calendar blocks than the entire report can process.
+    const updated = await database().query(`UPDATE sla_events SET occurred_at=clock_timestamp()-$2*interval '2 days',snapshot=$3
+      WHERE ticket_id=$1`, [id, reportSlaWorkLimit + 1, { status: 'open', merged: false, policy }]);
+    assert.equal(updated.rowCount, 1);
+    await assertOversizedReport();
+  } finally {
+    await database().query('DELETE FROM sla_events WHERE ticket_id=$1', [id]);
+    await database().query('DELETE FROM tickets WHERE id=$1', [id]);
+  }
 });
 test('admin CSV imports validate all rows atomically, strict headers, duplicate keys and tenant references', async () => {
   const run = (kind, csv, key = 'admin') => send(key, 'ops-import', { kind, csv });
