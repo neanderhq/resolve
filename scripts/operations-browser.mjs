@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { database } from '../lib/db.ts';
+import { reportSlaWorkLimit } from '../lib/reports.ts';
 import { requireIsolatedDatabase } from './fixtures.mjs';
 
 export async function browserOperations({ browser, fixture, origin }) {
@@ -63,6 +64,19 @@ export async function browserOperations({ browser, fixture, origin }) {
     }
     assert.ok(exported.includes("'=SUM(1,2) " + marker)); assert.ok(!exported.includes('Hidden ' + marker));
     const summary = await agent.request.post(origin + '/api/reports/export?kind=summary', { headers: { Origin: origin } }); assert.equal(summary.status(), 200); assert.ok((await summary.text()).includes('"satisfaction_answered"'));
+    const historyFixture = randomUUID();
+    await database().query(`INSERT INTO sla_events(tenant_id,ticket_id,snapshot)
+      SELECT tenant_id,id,jsonb_build_object('status','open','merged',false,'policy',null,'fixture',$2::text)
+      FROM tickets CROSS JOIN generate_series(1,$3::int) WHERE id=$1`, [ticketId, historyFixture, reportSlaWorkLimit + 1]);
+    try {
+      const oversized = await agent.goto(origin + '/reports');
+      assert.equal(oversized.status(), 200);
+      await agent.getByRole('alert').filter({ hasText: 'SLA history work limit' }).waitFor();
+      assert.equal(await agent.getByRole('heading', { name: 'Ticket counts', exact: true }).count(), 0);
+      assert.equal(await exportButtons.count(), 0);
+    } finally {
+      await database().query("DELETE FROM sla_events WHERE ticket_id=$1 AND snapshot->>'fixture'=$2", [ticketId, historyFixture]);
+    }
     for (const path of ['/reports', '/manage/operations']) assert.equal((await customer.goto(origin + path)).status(), 404);
     assert.equal((await customer.request.post(origin + '/api/reports/export', { headers: { Origin: origin } })).status(), 403);
     assert.equal((await agent.goto(origin + '/manage/operations')).status(), 404);

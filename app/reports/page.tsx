@@ -4,6 +4,9 @@ import { Shell, handlePageError, sessionToken } from '../ui';
 
 export default async function Reports() {
   const data = await reportData(await sessionToken()).catch(handlePageError);
+  if (data.oversized !== null) {
+    return <Shell user={data.user} active="reports"><div className="page-heading"><h1>Reports</h1></div><p role="alert">{data.oversized}</p></Shell>;
+  }
   const mean = (value: number | null) => value === null ? 'Not available' : value.toFixed(2);
   return <Shell user={data.user} active="reports"><div className="page-heading"><div><p className="eyebrow">Resolve reports</p><h1>Reports</h1><p>Only conversations your account can currently access. As of <time dateTime={data.at.toISOString()}>{data.at.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' })} UTC</time>.</p></div><div className="report-summary-export max-sm:mt-4"><ReportExportButton url="/api/reports/export?kind=summary" filename="resolve-summary.csv">Download report CSV ↗</ReportExportButton></div></div>
     <div className="report-sections">
