@@ -9,7 +9,7 @@ export default async function ServiceCheckSettings() {
     <Link href="/manage">← People &amp; teams</Link>
     <h1>Staff service check</h1>
     <section className="panel">
-      <p>When staff first record Failed, Resolve routes the ticket to the specialist group and adds a private note. Passed leaves the ticket in its current group.</p>
+      <p>When staff first record Failed, Neander Customer Help Desk routes the ticket to the specialist group and adds a private note. Passed leaves the ticket in its current group.</p>
       <ActionForm operation="service-check-settings">
         <label>Field label<input name="label" maxLength={80} defaultValue={settings?.label ?? 'Service check'} required /></label>
         <label>Specialist group<select name="specialist_group_id" defaultValue={settings?.specialist_group_id ?? ''}>
