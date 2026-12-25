@@ -198,7 +198,7 @@ test('recovery requests preserve valid links until redemption and recovery revok
   try {
     const input = { ...fixture.users.colleague };
     await requestRecovery(input); await requestRecovery(input);
-    assert.equal(delivered.length, 2); assert.equal(delivered[0].subject, 'Reset your Resolve password');
+    assert.equal(delivered.length, 2); assert.equal(delivered[0].subject, 'Reset your Neander Customer Help Desk password');
     const first = delivered[0].text.match(/token=([a-f0-9]{64})/)[1], latest = delivered[1].text.match(/token=([a-f0-9]{64})/)[1];
     const changedPassword = 'Changed synthetic recovery password';
     const attempts = await Promise.allSettled([resetPassword({ token: first, password: changedPassword }), resetPassword({ token: first, password: changedPassword })]);

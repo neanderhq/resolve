@@ -181,7 +181,7 @@ export async function requestFirstSetupLink(input: Record<string, unknown>) {
   await rateLimit('setup-link:global', 100);
   await rateLimit(`setup-link:${address}`, 5);
   if (!await firstSetupAvailable()) throw new AppError('This app already has a workspace. Sign in to continue.', 409);
-  if (!process.env.APP_ORIGIN) throw new AppError('Publish in Neander before setting up Resolve.', 503);
+  if (!process.env.APP_ORIGIN) throw new AppError('Publish in Neander before setting up Neander Customer Help Desk.', 503);
   await sendPublisherLink(address, process.env.APP_ORIGIN);
 }
 

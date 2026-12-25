@@ -1,11 +1,11 @@
 contract_version: 1
 minimum_neander_release: "2026.12.1797358504"
 id: resolve
-title: Resolve
+title: Neander Customer Help Desk
 description: |
   **Give every support conversation a clear next step.**
 
-  Resolve brings a shared inbox, customer portal, private staff notes and protected file attachments into one support workspace. Organize group queues, publish help articles, define service targets and review operational reports.
+  Neander Customer Help Desk brings a shared inbox, customer portal, private staff notes and protected file attachments into one support workspace. Organize group queues, publish help articles, define service targets and review operational reports.
 
   Start with a fictional support team, customer organizations, six useful conversations and synthetic PDF/image attachments. PostgreSQL migrations and generated sample credentials initialize a fresh project. First-admin setup supports empty workspaces. Neander can run scheduled service checks. Optional email requires configuration. No live customer data is included.
 category: Customer Support
@@ -17,7 +17,7 @@ features:
   - Service targets, local automation and operational reporting
   - PostgreSQL persistence with isolated backup/restore verification
 included:
-  - Resolve application with responsive support workspace
+  - Neander Customer Help Desk application with responsive support workspace
   - PostgreSQL migrations and custom session authentication
   - Fictional companies, people, tickets, articles and attachment bytes
   - Local setup and optional provider configuration documentation
