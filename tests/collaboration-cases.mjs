@@ -19,10 +19,18 @@ function helpers(fixture, sessions) {
 export async function collaborationCases(fixture, sessions) {
   const { tenant, create, data, input } = helpers(fixture, sessions), id = await create();
   const identity = { ticket_id: id, actor_id: fixture.users.agent.id };
+  assert.deepEqual((await ticketData(sessions.agent, id)).canned, []);
   await mutate(sessions.agent, 'save-canned', { ...identity, title: 'Personal greeting', body: 'Private saved response text' });
   const canned = (await ticketData(sessions.agent, id)).canned[0];
   assert.equal((await ticketData(sessions.manager, id)).canned.length, 0);
   assert.deepEqual((await ticketData(sessions.customer, id)).canned, []);
+  await mutate(sessions.manager, 'save-canned', { ticket_id: id, actor_id: fixture.users.manager.id, title: 'Manager only', body: 'Another account’s saved text' });
+  const managerCanned = (await ticketData(sessions.manager, id)).canned;
+  assert.equal(managerCanned.length, 1);
+  assert.deepEqual((await ticketData(sessions.agent, id)).canned, [canned]);
+  await rejected(mutate(sessions.manager, 'save-canned', { ticket_id: id, actor_id: fixture.users.manager.id, id: canned.id, canned_version: 1, title: 'Not mine', body: 'Not mine' }), 404);
+  await rejected(mutate(sessions.manager, 'save-canned', { ...identity, title: 'Wrong actor', body: 'Wrong actor' }), 409);
+  await mutate(sessions.manager, 'delete-canned', { ticket_id: id, actor_id: fixture.users.manager.id, id: managerCanned[0].id, canned_version: 1 });
   await rejected(mutate(sessions.manager, 'delete-canned', { ticket_id: id, actor_id: fixture.users.manager.id, id: canned.id, canned_version: 1 }), 404);
   await rejected(mutate(sessions.customer, 'save-canned', { ...identity, title: 'No', body: 'No' }), 403);
   await rejected(mutate(sessions.otherAgent, 'save-canned', { ticket_id: id, actor_id: fixture.users.otherAgent.id, title: 'No', body: 'No' }), 404);
