@@ -20,16 +20,27 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
     <section className="stat-grid" aria-label="Ticket summary"><div className="stat-card"><span className="stat-icon mint">▤</span><p>Open tickets</p><strong>{counts.open}</strong><small>In your permitted group scope</small></div><div className="stat-card"><span className="stat-icon lilac">↗</span><p>{staff ? 'Assigned to you' : 'Resolved tickets'}</p><strong>{staff ? counts.mine : counts.resolved}</strong><small>{staff ? 'Conversations in your care' : 'A little more sorted'}</small></div><div className="stat-card"><span className="stat-icon sand">✓</span><p>{staff ? 'Resolved tickets' : 'Your workspace'}</p><strong className={staff ? '' : 'business-stat'}>{staff ? counts.resolved : user.business_name}</strong><small>{staff ? 'Progress worth celebrating' : 'Private to your business'}</small></div></section>
     <section className="panel workspace-controls" aria-label="Filter conversations">
       <form method="get" className="workspace-filters"><input type="hidden" name="queue" value={filters.queue} />
-        <label>Search subject or ticket number<input name="search" defaultValue={filters.search} maxLength={200} /></label>
-        {staff && <label>Group queue<select name="group" defaultValue={filters.group}><option value="">All groups</option>{groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>}
-        <label>Status<select name="status" defaultValue={filters.status}><option value="">Any status</option>{ticketStatuses.map(status => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}</select></label>
-        <label>Priority<select name="priority" defaultValue={filters.priority}><option value="">Any priority</option>{priorities.map(priority => <option key={priority}>{priority}</option>)}</select></label>
-        {staff && <label>Assignee<select name="assignee" defaultValue={filters.assignee}><option value="">Anyone</option><option value="none">Unassigned</option>{assignees.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>}
-        <label>Category<input name="category" defaultValue={filters.category} maxLength={80} /></label><label>Product<input name="product" defaultValue={filters.product} maxLength={80} /></label><label>Tags (comma separated, matches all)<input name="tags" defaultValue={filters.tags} maxLength={2000} /></label>
-        <label>Intake channel<select name="channel" defaultValue={filters.channel}><option value="">Any channel</option>{channels.map(channel => <option key={channel} value={channel}>{channel.replaceAll('_', '-')}</option>)}</select></label>
-        <label>Sort by<select name="sort" defaultValue={filters.sort}>{sorts.map(sort => <option key={sort} value={sort}>{({ updated_desc: 'Recently updated', created_desc: 'Newest first', created_asc: 'Oldest first', priority_desc: 'Highest priority', number_desc: 'Ticket number' })[sort]}</option>)}</select></label>
-        <label>Tickets per page<select name="page_size" defaultValue={filters.page_size}>{pageSizes.map(size => <option key={size}>{size}</option>)}</select></label>
-        <div className="filter-actions"><button className="primary">Apply filters</button>{staff && <button className="secondary">Apply group</button>}<Link className="secondary button" href="/">Reset</Link></div>
+        <div className="workspace-filter-search">
+          <label>Search tickets<input name="search" defaultValue={filters.search} maxLength={200} placeholder="Subject or ticket number" /></label>
+          {staff && <label>Group queue<select name="group" defaultValue={filters.group}><option value="">All groups</option>{groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>}
+          {staff && <label>Assignee<select name="assignee" defaultValue={filters.assignee}><option value="">Anyone</option><option value="none">Unassigned</option>{assignees.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>}
+        </div>
+        <div className="workspace-filter-grid">
+          <label>Status<select name="status" defaultValue={filters.status}><option value="">Any status</option>{ticketStatuses.map(status => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}</select></label>
+          <label>Priority<select name="priority" defaultValue={filters.priority}><option value="">Any priority</option>{priorities.map(priority => <option key={priority}>{priority}</option>)}</select></label>
+          <label>Intake channel<select name="channel" defaultValue={filters.channel}><option value="">Any channel</option>{channels.map(channel => <option key={channel} value={channel}>{channel.replaceAll('_', '-')}</option>)}</select></label>
+          <label>Category<input name="category" defaultValue={filters.category} maxLength={80} /></label>
+          <label>Product<input name="product" defaultValue={filters.product} maxLength={80} /></label>
+          <label>Tags<input name="tags" defaultValue={filters.tags} maxLength={2000} aria-describedby="inbox-tags-help" /></label>
+          <p id="inbox-tags-help" className="filter-help">Separate tags with commas. Tickets must match all tags.</p>
+        </div>
+        <div className="workspace-filter-footer">
+          <div className="filter-display-options">
+            <label>Sort by<select name="sort" defaultValue={filters.sort}>{sorts.map(sort => <option key={sort} value={sort}>{({ updated_desc: 'Recently updated', created_desc: 'Newest first', created_asc: 'Oldest first', priority_desc: 'Highest priority', number_desc: 'Ticket number' })[sort]}</option>)}</select></label>
+            <label>Tickets per page<select name="page_size" defaultValue={filters.page_size}>{pageSizes.map(size => <option key={size}>{size}</option>)}</select></label>
+          </div>
+          <div className="filter-actions"><button className="primary">Apply filters</button>{staff && <button className="secondary">Apply group</button>}<Link className="secondary button" href="/">Reset</Link></div>
+        </div>
       </form>
       <details><summary className="saved-views-trigger">My saved views ({views.length})</summary><div className="saved-views">{views.map(view => <div key={view.id}><Link href={`/?view=${view.id}`}>{view.name} ↗</Link><ActionForm operation="delete-view"><input type="hidden" name="id" value={view.id} /><button className="text-button" aria-label={`Delete saved view ${view.name}`}>Delete</button></ActionForm></div>)}</div><ActionForm operation="save-view" className="inline-form"><input type="hidden" name="actor_id" value={user.id} />{Object.entries(filters).map(([key, value]) => <input key={key} type="hidden" name={key} value={value} />)}<label>Save current filters and sorting as<input name="name" required maxLength={80} placeholder="My follow-ups" /></label><button className="secondary">Save view</button></ActionForm><p className="muted">Views are private to your account. Saving the same name replaces its filters. Access is checked again every time you open one.</p></details>
     </section>
