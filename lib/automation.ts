@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { database, transaction } from './db.ts';
 import { calculateBackgroundSla, persistSla, slaHeadMatches, type PolicyRecord } from './sla.ts';
+import { followupReminderTime } from './ticket-followup.ts';
 
 export async function runAutomation(limit = 100, tenantId: string | null = null) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error('Choose an automation batch size from 1 to 1000.');
@@ -26,19 +27,30 @@ export async function runAutomation(limit = 100, tenantId: string | null = null)
         WHERE status IS DISTINCT FROM previous ORDER BY id DESC LIMIT 1`, [tenant, id, eventId])).rows[0] : undefined;
       const { applied, changed } = await transaction(async client => {
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,74283201))', [tenant]);
-        const ticket = (await client.query<{ id: string; status: string; priority: string; group_id: string | null; assignee_id: string | null; merged_into: string | null; archived_at: Date | null }>('SELECT id,status,priority,group_id,assignee_id,merged_into,archived_at FROM tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [tenant, id])).rows[0];
-        const unchanged = { applied: 0, changed: false };
-        if (!ticket || !await slaHeadMatches(client, tenant, id, eventId)) return unchanged;
-        await persistSla(client, tenant, id, result, true);
-        if (ticket.archived_at || ticket.merged_into || ticket.status === 'closed' || !state.policy) return unchanged;
-        const policy = (await client.query<PolicyRecord>('SELECT * FROM sla_policies WHERE tenant_id=$1 AND id=$2 AND enabled', [tenant, state.policy.id])).rows[0];
-        if (!policy) return unchanged;
+        const ticket = (await client.query<{
+          id: string; status: string; priority: string; group_id: string | null; assignee_id: string | null;
+          merged_into: string | null; archived_at: Date | null; followup_revision: string | null; followup_due_at: Date | null;
+        }>(`SELECT t.id,t.status,t.priority,t.group_id,t.assignee_id,t.merged_into,t.archived_at,
+          f.revision AS followup_revision,f.due_at AS followup_due_at FROM tickets t
+          LEFT JOIN ticket_followups f ON f.tenant_id=t.tenant_id AND f.ticket_id=t.id AND f.remind_day_before
+          WHERE t.tenant_id=$1 AND t.id=$2 FOR UPDATE OF t`, [tenant, id])).rows[0];
+        if (!ticket) return { applied: 0, changed: false };
         let applied = 0;
         const record = async (key: string, kind: string, detail: string) => {
           const saved = await client.query(`INSERT INTO automation_actions(id,tenant_id,ticket_id,action_key,kind,detail) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, [randomUUID(), tenant, ticket.id, key, kind, detail]);
           if (saved.rowCount) applied++;
           return Boolean(saved.rowCount);
         };
+        const active = !ticket.archived_at && !ticket.merged_into && ticket.status !== 'closed';
+        const now = (await client.query<{ time: Date }>('SELECT clock_timestamp() time')).rows[0].time.getTime();
+        if (active && ticket.followup_revision && ticket.followup_due_at && now >= followupReminderTime(ticket.followup_due_at).getTime()) {
+          await record(`staff-followup:${ticket.followup_revision}`, 'followup', 'Staff follow-up reminder. The ticket follow-up is due within 24 hours or is overdue.');
+        }
+        if (!await slaHeadMatches(client, tenant, id, eventId)) return { applied, changed: false };
+        await persistSla(client, tenant, id, result, true);
+        if (!active || !state.policy) return { applied, changed: false };
+        const policy = (await client.query<PolicyRecord>('SELECT * FROM sla_policies WHERE tenant_id=$1 AND id=$2 AND enabled', [tenant, state.policy.id])).rows[0];
+        if (!policy) return { applied, changed: false };
         if (!state.completed && !ticket.assignee_id && policy.route_group_id && (!ticket.group_id || ticket.group_id === policy.route_group_id)) {
           const assigned = (await client.query<{ id: string; name: string }>(`SELECT staff.id,staff.name FROM group_members member JOIN users staff ON staff.tenant_id=member.tenant_id AND staff.id=member.user_id
             LEFT JOIN automation_cursors cursor ON cursor.tenant_id=member.tenant_id AND cursor.group_id=member.group_id
@@ -57,7 +69,6 @@ export async function runAutomation(limit = 100, tenantId: string | null = null)
             return { applied, changed: true };
           }
         }
-        const now = (await client.query<{ time: Date }>('SELECT clock_timestamp() time')).rows[0].time.getTime();
         if (episode && ticket.status === 'pending_customer' && policy.followup_minutes && now - episode.occurred_at.getTime() >= policy.followup_minutes * 60000) await record(`followup:${episode.id}`, 'followup', 'Customer follow-up is due. Staff should review and send an appropriate public reply.');
         if (episode && ticket.status === 'resolved' && policy.closure_reminder_minutes && now - episode.occurred_at.getTime() >= policy.closure_reminder_minutes * 60000) await record(`closure:${episode.id}`, 'closure-reminder', 'Resolved conversation is due for closure review. Closing still follows the configured lifecycle window.');
         return { applied, changed: false };

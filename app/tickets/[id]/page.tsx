@@ -15,6 +15,7 @@ import { CannedReplies, MergeTicket } from '../../ticket-collaboration';
 import { TicketPresence } from '../../ticket-presence';
 import { TicketSla } from '../../ticket-sla';
 import { TicketSatisfaction } from '../../ticket-satisfaction';
+import { TicketFollowupPanel } from '../../ticket-followup';
 import { DateLabel, Shell, Status, handlePageError, sessionToken } from '../../ui';
 
 const managedReceiptLabel: Record<string, string> = {
@@ -55,6 +56,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
       {!writable && <><TicketComposer key={user.id + ticket.id + ":reply"} ticketId={ticket.id} actorId={user.id} browser={composerBrowser} logoutGeneration={composerGeneration} openedAt={composerOpenedAt} version={ticket.version} kind="reply" submissionId={randomUUID()} recoveryOnly />{staff && <TicketComposer key={user.id + ticket.id + ":note"} ticketId={ticket.id} actorId={user.id} browser={composerBrowser} logoutGeneration={composerGeneration} openedAt={composerOpenedAt} version={ticket.version} kind="note" submissionId={randomUUID()} recoveryOnly />}</>}
     </section><aside className="ticket-details" aria-label="Ticket details">
       <TicketSla state={data.sla} admin={user.role === 'admin'} />
+      {staff && <TicketFollowupPanel followup={data.followup} editable={writable && ticket.status !== 'closed'} ticketId={ticket.id} actorId={user.id} />}
       {staff && <section className="panel" aria-labelledby="requester-history-heading">
         <h2 id="requester-history-heading">Requester history</h2>
         {data.requesterHistory.length ? <ul className="space-y-3 [overflow-wrap:anywhere]">
