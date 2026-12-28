@@ -98,6 +98,11 @@ export async function receiveWebhook(raw: string, headers: Headers, retrieve: (i
   });
 }
 
+function managedAddress(address: string) {
+  if (address.includes('\0')) throw new AppError('Enter a valid email address.');
+  return email(address);
+}
+
 export async function receiveManagedText(client: PoolClient, tenant: string, intake: string, raw: unknown) {
     const message = raw as Record<string,unknown> | null;
     if (!message || typeof message.receipt_id !== 'string' || !/^[a-z0-9]{16,128}$/.test(message.receipt_id) ||
@@ -107,9 +112,16 @@ export async function receiveManagedText(client: PoolClient, tenant: string, int
       throw new AppError('Invalid managed inbox message.',503);
     }
     const [local,domain] = email(intake).split('@');
-    // A valid provider envelope must contain addresses that Postgres can store.
-    if (message.from.includes('\0') || message.to.some((address:string) => address.includes('\0'))) return 'rejected-address';
-    const to = message.to.map((address:string)=>email(address));
+    const id = 'ses:'+message.receipt_id;
+    let from: string, to: string[];
+    try {
+      from = managedAddress(message.from);
+      to = message.to.map(managedAddress);
+    } catch (error) {
+      if (!(error instanceof AppError) || error.status !== 400) throw error;
+      await client.query("INSERT INTO mail_received(provider_id,tenant_id,outcome) VALUES($1,$2,'rejected-address') ON CONFLICT (provider_id) DO NOTHING", [id, tenant]);
+      return 'rejected-address';
+    }
     const suffixes = to.filter(address=>address.startsWith(local+'+')&&address.endsWith('@'+domain));
     const alias = suffixes.length===1 ? suffixes[0].slice(local.length+1).split('@')[0] : '';
     const safeAlias = /^[a-f0-9]{24}$/.test(alias) ? alias : undefined;
@@ -130,9 +142,8 @@ export async function receiveManagedText(client: PoolClient, tenant: string, int
       const field = name.toLowerCase();
       if ((field === 'auto-submitted' || field === 'precedence') && typeof value === 'string') headers[field] = value;
     }
-    const id = 'ses:'+message.receipt_id;
     const received = {
-      id, from:message.from, to, headers, files:[],
+      id, from, to, headers, files:[],
       subject:message.subject.slice(0,200).replaceAll('\0', '\uFFFD'),
       text:message.text.slice(0,20000).replaceAll('\0', '\uFFFD'),
       authentication:{dmarc:message.sender_authenticated ? 'pass' : 'fail'},

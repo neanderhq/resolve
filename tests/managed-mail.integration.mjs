@@ -21,7 +21,7 @@ const sends = new Map();
 const paths = [];
 const nextPage = 'syntheticpage0000001';
 let server, people, tenant, legacy, legacyTicket, legacyRoute, activeTicket, replyAddress;
-let holdNext, pendingPost, conflictNext, page, nextSend = { status: 'queued' };
+let holdNext, pendingPost, conflictNext, page, pageCursor = null, nextSend = { status: 'queued' };
 const uses = {};
 const firstPayload = id => JSON.parse(sends.get('reply:' + id).payload);
 const mailQuery = async id => (await database().query('SELECT * FROM managed_mail_jobs WHERE id=$1', [id])).rows[0];
@@ -40,7 +40,7 @@ async function fixtureRequest(req, res) {
   const reply = (status, value) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
   if (url.pathname === '/stage/v1/inbox') {
     const cursor = url.searchParams.get('cursor');
-    return reply(200, cursor === nextPage ? { messages: page, cursor: null } : { messages: [], cursor: nextPage });
+    return reply(200, cursor === nextPage ? { messages: page, cursor: pageCursor } : { messages: [], cursor: nextPage });
   }
   if (req.method === 'GET') {
     const key = decodeURIComponent(url.pathname.split('/').pop());
@@ -80,6 +80,16 @@ async function reply(ticket, body) {
   await mutate(uses.agent, 'reply', { ticket_id: ticket, body });
   const { messages } = await ticketData(uses.agent, ticket);
   return messages.find(message => message.body === body);
+}
+
+function automationRequest(headers) {
+  const url = process.env.APP_ORIGIN + '/api/automation/tick?tenant=' + tenant;
+  return new Request(url, { method: 'POST', headers });
+}
+
+function automationAuthorization() {
+  const signer = createHmac('sha256', process.env.RESOLVE_AUTOMATION_KEY);
+  return 'Bearer ' + signer.update('resolve:automation:' + process.env.APP_ORIGIN + ':' + tenant).digest('hex');
 }
 
 before(async () => {
@@ -250,13 +260,9 @@ test('password reset uses the same receipt model and keeps rejected and expired 
 
   sends.get(queued.id).receipt = { status: 'expired' };
   await forgetPoll(queued.id);
-  const url = process.env.APP_ORIGIN + '/api/automation/tick?tenant=' + tenant;
-  const signer = createHmac('sha256', process.env.RESOLVE_AUTOMATION_KEY);
-  const authorization = 'Bearer ' + signer.update('resolve:automation:' + process.env.APP_ORIGIN + ':' + tenant).digest('hex');
-  const request = headers => new Request(url, { method: 'POST', headers });
-  assert.equal((await automationTick(request({}))).status, 401);
+  assert.equal((await automationTick(automationRequest({}))).status, 401);
   assert.equal((await lookup()).status, 'queued');
-  assert.equal((await automationTick(request({ authorization }))).status, 200);
+  assert.equal((await automationTick(automationRequest({ authorization: automationAuthorization() }))).status, 200);
   assert.equal((await lookup()).status, 'expired');
   assert.ok((await lookup()).used_at);
   await assert.rejects(resetPassword({ token: resetToken(queued.id), password: 'Another fictional password' }), { status: 400 });
@@ -368,4 +374,73 @@ test('queued merged-ticket replies require current primary email participation',
   assert.equal((await getOutbox()).state, 'suppressed');
   assert.equal(await replyQuery(before.id), undefined);
   assert.equal(sends.has('reply:' + before.id), false);
+});
+
+test('scheduled inbox rejects invalid addresses and retries a page after transient storage failure', async () => {
+  const db = database();
+  const customer = people.users.customer;
+  const originalPage = page;
+  pageCursor = 'syntheticadvancedcursor';
+  process.env.RESOLVE_INBOUND_WORKSPACE = customer.workspace;
+  const message = (number, overrides = {}) => ({
+    receipt_id: 'syntheticaddress' + number, from: customer.email, to: [inbox],
+    subject: 'Address verification ' + number, text: 'Fictional address check ' + number,
+    sender_authenticated: true, text_truncated: false, headers: {}, ...overrides,
+  });
+  page = [
+    message(1, { from: 'unsupported-address' }),
+    message(2),
+    message(3, { to: [inbox, 'unsupported-address'] }),
+    message(4, { to: ['fictional\0@example.invalid'] }),
+  ];
+  const cursor = async () => (await db.query('SELECT cursor FROM managed_mail_inbox_cursor WHERE tenant_id=$1', [tenant])).rows[0]?.cursor;
+  const receipts = async () => (await db.query(
+    'SELECT provider_id, outcome FROM mail_received WHERE tenant_id=$1 AND provider_id=ANY($2) ORDER BY provider_id',
+    [tenant, page.map(mail => 'ses:' + mail.receipt_id)])).rows;
+  const tickets = async () => (await db.query('SELECT subject FROM tickets WHERE subject=ANY($1)', [page.map(mail => mail.subject)])).rows;
+  const messages = async () => (await db.query('SELECT body FROM messages WHERE body=ANY($1)', [page.map(mail => mail.text)])).rows;
+  const tick = () => automationTick(automationRequest({ authorization: automationAuthorization() }));
+  try {
+    await db.query('INSERT INTO managed_mail_inbox_cursor(tenant_id,cursor) VALUES($1,$2) ON CONFLICT(tenant_id) DO UPDATE SET cursor=EXCLUDED.cursor', [tenant, nextPage]);
+    // Fail the cursor write after the receipt and ticket writes have run.
+    await db.query(`
+      CREATE FUNCTION fail_inbox_cursor_write() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        RAISE EXCEPTION 'Synthetic serialization failure' USING ERRCODE = '40001';
+      END;
+      $$;
+      CREATE TRIGGER fail_inbox_cursor_write BEFORE UPDATE ON managed_mail_inbox_cursor
+      FOR EACH ROW EXECUTE FUNCTION fail_inbox_cursor_write();
+    `);
+    try {
+      await assert.rejects(tick(), { message: 'Managed inbox poll did not complete.' });
+      assert.equal(await cursor(), nextPage);
+      assert.deepEqual(await receipts(), []);
+      assert.deepEqual(await tickets(), []);
+      assert.deepEqual(await messages(), []);
+    } finally {
+      await db.query('DROP TRIGGER fail_inbox_cursor_write ON managed_mail_inbox_cursor');
+      await db.query('DROP FUNCTION fail_inbox_cursor_write()');
+    }
+
+    assert.equal((await tick()).status, 200);
+    assert.equal(await cursor(), pageCursor);
+    const nextPoll = paths.length;
+    assert.equal((await tick()).status, 200);
+    assert.deepEqual(paths.slice(nextPoll).filter(([, path]) => path.endsWith('/inbox')).map(([, , query]) => query),
+      ['?cursor=' + pageCursor]);
+    // The fixture has returned to the original page. Replaying it must be idempotent.
+    assert.equal((await tick()).status, 200);
+    assert.deepEqual(await receipts(), page.map((mail, index) => ({
+      provider_id: 'ses:' + mail.receipt_id, outcome: index === 1 ? 'imported' : 'rejected-address',
+    })));
+    assert.deepEqual(await tickets(), [{ subject: page[1].subject }]);
+    assert.deepEqual(await messages(), [{ body: page[1].text }]);
+    assert.equal((await db.query('SELECT 1 FROM mail_intake WHERE provider_id=ANY($1)',
+      [page.map(mail => 'ses:' + mail.receipt_id)])).rowCount, 0);
+  } finally {
+    delete process.env.RESOLVE_INBOUND_WORKSPACE;
+    page = originalPage;
+    pageCursor = null;
+  }
 });
