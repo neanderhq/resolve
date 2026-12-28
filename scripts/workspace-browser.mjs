@@ -41,7 +41,7 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     await filter();
     assert.equal(await page.locator('.ticket-row').count(), 2);
     await page.getByLabel('Product', { exact: true }).fill('Portal');
-    await page.getByLabel('Tags (comma separated, matches all)', { exact: true }).fill('setup, review');
+    await page.getByLabel('Tags', { exact: true }).fill('setup, review');
     await page.getByRole('combobox', { name: 'Intake channel', exact: true }).selectOption('phone');
     await page.getByRole('combobox', { name: 'Sort by', exact: true }).selectOption('priority_desc');
     await page.getByRole('button', { name: 'Apply filters', exact: true }).click();

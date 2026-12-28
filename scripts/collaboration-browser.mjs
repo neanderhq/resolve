@@ -5,8 +5,93 @@ import { COMPOSER_BROWSER_COOKIE } from '../lib/composer-logout-server.ts';
 import { digest, SESSION_COOKIE } from '../lib/security.ts';
 import { requireIsolatedDatabase } from './fixtures.mjs';
 
+export async function browserSavedReplies({ browser, fixture, origin }) {
+  requireIsolatedDatabase();
+  const context = await browser.newContext(), otherContext = await browser.newContext();
+  const page = await context.newPage(), other = await otherContext.newPage();
+  const title = 'Personal reply ' + randomUUID(), text = 'Fictional saved reply text', draft = 'My unfinished public reply';
+  const otherTitle = 'Another staff account ' + randomUUID(), otherText = 'Other staff private saved text';
+  const errors = [], actions = [];
+  for (const current of [page, other]) current.on('pageerror', error => errors.push(error.message));
+  async function login(current, key) {
+    await current.goto(origin + '/login');
+    await current.getByLabel('Business workspace', { exact: true }).fill(fixture.users[key].workspace);
+    await current.getByLabel('Email address', { exact: true }).fill(fixture.users[key].email);
+    await current.getByLabel('Password', { exact: true }).fill(fixture.password);
+    await current.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await current.waitForURL(origin + '/');
+  }
+  try {
+    await login(other, 'admin');
+    const created = await other.request.post(origin + '/api/actions/create-ticket', { headers: { origin }, form: { requester_id: fixture.users.customer.id, group_id: fixture.groups.cedar, subject: title, body: 'Fictional saved-reply intake' } });
+    assert.equal(created.status(), 200);
+    const path = (await created.json()).redirect, ticketId = path.split('/').pop();
+    const messageCount = async () => (await database().query('SELECT count(*)::int AS count FROM messages WHERE ticket_id=$1', [ticketId])).rows[0].count;
+    const before = await messageCount();
+    await login(page, 'agent');
+    await login(other, 'manager');
+    const saved = await other.request.post(origin + '/api/actions/save-canned', { headers: { origin }, form: { ticket_id: ticketId, actor_id: fixture.users.manager.id, title: otherTitle, body: otherText } });
+    assert.equal(saved.status(), 200);
+    page.on('request', request => { if (request.method() === 'POST' && new URL(request.url()).pathname.startsWith('/api/actions/')) actions.push(new URL(request.url()).pathname); });
+    await page.goto(origin + path);
+    const editor = page.getByRole('textbox', { name: 'Public reply', exact: true });
+    const form = editor.locator('xpath=ancestor::form');
+    const selector = form.getByRole('combobox', { name: 'Insert a personal canned reply', exact: true });
+    const create = form.getByRole('button', { name: 'Create a personal canned reply', exact: true });
+    await create.and(page.locator(':enabled')).waitFor();
+    assert.equal(await selector.isVisible(), true);
+    assert.equal(await selector.isDisabled(), true);
+    assert.equal(await selector.textContent(), 'No personal canned replies yet');
+    await editor.fill(draft);
+    await create.click();
+    const newTitle = page.getByLabel('New reply title', { exact: true });
+    assert.equal(await newTitle.evaluate(input => input === document.activeElement), true);
+    assert.equal(await editor.inputValue(), draft);
+    await page.getByRole('button', { name: 'Return to public reply', exact: true }).click();
+    assert.equal(await editor.evaluate(input => input === document.activeElement), true);
+    assert.equal(await editor.inputValue(), draft);
+    await create.click();
+    await newTitle.fill(title);
+    await page.getByLabel('New reply text', { exact: true }).fill(text);
+    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.getByRole('button', { name: 'Save canned reply', exact: true }).click()]);
+    await editor.and(page.locator(':enabled')).waitFor();
+    assert.equal(await editor.inputValue(), draft, 'Creating a personal reply preserves the unsaved composer draft');
+    assert.deepEqual(await selector.locator('option').allTextContents(), ['Choose saved text…', title]);
+    assert.ok(!(await page.content()).includes(otherText));
+    assert.ok(!(await page.content()).includes(otherTitle));
+    await selector.selectOption({ label: title });
+    assert.equal(await editor.inputValue(), draft + '\n\n' + text);
+    assert.equal(await selector.inputValue(), '');
+    await page.reload();
+    await editor.and(page.locator(':enabled')).waitFor();
+    assert.equal(await editor.inputValue(), draft + '\n\n' + text, 'Inserted text remains in tab recovery');
+    await form.getByRole('button', { name: 'Manage personal canned replies', exact: true }).click();
+    assert.equal(await newTitle.evaluate(input => input === document.activeElement), true);
+    await page.getByRole('button', { name: 'Return to public reply', exact: true }).click();
+    assert.equal(await editor.inputValue(), draft + '\n\n' + text);
+    await editor.fill('x'.repeat(19999));
+    await selector.selectOption({ label: title });
+    await form.getByRole('status').filter({ hasText: 'Nothing was inserted' }).waitFor();
+    assert.equal((await editor.inputValue()).length, 19999);
+    assert.deepEqual(actions, ['/api/actions/save-canned'], 'Creating, returning and inserting never submits a message or saves the composer');
+    assert.equal(await messageCount(), before);
+    assert.equal((await database().query('SELECT count(*)::int AS count FROM mail_outbox WHERE ticket_id=$1', [ticketId])).rows[0].count, 0);
+    await other.goto(origin + path);
+    const otherForm = other.getByRole('textbox', { name: 'Public reply', exact: true }).locator('xpath=ancestor::form');
+    assert.deepEqual(await otherForm.getByRole('combobox', { name: 'Insert a personal canned reply', exact: true }).locator('option').allTextContents(), ['Choose saved text…', otherTitle]);
+    assert.ok(!(await other.content()).includes(text));
+    await login(other, 'customer');
+    await other.goto(origin + path);
+    assert.equal(await other.getByRole('combobox', { name: 'Insert a personal canned reply', exact: true }).count(), 0);
+    assert.equal(await other.getByRole('button', { name: 'Create a personal canned reply', exact: true }).count(), 0);
+    assert.deepEqual(errors, []);
+    console.log('PASS: saved replies in Chromium cover empty agent composer, create/return with unsaved draft, append without sending, reload recovery, length limit, personal isolation and customer exclusion.');
+  } finally { await Promise.all([context.close(), otherContext.close()]); }
+}
+
 export async function browserCollaboration({ browser, fixture, origin }) {
   requireIsolatedDatabase();
+  await browserSavedReplies({ browser, fixture, origin });
   const context = await browser.newContext(), managerContext = await browser.newContext(), customerContext = await browser.newContext();
   const page = await context.newPage(), manager = await managerContext.newPage(), customer = await customerContext.newPage();
   const marker = 'Collaboration browser ' + randomUUID(), privateText = 'Private canned note ' + marker;
