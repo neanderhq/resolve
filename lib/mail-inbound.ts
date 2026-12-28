@@ -113,9 +113,9 @@ export async function receiveManagedText(client: PoolClient, tenant: string, int
     }
     const [local,domain] = email(intake).split('@');
     const id = 'ses:'+message.receipt_id;
-    let from: string, to: string[];
+    let to: string[];
     try {
-      from = managedAddress(message.from);
+      managedAddress(message.from);
       to = message.to.map(managedAddress);
     } catch (error) {
       if (!(error instanceof AppError) || error.status !== 400) throw error;
@@ -143,7 +143,7 @@ export async function receiveManagedText(client: PoolClient, tenant: string, int
       if ((field === 'auto-submitted' || field === 'precedence') && typeof value === 'string') headers[field] = value;
     }
     const received = {
-      id, from, to, headers, files:[],
+      id, from:message.from, to, headers, files:[],
       subject:message.subject.slice(0,200).replaceAll('\0', '\uFFFD'),
       text:message.text.slice(0,20000).replaceAll('\0', '\uFFFD'),
       authentication:{dmarc:message.sender_authenticated ? 'pass' : 'fail'},
