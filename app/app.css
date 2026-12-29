@@ -22,7 +22,7 @@ details[data-fold] > summary > [data-chevron] { width: 16px; height: 16px; flex:
 details[data-fold][open] > summary > [data-chevron] { transform: rotate(180deg); }
 details[data-fold="inline"] > summary { width: fit-content; color: var(--muted-foreground); }
 details[data-fold="inline"] > summary:hover { color: var(--foreground); }
-details[data-fold] > summary:focus-visible { outline: 2px solid transparent; box-shadow: inset 0 -2px currentColor; }
+details[data-fold] > summary:focus-visible { outline: 2px solid var(--focus-soft); outline-offset: -2px; box-shadow: none; }
 
 /* A link to a message keeps it clear of the header. */
 article.message { scroll-margin-top: 72px; }
@@ -57,6 +57,5 @@ html.dark [data-progress-track] { background: #383838; }
 
 /* The keyboard's place looks like hover with a soft ring. No dark line under a button or a menu row. */
 @media (forced-colors: none) {
-  body :is(button, a[href][aria-label], [data-action], [role="button"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], details[data-fold] > summary, [data-secret] > button):not([data-slot="select-trigger"], [data-focus-field]):focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--field-focus, #c4c4c4) 45%, transparent); }
-  body :is([role="menuitem"], [role="option"], [role="menuitemradio"], [role="menuitemcheckbox"]):is(:focus, :focus-visible, [data-highlighted]) { outline: none; box-shadow: none; background: var(--accent); }
+  body :is([role="menuitem"], [role="option"], [role="menuitemradio"], [role="menuitemcheckbox"])[data-highlighted] { background: var(--accent); }
 }
