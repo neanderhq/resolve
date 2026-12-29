@@ -160,14 +160,14 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       assert.equal(response.status(), 200);
       if (savePayloads.length === 1) await route.abort('failed'); else await route.fulfill({ response });
     });
-    await noteForm.getByRole('button', { name: 'Save private draft', exact: true }).click();
+    await noteForm.getByRole('button', { name: 'Save draft of the private note', exact: true }).click();
     await noteForm.getByRole('status').filter({ hasText: 'Could not reach Neander Customer Help Desk.' }).waitFor();
     await page.reload();
     await unfold(page.getByText('Add a private note', { exact: true }));
     const session = (await context.cookies()).find(cookie => cookie.name === SESSION_COOKIE);
     await database().query("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token_hash=$1", [digest(session.value)]);
     await page.unroute('**/api/actions/save-draft');
-    await noteForm.getByRole('button', { name: 'Save private draft', exact: true }).click();
+    await noteForm.getByRole('button', { name: 'Save draft of the private note', exact: true }).click();
     await noteForm.getByRole('link', { name: 'Sign in again and return to this conversation', exact: true }).waitFor();
     await context.clearCookies({ name: COMPOSER_BROWSER_COOKIE });
     await login(page, 'admin', '/login?return_to=' + encodeURIComponent(source));
@@ -175,7 +175,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await editor.and(page.locator(':enabled')).waitFor();
     assert.equal(await editor.inputValue(), privateText);
     await page.route('**/api/actions/save-draft', async route => { savePayloads.push(route.request().postData()); await route.continue(); });
-    await noteForm.getByRole('button', { name: 'Save private draft', exact: true }).click();
+    await noteForm.getByRole('button', { name: 'Save draft of the private note', exact: true }).click();
     await noteForm.getByRole('status').filter({ hasText: 'Draft saved to your account.' }).waitFor();
     assert.equal(savePayloads[1], savePayloads[0]);
     const sends = [];
@@ -276,7 +276,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     const publicEditor = page.getByRole('textbox', { name: 'Public reply', exact: true });
     await publicEditor.and(page.locator(':enabled')).waitFor();
     await publicEditor.fill(publicBody);
-    await page.getByRole('button', { name: 'Save public draft', exact: true }).click();
+    await page.getByRole('button', { name: 'Save draft of the public reply', exact: true }).click();
     await publicEditor.locator('xpath=ancestor::form').getByRole('status').filter({ hasText: 'Draft saved to your account.' }).waitFor();
     assert.equal((await drafts(primaryId, 'reply')).rows[0].body, publicBody);
     await saved(page, page.getByRole('button', { name: 'Send public reply', exact: true }));

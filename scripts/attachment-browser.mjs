@@ -52,6 +52,19 @@ export async function browserAttachments({ browser, fixture, origin }) {
   };
   try {
     await login(customer, 'customer'); await login(admin, 'admin'); await login(foreign, 'otherCustomer');
+    // Files chosen in the new-ticket form belong to its first message. One that is refused is named, and the ticket stays.
+    await customer.goto(origin + '/tickets/new');
+    await customer.getByLabel('Subject', { exact: true }).fill('Files with the ticket ' + randomUUID());
+    await customer.getByLabel('Tell us more', { exact: true }).fill('Both files belong to this message.');
+    const [chosen] = attachmentFixtures, picker = customer.locator('input[type="file"]');
+    await picker.setInputFiles([{ name: chosen.filename, mimeType: chosen.type, buffer: chosen.content }, { name: 'too-large.txt', mimeType: 'text/plain', buffer: Buffer.alloc(262145, 97) }]);
+    await customer.getByRole('alert').filter({ hasText: 'too-large.txt is larger than 256 KB.' }).waitFor();
+    await picker.setInputFiles([{ name: 'not-a-picture.png', mimeType: 'image/png', buffer: Buffer.from('plain words') }]);
+    await customer.getByRole('button', { name: 'Create ticket', exact: true }).click();
+    await customer.waitForURL(/\/tickets\/[a-f0-9-]{36}$/);
+    await customer.locator('[data-toast]').filter({ hasText: 'The ticket is created, but not every file was added. not-a-picture.png' }).waitFor();
+    const kept = customer.getByRole('link', { name: /^Download / }); assert.equal(await kept.count(), 1);
+    await download(customer, (await kept.getAttribute('href')).split('/').pop(), chosen);
     const created = await action(customer, 'customer', 'create-ticket', { subject: 'Attachment browser ' + randomUUID(), body: 'Original byte regression' });
     const ticketUrl = origin + created.redirect, ticket = created.redirect.split('/').pop();
     await customer.goto(ticketUrl);

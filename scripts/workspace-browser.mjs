@@ -44,12 +44,12 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     await filter();
     assert.equal(await page.locator('.ticket-row').count(), 2);
     await page.getByRole('button', { name: 'Filters', exact: true }).click();
-    await page.getByLabel('Product', { exact: true }).fill('Portal');
-    await page.getByLabel('Product', { exact: true }).press('Enter');
+    await choose(page.getByRole('combobox', { name: 'Product', exact: true }), 'Portal');
     await page.waitForURL(/product=Portal/);
-    await page.getByLabel('Tags', { exact: true }).fill('setup, review');
-    await page.getByLabel('Tags', { exact: true }).press('Enter');
-    await page.waitForURL(/tags=/);
+    await page.getByRole('button', { name: 'Tags: Any tag', exact: true }).click();
+    for (const tag of ['review', 'setup']) await page.getByRole('menuitemcheckbox', { name: tag, exact: true }).click();
+    await page.waitForURL(url => url.searchParams.get('tags') === 'review, setup');
+    await page.keyboard.press('Escape');
     await choose(page.getByRole('combobox', { name: 'Channel', exact: true }), 'phone');
     await page.waitForURL(/channel=phone/);
     await page.keyboard.press('Escape');

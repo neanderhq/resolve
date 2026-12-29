@@ -20,6 +20,14 @@ const watchAddress = (listener: () => void) => {
 }
 const go = (how: "pushState" | "replaceState", url: URL) => { window.history[how](null, "", url); window.dispatchEvent(new Event(moved)) }
 
+// A window that something else on the page opened. Closing it goes back, like after its own button.
+let openedHere: string | null = null
+/** Opens the window with this address from anywhere on its page. */
+export function openWindow(at: string) {
+  const url = new URL(window.location.href); url.searchParams.set("open", at)
+  openedHere = at; go("pushState", url)
+}
+
 /** A button and the window it opens. `drawer` floats at the right, for creating and for short records.
  *  `at` gives the window its own address, so a link or a reload opens it again and Back closes it. */
 export function Modal({ label, ariaLabel, icon, look = "secondary", size, title, description, drawer = false, at, className, disabled, children }: {
@@ -40,8 +48,9 @@ export function Modal({ label, ariaLabel, icon, look = "secondary", size, title,
   function close() {
     typed.current = false; setAsking(false)
     if (at === undefined) return setLocal(false)
-    if (!addressed) return
-    if (pushed.current) { pushed.current = false; return window.history.back() }
+    // The page can have changed since: only a window the address still asks for is closed there.
+    if (new URLSearchParams(window.location.search).get("open") !== at) return
+    if (pushed.current || openedHere === at) { pushed.current = false; openedHere = null; return window.history.back() }
     const url = new URL(window.location.href); url.searchParams.delete("open"); go("replaceState", url)
   }
   const leave = () => { if (typed.current) setAsking(true); else close() }
@@ -96,16 +105,20 @@ export function WindowFooter({ children }: { children?: ReactNode }) {
 }
 /** The same question wherever typed text would be lost. */
 export function AskToLeave({ open, onOpenChange, onLeave }: { open: boolean; onOpenChange: (open: boolean) => void; onLeave: () => void }) {
+  return <Confirm open={open} onOpenChange={onOpenChange} title="Leave without saving?" cancel="Keep editing" action="Leave" onConfirm={onLeave}>What you entered here is not saved yet.</Confirm>
+}
+/** One question before something that cannot simply be undone. */
+export function Confirm({ open, onOpenChange, title, children, cancel = "Cancel", action, onConfirm }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; children: ReactNode; cancel?: string; action: string; onConfirm: () => void }) {
   return (
     <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay data-motion="overlay" className="fixed inset-0 z-[60] bg-black/50" />
-        <AlertDialog.Content data-slot="dialog-content" data-motion="dialog" className="fixed inset-0 z-[60] m-auto grid h-fit w-[calc(100%-2rem)] max-w-sm gap-2 border border-edge bg-popover p-6 text-popover-foreground shadow-xl outline-none">
-          <AlertDialog.Title className="text-base leading-6 font-semibold">Leave without saving?</AlertDialog.Title>
-          <AlertDialog.Description className="text-sm text-muted-foreground">What you entered here is not saved yet.</AlertDialog.Description>
-          <div className="mt-4 flex justify-end gap-2">
-            <AlertDialog.Cancel asChild><Button type="button" variant="secondary">Keep editing</Button></AlertDialog.Cancel>
-            <Button type="button" variant="destructive" onClick={onLeave}>Leave</Button>
+        <AlertDialog.Content data-slot="dialog-content" data-motion="dialog" className="fixed inset-0 z-[60] m-auto grid h-fit w-[calc(100%-2rem)] max-w-md gap-2 border border-edge bg-popover p-6 text-popover-foreground shadow-xl outline-none">
+          <AlertDialog.Title className="text-base leading-6 font-semibold [overflow-wrap:anywhere]">{title}</AlertDialog.Title>
+          <AlertDialog.Description asChild><div className="grid gap-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{children}</div></AlertDialog.Description>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <AlertDialog.Cancel asChild><Button type="button" variant="secondary">{cancel}</Button></AlertDialog.Cancel>
+            <Button type="button" variant="destructive" onClick={onConfirm}>{action}</Button>
           </div>
         </AlertDialog.Content>
       </AlertDialog.Portal>

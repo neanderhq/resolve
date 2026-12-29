@@ -1,18 +1,43 @@
 'use client';
-import { useState } from 'react';
-import { Field } from '@/components/ui/field';
-import { Textarea } from '@/components/ui/input';
+import { useEffect, useRef, useState } from 'react';
+import { openWindow } from '@/components/ui/dialog';
+import { Notice } from '@/components/ui/display';
 import { Select } from '@/components/ui/select';
-import { ticketStatuses } from '../lib/ticket-options.ts';
-import { SubmitButton } from './forms';
+import { useSettle } from './settle.ts';
 import { words } from './status';
+import { say } from './toast';
 
-/** The resolution is only asked for when the chosen status ends the ticket. Otherwise the saved text goes along unchanged. */
-export function TicketState({ status, details }: { status: string; details: string }) {
-  const [next, setNext] = useState(status), ends = ['resolved', 'closed'].includes(next);
-  return <>
-    <div className="flex items-center gap-2"><label className="min-w-0 flex-1"><span className="sr-only">Status</span><Select name="status" value={next} onValueChange={value => setNext(value)} options={[...ticketStatuses.map(value => ({ value: value, label: words(value) }))]} /></label>
-      <SubmitButton variant="secondary" className="max-md:h-11">Update status</SubmitButton></div>
-    {ends ? <Field label="Resolution details"><Textarea name="resolution_details" maxLength={4000} defaultValue={details} /></Field> : <input type="hidden" name="resolution_details" value={details} />}
-  </>;
+const active = ['new', 'open', 'pending_customer'];
+/** Saved as soon as it is chosen, with a way back. Resolving asks for its details first. */
+export function TicketState({ ticketId, actorId, version, status }: { ticketId: string; actorId: string; version: number; status: string }) {
+  const [shown, setShown] = useState(status), [seen, setSeen] = useState(version), [error, setError] = useState(''), [busy, setBusy] = useState(false), [, settle] = useSettle();
+  if (seen !== version) { setSeen(version); setShown(status); setError(''); }
+  const latest = useRef({ version, status });
+  useEffect(() => { latest.current = { version, status }; }, [version, status]);
+  const ended = !active.includes(status);
+  async function save(next: string, back = false) {
+    const before = latest.current.status;
+    setShown(next); setError(''); setBusy(true);
+    let problem = '';
+    try {
+      const reply = await fetch('/api/actions/status', { method: 'POST', body: new URLSearchParams({ ticket_id: ticketId, actor_id: actorId, version: String(latest.current.version), status: next }) });
+      if (!reply.ok) problem = (await reply.json()).error || 'Something went wrong. Please try again.';
+    } catch { problem = 'Could not reach Neander Customer Help Desk. Check your connection and try again.'; }
+    if (problem) {
+      setBusy(false); setShown(before); setError(problem);
+      if (back) say(problem, { problem: true });
+      return;
+    }
+    settle(window.location.pathname + window.location.search, () => {
+      setBusy(false);
+      // Opening a finished ticket again, or closing one, has its own way back on the page.
+      say(`Status changed to ${words(next)}`, back || !active.includes(before) || !active.includes(next) ? undefined : { undo: () => void save(before, true) });
+    });
+  }
+  const options = [...new Set([...(ended ? [status, 'open', 'closed'] : [...active, 'resolved'])])];
+  return <div className="grid gap-2" data-saving="" aria-busy={busy}>
+    <Select aria-label="Status" value={shown} options={options.map(value => ({ value, label: words(value) }))}
+      onValueChange={next => { if (busy || next === shown) return; if (next === 'resolved') openWindow('resolve'); else void save(next); }} />
+    {error && <Notice tone="critical" role="alert">{error}</Notice>}
+  </div>;
 }

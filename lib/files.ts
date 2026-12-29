@@ -25,7 +25,7 @@ async function validateBinary(file: SafeFile) {
       worker.once('error', () => { clearTimeout(timer); resolve(false); });
       worker.once('exit', () => { clearTimeout(timer); resolve(false); });
     });
-    if (!valid) throw new AppError('Malformed, truncated or unsupported PDF/image content.', 415);
+    if (!valid) throw new AppError('This file is damaged, or it is not a real PDF, JPEG or PNG.', 415);
   } finally { parsers--; }
 }
 export async function validateFile(file: SafeFile) {

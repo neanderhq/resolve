@@ -148,10 +148,19 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     const replied = (await database().query('SELECT state FROM ticket_sla WHERE ticket_id=$1', [id])).rows[0].state;
     assert.ok(replied.responseAt);
     const setStatus = async status => {
-      const form = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Update status', exact: true }) });
-      await choose(form.getByRole('combobox', { name: 'Status', exact: true }), status);
-      if (status === 'resolved') await form.getByLabel('Resolution details', { exact: true }).fill('Synthetic SLA browser resolution.');
-      await save(admin, 'status', form.getByRole('button', { name: 'Update status', exact: true }));
+      const list = admin.getByRole('combobox', { name: 'Status', exact: true });
+      if (status !== 'resolved') {
+        await save(admin, 'status', { click: () => choose(list, status) });
+        // The keyboard stays on the field, ready for the next step.
+        return assert.equal(await list.evaluate(element => element === document.activeElement), true);
+      }
+      // Resolving asks for the details first.
+      await choose(list, status);
+      const window = admin.getByRole('dialog', { name: 'Resolve this ticket?' });
+      await window.getByLabel('Resolution details', { exact: true }).fill('Synthetic SLA browser resolution.');
+      await save(admin, 'status', window.getByRole('button', { name: 'Resolve ticket', exact: true }));
+      // The window is gone for good: opening the ticket again must not bring it back.
+      await admin.waitForURL(url => !url.searchParams.has('open')); assert.equal(await window.count(), 0);
     };
     await setStatus('pending_customer');
     await targets.getByText('Paused — waiting for customer', { exact: true }).waitFor();

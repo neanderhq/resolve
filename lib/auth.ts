@@ -45,10 +45,13 @@ export async function signIn(input: Record<string, unknown>) {
   const secret = input.password;
   await rateLimit('login:global', 500);
   await rateLimit(`login:${slug}:${address}`, 10);
+  const refused = () => new AppError('Workspace, email or password is incorrect.', 401);
+  // The check can wait for its turn, so it holds no database connection. The account is read again before the session starts.
+  const known = (await database().query('SELECT u.id,u.password_hash FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2', [slug, address])).rows[0];
+  if (!await verifyPassword(secret, known?.password_hash ?? null) || !known) throw refused();
   return transaction(async client => {
-    const result = await client.query(`SELECT u.* FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2 FOR UPDATE OF u`, [slug, address]);
-    const user = result.rows[0];
-    if (!await verifyPassword(secret, user?.password_hash ?? null) || !user?.active) throw new AppError('Workspace, email or password is incorrect.', 401);
+    const user = (await client.query('SELECT id,tenant_id FROM users WHERE id=$1 AND active AND password_hash=$2 FOR UPDATE', [known.id, known.password_hash])).rows[0];
+    if (!user) throw refused();
     return startSession(client, user.tenant_id, user.id);
   });
 }

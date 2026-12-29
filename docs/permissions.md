@@ -38,7 +38,8 @@ are not promoted or converted. Role conversion remains out of scope.
 - Removing a grant removes that access path, not ownership, membership in a
   permitted staff group, or another explicit grant. To revoke all access,
   deactivate the account: sessions and recovery links are invalidated and history
-  remains. Changing a customer's organization re-evaluates organization grants.
+  remains. An administrator can activate the account again: the person signs in
+  anew, and earlier sessions and links stay ended. Both are recorded in Activity. Changing a customer's organization re-evaluates organization grants.
 - Assignee status does not grant access. Removing staff group membership clears
   assignments in that group and removes access unless another explicit path exists.
 

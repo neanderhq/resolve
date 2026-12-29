@@ -35,6 +35,7 @@ async function verifyNativeCredentialForms(browser, origin) {
       const page = await context.newPage();
       await page.goto(origin + path);
       const form = page.locator('form').filter({ has: page.locator('input[name="password"]') });
+      assert.equal(await form.getByRole('button', { name: button, exact: true }).isDisabled(), true, `${path} takes no click before it can answer`);
       assert.equal(await form.getAttribute('method'), 'post', `${path} declares a native POST before entering credentials`);
       for (const [name, value] of Object.entries(fields)) {
         await form.locator(`input[name="${name}"]`).fill(value);
@@ -47,7 +48,8 @@ async function verifyNativeCredentialForms(browser, origin) {
       const [request] = await Promise.all([
         page.waitForRequest(request => request.isNavigationRequest() && request.frame() === page.mainFrame()),
         page.waitForEvent('framenavigated', frame => frame === page.mainFrame()),
-        form.getByRole('button', { name: button, exact: true }).click(),
+        // The button waits for the scripts, so the browser's own way of sending is used here.
+        form.evaluate(element => element.submit()),
       ]);
       await page.waitForLoadState();
       assert.equal(request.method(), 'POST', `${path} submits a native POST`);
@@ -211,7 +213,7 @@ try {
     await browserSla({ browser, fixture, origin, restartWeb, runJob:()=>JSON.parse(execFileSync('docker',['exec',name,'node','scripts/run-automation.mjs','--confirm-automation'],{encoding:'utf8'})) });
     assert.deepEqual(errors,[]);
   } else {
-    await page.getByLabel('Public reply').fill('<script>window.resolveXss=true</script> Customer follow-up.');
+    await page.getByLabel(/^Public reply/).fill('<script>window.resolveXss=true</script> Customer follow-up.');
     await page.getByRole('button',{name:'Send public reply'}).click();
     await page.locator('article.message').getByText('<script>window.resolveXss=true</script> Customer follow-up.',{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>window.resolveXss),undefined);
@@ -241,10 +243,10 @@ try {
       await unfold(page.getByText('Add a private note',{exact:true}));
       await page.getByLabel('Private note',{exact:true}).fill('SYNTHETIC-PRIVATE-STAFF-ONLY');
       await page.getByRole('button',{name:'Save private note'}).click();await page.locator('article.message').getByText('SYNTHETIC-PRIVATE-STAFF-ONLY',{exact:true}).waitFor();
-      await page.getByLabel('Public reply').fill('Synthetic durable account draft');
-      await page.getByRole('button',{name:'Save public draft',exact:true}).click();await page.getByText('Draft saved to your account.',{exact:true}).waitFor();
-      await page.reload();assert.equal(await page.getByLabel('Public reply').inputValue(),'Synthetic durable account draft');
-      await page.getByLabel('Public reply').fill('A helpful agent reply.');await page.getByRole('button',{name:'Send public reply'}).click();await page.locator('article.message').getByText('A helpful agent reply.',{exact:true}).waitFor();
+      await page.getByLabel(/^Public reply/).fill('Synthetic durable account draft');
+      await page.getByRole('button',{name:'Save draft of the public reply',exact:true}).click();await page.getByText('Draft saved to your account.',{exact:true}).waitFor();
+      await page.reload();assert.equal(await page.getByLabel(/^Public reply/).inputValue(),'Synthetic durable account draft');
+      await page.getByLabel(/^Public reply/).fill('A helpful agent reply.');await page.getByRole('button',{name:'Send public reply'}).click();await page.locator('article.message').getByText('A helpful agent reply.',{exact:true}).waitFor();
       await page.getByRole('button',{name:'Resolve ticket',exact:true}).click();
       await page.getByRole('dialog').getByLabel('Resolution details',{exact:true}).fill('Synthetic production resolution.');
       await page.getByRole('dialog').getByRole('button',{name:'Resolve ticket',exact:true}).click();await page.getByRole('button',{name:'Reopen ticket',exact:false}).waitFor();

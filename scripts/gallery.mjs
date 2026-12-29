@@ -136,9 +136,6 @@ async function renderGallery(origin, directory) {
     await screenshot(templateInbox.file);
     for (const view of templateViews) {
       await openTemplateView(page, origin, view);
-      if (view.file === 'conversation.png') {
-        await page.getByRole('status').filter({ hasText: 'No other agents currently viewing.' }).waitFor();
-      }
       if (view.file === 'reports.png') {
         const snapshot = page.locator('[data-page-heading] time');
         assert.equal(await snapshot.getAttribute('datetime'), fixedTime, 'The report uses the fixture database clock');

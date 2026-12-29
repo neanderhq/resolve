@@ -22,6 +22,18 @@ test('scrypt hashes are salted and verify passwords without normalizing whitespa
   assert.equal(await verifyPassword(secret.trim(), hash), false);
   assert.equal(await verifyPassword(secret, null), false);
 });
+test('password checks beyond two at once wait for their turn instead of failing', async () => {
+  const secret = 'A safe synthetic passphrase', hash = await hashPassword(secret);
+  assert.deepEqual(await Promise.all(Array.from({ length: 6 }, () => verifyPassword(secret, hash))), Array(6).fill(true));
+  // Inside a transaction nobody waits: with both places taken it answers at once.
+  const both = [verifyPassword(secret, hash), verifyPassword(secret, hash)];
+  await assert.rejects(hashPassword(secret, false), { status: 429 });
+  assert.deepEqual(await Promise.all(both), [true, true]);
+  // The queue is short, and afterwards everything works again.
+  const crowd = await Promise.allSettled(Array.from({ length: 30 }, () => verifyPassword(secret, hash)));
+  assert.ok(crowd.filter(item => item.status === 'rejected').length >= 8);
+  assert.equal(await verifyPassword(secret, hash), true);
+});
 test('server validators bound and reject malformed inputs', () => {
   assert.equal(uuid('ABCDEF01-2345-4678-9ABC-DEF012345678'), 'abcdef01-2345-4678-9abc-def012345678');
   assert.equal(email(' Person@Example.invalid '), 'person@example.invalid');

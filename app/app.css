@@ -80,3 +80,5 @@ input[type="checkbox"]:checked::before { transform: none; }
 input[type="checkbox"]:indeterminate::before { transform: none; clip-path: inset(42% 12%); }
 input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
 @media (forced-colors: active) { input[type="checkbox"] { appearance: auto; } }
+
+/* The selected part of a segment control, clear in both themes. */

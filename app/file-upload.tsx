@@ -9,6 +9,7 @@ import { Fold, Notice } from '@/components/ui/display';
 import { forgetPages } from './held.ts';
 import { say } from './toast';
 import { FilePicker } from '@/components/ui/file-picker';
+import { fileTypes } from './ticket-files';
 
 export function FileUpload({ ticket, message, id }: { ticket: string; message: string; id: string }) {
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [round, setRound] = useState(0);
@@ -27,7 +28,7 @@ export function FileUpload({ ticket, message, id }: { ticket: string; message: s
   }
   return <Fold inline className="mt-2" title={<><Paperclip aria-hidden="true" className="size-4" /><span>Attach a file to this message</span></>}><form onSubmit={submit} className="grid max-w-md gap-3">
     <input type="hidden" name="ticket" value={ticket} /><input type="hidden" name="message" value={message} /><input type="hidden" name="id" value={id} />
-    <FilePicker key={round} label="Attachment" name="file" required accept="text/plain,application/pdf,image/jpeg,image/png,.txt,.pdf,.jpg,.jpeg,.png" hint="TXT, PDF, JPEG or PNG, up to 256 KB. Five files for each message. Files on private notes stay with staff." />
+    <FilePicker key={round} label="Attachment" name="file" required accept={"text/plain,application/pdf,image/jpeg,image/png," + fileTypes} hint="TXT, PDF, JPEG or PNG, up to 256 KB. Five files for each message. Files on private notes stay with staff." />
     {error && <Notice tone="critical" role="alert">{error}</Notice>}
     <Button variant="secondary" className="w-fit" disabled={busy} aria-busy={busy}><PendingLabel busy={busy} label="Upload file" pending="Uploading…" /></Button>
   </form></Fold>;

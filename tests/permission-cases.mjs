@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { database } from '../lib/db.ts';
 import { signIn } from '../lib/auth.ts';
 import { directory, ticketData, workspaceData } from '../lib/resolve.ts';
 import { mutate } from './ticket-actions.mjs';
@@ -52,7 +53,7 @@ export async function permissionCases(fixture, sessions) {
     assert.ok(!data.members.some(member => member.group_id === fixture.groups.restricted));
     await rejected(workspaceData(sessions[key], 'all', fixture.groups.restricted), 404);
     await rejected(mutate(sessions[key], 'create-ticket', { ...input, group_id: fixture.groups.cedar }), 404);
-    for (const operation of ['organization', 'group', 'contact', 'update-contact', 'deactivate-contact', 'membership', 'ticket-grant']) await rejected(mutate(sessions[key], operation, {}), 403);
+    for (const operation of ['organization', 'group', 'contact', 'update-contact', 'deactivate-contact', 'activate-contact', 'membership', 'ticket-grant']) await rejected(mutate(sessions[key], operation, {}), 403);
     await mutate(sessions.admin, 'ticket-grant', { ticket_id: restricted, kind: 'user', target_id: fixture.users[key].id });
     assert.equal((await ticketData(sessions[key], restricted)).ticket.id, restricted);
     assert.ok((await ticketData(sessions[key], restricted)).messages.some(message => message.private));
@@ -104,10 +105,22 @@ export async function permissionCases(fixture, sessions) {
   const managerSession = await signIn({ workspace: 'synthetic-cedar', email: 'new-manager@example.invalid', password: fixture.password });
   assert.equal((await workspaceData(managerSession)).user.role, 'manager');
   assert.equal((await workspaceData(managerSession, 'all')).tickets.length, 0);
+  // The filters offer nothing from tickets this person cannot see.
+  assert.deepEqual((await workspaceData(managerSession, 'all')).used, { category: [], product: [], tags: [] });
   const manager = (await directory(sessions.admin)).contacts.find(person => person.email === 'new-manager@example.invalid');
   await mutate(sessions.admin, 'ticket-grant', { ticket_id: restricted, kind: 'user', target_id: manager.id });
   assert.equal((await ticketData(managerSession, restricted)).ticket.id, restricted);
   await mutate(sessions.admin, 'deactivate-contact', { id: manager.id });
   for (const read of [() => workspaceData(managerSession), () => directory(managerSession), () => ticketData(managerSession, restricted)]) await rejected(read(), 401);
   for (const operation of ['reply', 'note', 'status', 'assign', 'ticket-grant', 'contact', 'organization', 'group', 'membership', 'update-contact', 'deactivate-contact', 'create-ticket']) await rejected(mutate(managerSession, operation, recordInput), 401);
+  const again = () => signIn({ workspace: 'synthetic-cedar', email: 'new-manager@example.invalid', password: fixture.password });
+  await rejected(again(), 401);
+  await mutate(sessions.admin, 'activate-contact', { id: manager.id });
+  // The same person and password, but nothing from before works: only a new sign-in does.
+  await rejected(workspaceData(managerSession), 401);
+  assert.equal((await ticketData(await again(), restricted)).ticket.id, restricted);
+  await rejected(mutate(sessions.admin, 'activate-contact', { id: manager.id }), 409);
+  const kinds = (await database().query("SELECT kind FROM operation_events WHERE resource_id=$1 AND kind LIKE 'account-%' ORDER BY id", [manager.id])).rows.map(row => row.kind);
+  assert.deepEqual(kinds, ['account-deactivate', 'account-activate']);
+  await mutate(sessions.admin, 'deactivate-contact', { id: manager.id });
 }

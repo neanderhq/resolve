@@ -18,7 +18,7 @@ export default async function GroupsPage() {
   const { user, contacts, groups, members } = await directory(await sessionToken()).catch(handlePageError);
   const admin = user.role === 'admin';
   return <SettingsSection title="Groups" description={admin ? 'Agents and managers see the tickets of their groups. Tickets without a group are for administrators.' : 'The groups you work in. An administrator makes changes.'}
-    action={admin && <Modal drawer at="group" look="default" label="Create group" icon={<Plus aria-hidden="true" />} title="Create a group"><ActionForm operation="group" stay layout="window" actions={<SubmitButton pending="Creating…">Create group</SubmitButton>}><Field label="Group name"><Input name="name" maxLength={200} required /></Field></ActionForm></Modal>}>
+    action={admin && <Modal at="group" look="default" label="Create group" icon={<Plus aria-hidden="true" />} title="Create a group"><ActionForm operation="group" stay layout="window" actions={<SubmitButton pending="Creating…">Create group</SubmitButton>}><Field label="Group name"><Input name="name" maxLength={200} required /></Field></ActionForm></Modal>}>
     <FilterTable label="Groups" search="Search groups" noun={['group', 'groups']} empty={<Empty icon={UsersRound} title="No groups yet">A group decides which tickets its members can see and answer.</Empty>}
       head={<tr><th>Name</th><th>Members</th>{admin && <th className="w-12"><span className="sr-only">Open</span></th>}</tr>}
       rows={groups.map(group => {

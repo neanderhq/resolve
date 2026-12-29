@@ -16,7 +16,7 @@ import { sessionToken, handlePageError } from '../../ui';
 
 export default async function OrganizationsPage() {
   const { user, contacts, organizations } = await directory(await sessionToken()).then(data => { admin(data.user); return data; }).catch(handlePageError);
-  const add = <Modal drawer at="organization" look="default" label="Add organization" icon={<Plus aria-hidden="true" />} title="Add an organization"><ActionForm operation="organization" stay layout="window" actions={<SubmitButton pending="Adding…">Add organization</SubmitButton>}><Field label="Organization name"><Input name="name" maxLength={200} required /></Field></ActionForm></Modal>;
+  const add = <Modal at="organization" look="default" label="Add organization" icon={<Plus aria-hidden="true" />} title="Add an organization"><ActionForm operation="organization" stay layout="window" actions={<SubmitButton pending="Adding…">Add organization</SubmitButton>}><Field label="Organization name"><Input name="name" maxLength={200} required /></Field></ActionForm></Modal>;
   return <SettingsSection title="Organizations" description="They keep customers together. Belonging to one never opens a ticket by itself: share each ticket on its own page." action={<><CsvImport actorId={user.id} label="Import organizations" kinds={['organizations']} />{add}</>}>
     <FilterTable label="Organizations" search="Search organizations" noun={['organization', 'organizations']} empty={<Empty icon={Building2} title="No organizations yet">Add one to keep its customers together.</Empty>}
       head={<tr><th>Name</th><th className="text-end">People</th><th className="w-12"><span className="sr-only">Open</span></th></tr>}

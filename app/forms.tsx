@@ -1,11 +1,11 @@
 'use client';
 import { Copy } from 'lucide-react';
-import { createContext, useContext, useState, useEffect, useId, useRef, type FormEvent, type ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useId, useRef, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import { AuthMessage, PasswordField } from '@/components/house/auth';
 import { PendingLabel } from '@/components/house/motion';
 import { SecretInput } from '@/components/house/secret-input';
 import { Button, type ButtonProps } from '@/components/ui/button';
-import { WindowBody, WindowFooter, useWindow } from '@/components/ui/dialog';
+import { Confirm, WindowBody, WindowFooter, useWindow } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/display';
 import { Field } from '@/components/ui/field';
 import { cn } from '../lib/utils.ts';
@@ -16,12 +16,24 @@ import { storedComposerBrowser } from '../lib/composer-logout.ts';
 const Pending = createContext(false);
 /** A form's own button. It keeps its width while the form is on its way. */
 export function SubmitButton({ children, pending = 'Saving…', ...props }: Omit<ButtonProps, 'children'> & { children: string; pending?: string }) {
-  const busy = useContext(Pending);
-  return <Button aria-busy={busy} {...props}><PendingLabel busy={busy} label={children} pending={pending} /></Button>;
+  const busy = useContext(Pending), ready = useReady();
+  return <Button aria-busy={busy} {...props} disabled={!ready || props.disabled} className={cn(!ready && 'disabled:opacity-100', props.className)}><PendingLabel busy={busy} label={children} pending={pending} /></Button>;
+}
+const never = () => () => {};
+/** False until the page answers clicks. A form sent before that would lose what was typed. */
+const useReady = () => useSyncExternalStore(never, () => true, () => false);
+
+/** A form's button for something people cannot simply undo: it checks the fields, asks, and only then sends. */
+export function ConfirmSubmit({ label, pending, title, children }: { label: string; pending: string; title: string; children: ReactNode }) {
+  const busy = useContext(Pending), ready = useReady(), button = useRef<HTMLButtonElement>(null), [asking, setAsking] = useState(false);
+  return <>
+    <Button ref={button} type="button" variant="destructive" className="w-fit" disabled={!ready} aria-busy={busy} onClick={() => { if (button.current?.form?.reportValidity()) setAsking(true); }}><PendingLabel busy={busy} label={label} pending={pending} /></Button>
+    <Confirm open={asking} onOpenChange={setAsking} title={title} action={label} onConfirm={() => { setAsking(false); button.current?.form?.requestSubmit(); }}>{children}</Confirm>
+  </>;
 }
 
 /** `layout` says where the form stands: on a page, in a window with its own footer, or on an account screen. */
-export function ActionForm({ operation, children, actions, layout = 'page', className, focusFeedback = false, follow = false, stay = false, told = false, onSaved }: { operation: string; children?: ReactNode; actions?: ReactNode; layout?: 'page' | 'window' | 'account'; className?: string; focusFeedback?: boolean; /** Go to the answered page even when it is this one without its filters. */ follow?: boolean; /** Stay on this page whatever the answer says. */ stay?: boolean; /** Say the answer in the corner, not in a box beside the button. */ told?: boolean; onSaved?: () => void }) {
+export function ActionForm({ operation, children, actions, layout = 'page', className, focusFeedback = false, follow = false, stay = false, told = false, done, after, onSaved }: { operation: string; children?: ReactNode; actions?: ReactNode; layout?: 'page' | 'window' | 'account'; className?: string; focusFeedback?: boolean; /** Go to the answered page even when it is this one without its filters. */ follow?: boolean; /** Stay on this page whatever the answer says. */ stay?: boolean; /** Say the answer in the corner, not in a box beside the button. */ told?: boolean; /** What the corner says once it is saved. */ done?: string; /** More work with the answer before the page changes. What it returns is said in the corner. */ after?: (address: string) => Promise<string | { text: string; problem: boolean }>; onSaved?: () => void }) {
   const [pending, setPending] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
   const feedback = useRef<HTMLDivElement>(null), form = useRef<HTMLFormElement>(null), surrounding = useWindow();
   // A saved form starts again from what is stored now: new values in an edit form, empty fields in a create form.
@@ -53,12 +65,12 @@ export function ActionForm({ operation, children, actions, layout = 'page', clas
       else if (result.redirect) {
         // Signing in changes who the whole app is for, so only that loads it again.
         if (layout === 'account') { window.location.assign(result.redirect); return; }
+        const told = await after?.(result.redirect) ?? done ?? (/^(delete|deactivate)/.test(operation) ? 'Done' : 'Saved');
         const button = form.current?.contains(document.activeElement) || document.activeElement === document.body;
         settle(stay ? window.location.pathname + window.location.search : result.redirect, () => {
-          setPending(false); setRound(value => value + 1); surrounding?.saved(layout === 'window'); onSaved?.();
-          say(/^(delete|deactivate)/.test(operation) ? 'Done' : 'Saved');
-          if (button && layout === 'page') requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('button:not([type=button])')?.focus({ preventScroll: true }));
-        }, follow);
+          setPending(false); setRound(value => value + 1); onSaved?.();
+          if (button && layout === 'page') requestAnimationFrame(() => (form.current?.querySelector<HTMLElement>('button:not([type=button], [hidden])') ?? form.current?.querySelector<HTMLElement>('[role=combobox]'))?.focus({ preventScroll: true }));
+        }, follow, () => { surrounding?.saved(layout === 'window'); if (typeof told === 'string') say(told); else say(told.text, told); });
         return; // Stay busy until the new data is here.
       }
       else if (told) say(result.message);
@@ -74,6 +86,7 @@ export function ActionForm({ operation, children, actions, layout = 'page', clas
   </div>;
   return <Pending.Provider value={pending}>
     <form ref={form} key={round} method="post" onSubmit={submit} aria-busy={pending} data-auth-form={account ? '' : undefined} className={cn(layout === 'window' && 'flex min-h-0 flex-1 flex-col', layout === 'page' && 'grid gap-4', className)}>
+      {account && <noscript><AuthMessage>Turn on JavaScript in your browser to continue.</AuthMessage></noscript>}
       <fieldset disabled={pending} className="contents">
         {layout === 'window' ? <><WindowBody>{children}{response}</WindowBody><WindowFooter>{actions}</WindowFooter></>
           : <>{children}{response}{account ? actions : actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}</>}

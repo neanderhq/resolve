@@ -1,7 +1,9 @@
+import Link from 'next/link';
 import { ChevronRight, Plus, Users } from 'lucide-react';
 import { InitialsAvatar } from '@/components/house/initials-avatar';
 import { SettingRow } from '@/components/house/setting-row';
 import { SecretInput } from '@/components/house/secret-input';
+import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
 import { Badge, Empty } from '@/components/ui/display';
 import { Field } from '@/components/ui/field';
@@ -11,17 +13,18 @@ import { SettingsSection } from '@/components/ui/settings';
 import { directory } from '../../../lib/resolve.ts';
 import { CsvImport } from '../../csv-import';
 import { FilterTable } from '../../filter-table';
-import { ActionForm, InviteForm, SubmitButton } from '../../forms';
+import { ActionForm, ConfirmSubmit, InviteForm, SubmitButton } from '../../forms';
 import { SavingSelect } from '../../saving-select';
 import { SavingText } from '../../saving-text';
-import { roleLabel } from '../../status';
+import { amount, roleLabel } from '../../status';
 import { sessionToken, handlePageError } from '../../ui';
 
 const roles = ['customer', 'agent', 'manager', 'admin'].map(value => ({ value, label: roleLabel(value) }));
 
 export default async function PeoplePage() {
-  const { user, contacts, organizations } = await directory(await sessionToken()).catch(handlePageError);
+  const { user, contacts, organizations, work } = await directory(await sessionToken()).catch(handlePageError);
   const admin = user.role === 'admin', orgs = organizations.map(org => ({ value: org.id, label: org.name }));
+  const held = (id: string) => { const { tickets, articles } = work[id] ?? { tickets: 0, articles: 0 }; return [tickets && amount(tickets, 'ticket'), articles && amount(articles, 'article')].filter(Boolean).join(' and '); };
   return <SettingsSection title="People" description={admin ? 'Customers and staff who can sign in. Adding somebody sends no email.' : 'The people of your groups and behind your tickets. An administrator makes changes.'}
     action={admin && <><CsvImport actorId={user.id} label="Import people" kinds={['contacts', 'staff']} />
       <Modal drawer at="person" look="default" label="Add person" icon={<Plus aria-hidden="true" />} title="Add a person" description="Leave the password blank to share a private setup link from their record.">
@@ -45,8 +48,14 @@ export default async function PeoplePage() {
                 {person.role === 'customer' && <SettingRow id={`organization-${person.id}`} label="Organization" help="Existing tickets keep the organization they were sent for."><SavingSelect operation="update-contact" name="organization_id" label="Organization" value={person.organization_id ?? ''} fields={{ id: person.id, name: person.name }} options={[{ value: '', label: 'None' }, ...orgs]} /></SettingRow>}
               </section>
               {person.active && person.id !== user.id && <>{person.can_invite && <InviteForm userId={person.id} />}
-                <ActionForm operation="deactivate-contact" stay className="px-6 py-5" actions={<SubmitButton variant="destructive" pending="Deactivating…">Deactivate account</SubmitButton>}><input type="hidden" name="id" value={person.id} />
-                  <p className="text-muted-foreground">Deactivating signs the person out and stops their links. No record is deleted.</p></ActionForm></>}
+                {held(person.id) ? <section aria-label="Deactivate" className="grid justify-items-start gap-4 px-6 py-5"><p className="text-muted-foreground">{person.name} still has {held(person.id)}. Hand them over first; the account is turned off in the same step.</p>
+                  <Button variant="secondary" asChild><Link href={`/settings/departing?from=${person.id}`}>Hand over and deactivate</Link></Button></section>
+                : <ActionForm operation="deactivate-contact" stay done="Account deactivated" className="px-6 py-5"><input type="hidden" name="id" value={person.id} />
+                  <p className="text-muted-foreground">Turns the account off. No record is deleted, and you can activate it again.</p>
+                  <ConfirmSubmit label="Deactivate account" pending="Deactivating…" title={`Deactivate ${person.name}?`}>
+                    <p>{person.name} is signed out at once and cannot sign in. Setup and password links stop working.</p><p>{person.role === 'customer' ? 'Their tickets and messages stay.' : 'They hold no tickets or articles, so nothing moves.'}</p></ConfirmSubmit></ActionForm>}</>}
+              {!person.active && <ActionForm operation="activate-contact" stay done="Account activated" className="px-6 py-5" actions={<SubmitButton variant="secondary" pending="Activating…">Activate account</SubmitButton>}><input type="hidden" name="id" value={person.id} />
+                <p className="text-muted-foreground">This account is off. Activating lets {person.name} sign in again with the same password and history. Old sessions and links stay ended.{person.role !== 'customer' && ' Check their groups afterwards.'}</p></ActionForm>}
             </div></Modal>}
           <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{person.email}<span className="sm:hidden"> · {roleLabel(person.role)}</span></p><div className="mt-2 sm:hidden"><Badge tone={person.active ? 'success' : 'neutral'}>{person.active ? 'Active' : 'Inactive'}</Badge></div></div></div></td>
         <td className="max-md:hidden">{person.organization || <span className="text-muted-foreground">None</span>}</td><td className="whitespace-nowrap max-sm:hidden">{roleLabel(person.role)}</td><td className="max-sm:hidden"><Badge tone={person.active ? 'success' : 'neutral'}>{person.active ? 'Active' : 'Inactive'}</Badge></td>

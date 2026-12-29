@@ -14,3 +14,6 @@ export function duration(minutes: number, business = false) {
 const statusTone: Record<string, Tone> = { open: 'info', pending_customer: 'warning', resolved: 'success', closed: 'success' };
 export function Status({ status }: { status: string }) { return <Badge tone={statusTone[status]}>{words(status)}</Badge>; }
 export { DateLabel } from './date-label';
+
+/** 1 ticket, 2 tickets, 1,200 tickets. */
+export const amount = (count: number, noun: string) => `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`;

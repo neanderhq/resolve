@@ -86,7 +86,7 @@ async function main(){
     await openTemplateView(page, origin, view);
     if (capture) await page.screenshot({path:join(capture,'screenshots',view.file),animations:'disabled',fullPage:true});
   }
-  await page.goto(origin+'/tickets/'+tickets[0].id);await page.getByLabel('Public reply').fill('Verified persistent template reply');await page.getByRole('button',{name:'Send public reply'}).click();await page.locator('article.message').getByText('Verified persistent template reply',{exact:true}).waitFor();
+  await page.goto(origin+'/tickets/'+tickets[0].id);await page.getByLabel(/^Public reply/).fill('Verified persistent template reply');await page.getByRole('button',{name:'Send public reply'}).click();await page.locator('article.message').getByText('Verified persistent template reply',{exact:true}).waitFor();
   await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));assert.deepEqual(errors,[]);await context.close();await browser.close();browser=undefined;
   await seed();await exec('docker',['restart',name],{timeout:60000});await ready();assert.ok((await (await customer.get('/tickets/'+tickets[0].id)).text()).includes('Verified persistent template reply'));assert.deepEqual((await db.query('SELECT id,password_hash FROM users ORDER BY id')).rows,hashes);
   const metadata=(await db.query('SELECT count(*)::int AS count FROM operation_events WHERE tenant_id=$1 AND kind=\'template.initialized\'',[business])).rows[0];assert.equal(metadata.count,1);

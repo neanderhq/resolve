@@ -11,6 +11,7 @@ import { refreshSla, saveSlaPolicy, type PolicyRecord } from './sla.ts';
 import { mutateKnowledge } from './knowledge.ts';
 import { answerSatisfaction, inviteSatisfaction, ticketSatisfaction } from './satisfaction.ts';
 import { mutateOperations } from './operations.ts';
+import { auditEvent } from './reports.ts';
 import { bindComposerBrowser, composerLogoutSnapshot, composerRecoveryTime } from './composer-logout-server.ts';
 
 export type Ticket = { id: string; number: string; subject: string; status: string; priority: string; requester_id: string; organization_id: string | null; group_id: string | null; assignee_id: string | null; requester: string; organization: string | null; group_name: string | null; assignee: string | null; updated_at: Date; created_at: Date; version: number; resolution_details: string; resolved_at: Date | null; closed_at: Date | null; followup_of: string | null; category: string; product: string; tags: string[]; channel: string; merged_into: string | null; support_tier: string };
@@ -115,8 +116,18 @@ export async function workspaceData(session: string | undefined, filter: string 
     const groups = user.role !== 'customer' ? await permittedGroups(client, user) : [];
     const assignees = user.role === 'customer' ? [] : (await visibleContacts(client, user)).filter(person => person.active && person.role !== 'customer').map(person => ({ id: person.id, name: person.name }));
     const visibleTickets = user.role === 'customer' ? tickets.rows.map(customerTicket) : tickets.rows;
-    return { user, tickets: visibleTickets, counts: counts.rows[0] as Record<string, number>, groups, filters, views, total, page, pages, pageSize, assignees };
+    // What the filters offer: only values from tickets this person may see.
+    const used = (await client.query<{ category: string[]; product: string[] }>(`SELECT coalesce(array_agg(DISTINCT t.category) FILTER(WHERE t.category<>''),'{}') category,
+      coalesce(array_agg(DISTINCT t.product) FILTER(WHERE t.product<>''),'{}') product FROM tickets t WHERE t.tenant_id=$1 AND ${visibility}`, scope(user))).rows[0];
+    const tags = (await client.query<{ tag: string }>(`SELECT DISTINCT tag FROM tickets t CROSS JOIN unnest(t.tags) tag WHERE t.tenant_id=$1 AND ${visibility} ORDER BY tag`, scope(user))).rows.map(row => row.tag);
+    return { user, used: { ...used, tags }, tickets: visibleTickets, counts: counts.rows[0] as Record<string, number>, groups, filters, views, total, page, pages, pageSize, assignees };
   });
+}
+/** What each person of the staff still holds: tickets given to them and articles they own. */
+export async function workOf(client: PoolClient, tenant: string) {
+  const { rows } = await client.query<{ id: string; tickets: number; articles: number }>(`SELECT u.id,(SELECT count(*)::int FROM tickets t WHERE t.tenant_id=u.tenant_id AND t.assignee_id=u.id) tickets,
+    (SELECT count(*)::int FROM help_articles a WHERE a.tenant_id=u.tenant_id AND a.owner_id=u.id) articles FROM users u WHERE u.tenant_id=$1 AND u.role<>'customer'`, [tenant]);
+  return Object.fromEntries(rows.map(({ id, tickets, articles }) => [id, { tickets, articles }]));
 }
 export async function directory(session: string | undefined) {
   return transaction(async client => {
@@ -126,7 +137,7 @@ export async function directory(session: string | undefined) {
       ($2::text='admin' OR EXISTS(SELECT 1 FROM tickets t WHERE t.tenant_id=$1 AND t.organization_id=o.id AND ${visibility})) ORDER BY o.name`, scope(user));
     const groups = await permittedGroups(client, user);
     const members = await client.query<{ group_id: string; user_id: string }>('SELECT group_id,user_id FROM group_members WHERE tenant_id=$1 AND group_id=ANY($2::uuid[])', [user.tenant_id, groups.map(group => group.id)]);
-    return { user, contacts, organizations: organizations.rows, groups, members: members.rows };
+    return { user, contacts, organizations: organizations.rows, groups, members: members.rows, work: user.role === 'admin' ? await workOf(client, user.tenant_id) : {} };
   });
 }
 export async function slaPolicyData(session: string | undefined) {
@@ -234,12 +245,16 @@ async function reference(client: PoolClient, table: 'organizations' | 'groups', 
   if (!result.rowCount) throw new AppError('The selected record is not in your business.');
   return id as string;
 }
+async function endAccess(client: PoolClient, tenant: string, person: string) {
+  await client.query('UPDATE sessions SET revoked_at=now() WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL', [tenant, person]);
+  await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [tenant, person]);
+}
 async function setStatus(client: PoolClient, user: Actor, ticket: Ticket, input: Record<string, unknown>) {
   const status = choice(input.status, ticketStatuses);
   if (user.role === 'customer' && !['open', 'resolved'].includes(status)) throw new AppError('Staff manage this ticket state.', 403);
   if (['resolved', 'closed'].includes(ticket.status) && ![ticket.status, 'open', 'closed'].includes(status)) throw new AppError('Reopen the conversation before choosing another active state.', 409);
   if (['resolved', 'closed'].includes(ticket.status) && status !== ticket.status && status !== 'closed' && !canReopen(ticket)) throw new AppError('The reopen window ended. Send a public reply to create a linked follow-up.', 409);
-  if (status === 'closed' && (ticket.status !== 'resolved' || !ticket.resolved_at || Date.now() - ticket.resolved_at.getTime() < lifecycleRules().closeHours * 3600000)) throw new AppError('Resolve the ticket and wait for the configured close window.', 409);
+  if (status === 'closed' && (ticket.status !== 'resolved' || !ticket.resolved_at || Date.now() - ticket.resolved_at.getTime() < lifecycleRules().closeHours * 3600000)) throw new AppError(`A ticket can be closed ${lifecycleRules().closeHours} hours after it was resolved.`, 409);
   const resolution = status === 'resolved' ? text(input.resolution_details, 'Resolution details', 4000) : ticket.resolution_details;
   await client.query(`UPDATE tickets SET status=$1,resolution_details=$2,
     resolved_at=CASE WHEN $1='resolved' AND status<>'resolved' THEN now() ELSE resolved_at END,
@@ -482,11 +497,13 @@ export async function mutate(session: string | undefined, operation: string, inp
       const requester = user.role === 'customer' ? user : await customer(client, user.tenant_id, input.requester_id);
       if (user.role !== 'customer' && user.role !== 'admin' && !(await visibleContacts(client, user)).some(person => person.id === requester.id)) throw new AppError('Customer not found or unavailable to your account.', 404);
       const group = user.role === 'customer' ? null : await permittedGroup(client, user, input.group_id);
-      const id = randomUUID();
+      const id = randomUUID(), message = input.message_id ? uuid(input.message_id) : randomUUID();
+      // Files follow the ticket and name this message, so the form may choose its ID.
+      if (input.message_id && (await client.query('SELECT 1 FROM messages WHERE id=$1', [message])).rowCount) throw new AppError('This ticket was already created. Look for it in the ticket list.', 409);
       const channel = choice(input.channel || 'portal', ['portal', 'phone', 'walk_up']);
       if (user.role === 'customer' && (channel !== 'portal' || input.category || input.product || input.tags)) throw new AppError('Staff manage intake channels and classification.', 403);
       await client.query(`INSERT INTO tickets(id,tenant_id,requester_id,organization_id,subject,priority,group_id,channel,category,product,tags) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [id, user.tenant_id, requester.id, requester.organization_id, text(input.subject, 'Subject', 200), choice(input.priority || 'normal', priorities), group, channel, text(input.category ?? '', 'Category', 80, 0), text(input.product ?? '', 'Product', 80, 0), ticketTags(input.tags)]);
-      await client.query(`INSERT INTO messages(id,tenant_id,ticket_id,author_id,body) VALUES($1,$2,$3,$4,$5)`, [randomUUID(), user.tenant_id, id, user.id, text(input.body, 'Description', 20000)]);
+      await client.query(`INSERT INTO messages(id,tenant_id,ticket_id,author_id,body) VALUES($1,$2,$3,$4,$5)`, [message, user.tenant_id, id, user.id, text(input.body, 'Description', 20000)]);
       await refreshSla(client, user.tenant_id, id);
       return `/tickets/${id}`;
     }
@@ -617,7 +634,7 @@ export async function mutate(session: string | undefined, operation: string, inp
       const role = choice(input.role || 'customer', ['customer', 'agent', 'manager', 'admin']);
       if (role !== 'customer' || input.password) admin(user);
       const organization = role === 'customer' ? await reference(client, 'organizations', user.tenant_id, input.organization_id) : null;
-      const hashed = input.password ? await hashPassword(password(input.password)) : null;
+      const hashed = input.password ? await hashPassword(password(input.password), false) : null;
       await client.query(`INSERT INTO users(id,tenant_id,name,email,role,organization_id,password_hash) VALUES($1,$2,$3,$4,$5,$6,$7)`, [randomUUID(), user.tenant_id, text(input.name, 'Name'), email(input.email), role, organization, hashed]);
     } else if (operation === 'update-contact') {
       const target = await client.query('SELECT role FROM users WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [user.tenant_id, uuid(input.id)]);
@@ -634,8 +651,16 @@ export async function mutate(session: string | undefined, operation: string, inp
       if (ownsWork.rowCount) throw new AppError('Hand over this person’s tickets and articles first, in Settings → Departing staff, before deactivating this account.', 409);
       const updated = await client.query('UPDATE users SET active=false WHERE tenant_id=$1 AND id=$2', [user.tenant_id, target]);
       if (!updated.rowCount) throw new AppError('Contact not found.', 404);
-      await client.query('UPDATE sessions SET revoked_at=now() WHERE tenant_id=$1 AND user_id=$2', [user.tenant_id, target]);
-      await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [user.tenant_id, target]);
+      await endAccess(client, user.tenant_id, target);
+      await auditEvent(client, user, 'account-deactivate', target);
+    } else if (operation === 'activate-contact') {
+      admin(user);
+      const target = uuid(input.id);
+      const updated = await client.query('UPDATE users SET active=true WHERE tenant_id=$1 AND id=$2 AND NOT active', [user.tenant_id, target]);
+      if (!updated.rowCount) throw new AppError('This account is already active. Reload the page.', 409);
+      // Only a new sign-in counts. Whatever was open or sent before stays ended.
+      await endAccess(client, user.tenant_id, target);
+      await auditEvent(client, user, 'account-activate', target);
     } else if (operation === 'membership') {
       admin(user);
       const group = await reference(client, 'groups', user.tenant_id, input.group_id);

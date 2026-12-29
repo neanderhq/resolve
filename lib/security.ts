@@ -30,23 +30,40 @@ export function password(value: unknown) {
   if (typeof value !== 'string' || value.length < 12 || value.length > 128) throw new AppError('Use a password of 12–128 characters.');
   return value;
 }
+// A password check is heavy on purpose, so only two run at once. Others wait their turn for a short time.
+const hashSlots = 2, hashQueue = 20, hashWait = 8000;
 let activeHashes = 0;
-async function derive(secret: string, salt: string): Promise<Buffer> {
-  if (activeHashes >= 2) throw new AppError('Neander Customer Help Desk is busy securing another sign-in. Please try again shortly.', 429);
-  activeHashes++;
+const waiting: (() => void)[] = [];
+const busy = () => new AppError('Many people are signing in right now. Please try again in a moment.', 429);
+async function hashTurn(wait: boolean) {
+  if (activeHashes < hashSlots) { activeHashes++; return; }
+  if (!wait || waiting.length >= hashQueue) throw busy();
+  await new Promise<void>((resolve, reject) => {
+    const next = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(() => { waiting.splice(waiting.indexOf(next), 1); reject(busy()); }, hashWait);
+    waiting.push(next);
+  });
+}
+async function derive(secret: string, salt: string, wait: boolean): Promise<Buffer> {
+  await hashTurn(wait);
   try {
     return await new Promise<Buffer>((resolve, reject) => scrypt(secret, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }, (error, key) => error ? reject(error) : resolve(key)));
-  } finally { activeHashes--; }
+  } finally {
+    // The place goes straight to whoever waits longest.
+    const next = waiting.shift();
+    if (next) next(); else activeHashes--;
+  }
 }
-export async function hashPassword(value: string) {
+/** `wait: false` inside a transaction: nobody else's work waits for a password. */
+export async function hashPassword(value: string, wait = true) {
   password(value);
   const salt = randomBytes(16).toString('hex');
-  return `scrypt-v1$${salt}$${(await derive(value, salt)).toString('hex')}`;
+  return `scrypt-v1$${salt}$${(await derive(value, salt, wait)).toString('hex')}`;
 }
 export async function verifyPassword(value: string, stored: string | null) {
   const [version, salt, expected] = (stored || `scrypt-v1$${'0'.repeat(32)}$${'0'.repeat(128)}`).split('$');
   if (version !== 'scrypt-v1' || !salt || !expected || expected.length !== 128) return false;
-  const actual = await derive(value, salt);
+  const actual = await derive(value, salt, true);
   return timingSafeEqual(actual, Buffer.from(expected, 'hex')) && stored !== null;
 }
 export const token = () => randomBytes(32).toString('hex');

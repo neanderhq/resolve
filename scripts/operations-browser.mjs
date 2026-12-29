@@ -34,7 +34,8 @@ export async function browserOperations({ browser, fixture, origin }) {
     const responsePromise = admin.waitForResponse(response => new URL(response.url()).pathname === '/api/actions/ops-import');
     await form.getByRole('button', { name: 'Import', exact: true }).click();
     const response = await responsePromise; assert.equal(response.status(), succeeds ? 200 : 400);
-    if (succeeds) await form.waitFor({ state: 'detached' });
+    // The button says "Importing…" on the way, so the window itself tells when it is done.
+    if (succeeds) await admin.getByRole('dialog').waitFor({ state: 'detached' });
     else await form.getByRole('alert').filter({ hasText: 'no records saved' }).waitFor();
   }
   try {
@@ -118,9 +119,26 @@ export async function browserOperations({ browser, fixture, origin }) {
     await admin.getByRole('heading', { name: 'Departing staff', exact: true }).waitFor();
     const departure = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Hand over and deactivate', exact: true }) });
     await choose(departure.getByRole('combobox', { name: 'Who leaves', exact: true }), source); await choose(departure.getByRole('combobox', { name: 'Who takes over', exact: true }), fixture.users.manager.id);
-    await saved(admin, departure.getByRole('button', { name: 'Hand over and deactivate', exact: true }));
+    const handOver = departure.getByRole('button', { name: 'Hand over and deactivate', exact: true }), question = admin.getByRole('alertdialog');
+    const isActive = async () => (await database().query('SELECT active FROM users WHERE id=$1', [source])).rows[0].active;
+    // It says who, what moves and to whom, and does nothing before the answer.
+    await handOver.click();
+    const asked = await question.innerText();
+    for (const part of [`${marker} Leaver`, '1 ticket and 0 articles move to', 'signed out at once']) assert.ok(asked.includes(part), `the question names ${part}`);
+    await question.getByRole('button', { name: 'Cancel', exact: true }).click(); await question.waitFor({ state: 'detached' });
+    assert.equal(await isActive(), true);
+    await handOver.click();
+    await saved(admin, question.getByRole('button', { name: 'Hand over and deactivate', exact: true }));
     assert.equal((await database().query('SELECT active FROM users WHERE id=$1', [source])).rows[0].active, false);
     assert.equal((await database().query('SELECT assignee_id FROM tickets WHERE id=$1', [ticketId])).rows[0].assignee_id, fixture.users.manager.id);
+    // An administrator can turn the account on again, and off again after a question.
+    await admin.goto(`${origin}/settings/people?open=${source}`);
+    await saved(admin, admin.getByRole('button', { name: 'Activate account', exact: true }));
+    await admin.getByRole('button', { name: 'Deactivate account', exact: true }).waitFor(); assert.equal(await isActive(), true);
+    await admin.getByRole('button', { name: 'Deactivate account', exact: true }).click();
+    assert.ok((await question.innerText()).includes(`Deactivate ${marker} Leaver?`)); assert.equal(await isActive(), true);
+    await saved(admin, question.getByRole('button', { name: 'Deactivate account', exact: true }));
+    await admin.getByRole('button', { name: 'Activate account', exact: true }).waitFor(); assert.equal(await isActive(), false);
     await admin.goto(origin + created.redirect);
     const upload = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Upload file', exact: true }) }).first();
     await unfold(admin.getByText('Attach a file to this message', { exact: true }).first());

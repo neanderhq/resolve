@@ -5,8 +5,8 @@ import { Tabs } from "radix-ui"
 import { PanelEnter, SlideMark } from "../house/motion"
 
 export const tabTrack = "inline-flex w-fit items-center rounded-lg bg-muted p-0.5"
-export const tabItem = "relative inline-flex h-8 flex-none items-center rounded-md px-3 text-sm font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors duration-150 hover:text-foreground aria-selected:bg-card aria-selected:text-foreground aria-selected:shadow-sm aria-[current=page]:bg-card aria-[current=page]:text-foreground aria-[current=page]:shadow-sm max-md:before:absolute max-md:before:inset-x-0 max-md:before:-inset-y-1.5"
-export const tabMark = "rounded-md bg-card shadow-sm dark:bg-[#3a3a3a]"
+export const tabItem = "relative inline-flex h-8 flex-none items-center rounded-md px-3 text-sm font-medium whitespace-nowrap text-[color-mix(in_srgb,var(--muted-foreground)_88%,var(--foreground))] outline-none transition-colors duration-150 hover:text-foreground aria-selected:bg-(--segment-active) aria-selected:text-foreground aria-selected:shadow-sm aria-[current=page]:bg-(--segment-active) aria-[current=page]:text-foreground aria-[current=page]:shadow-sm max-md:before:absolute max-md:before:inset-x-0 max-md:before:-inset-y-1.5"
+export const tabMark = "rounded-md bg-(--segment-active) shadow-sm"
 
 /** The number is decoration for people who see it. */
 export function TabCount({ value }: { value: number }) {

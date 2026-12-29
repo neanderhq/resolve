@@ -10,7 +10,7 @@ import { Modal } from '@/components/ui/dialog';
 import { Empty, Person, TableFrame } from '@/components/ui/display';
 import { Field, FieldRow } from '@/components/ui/field';
 import { Checkbox, Input, Textarea } from '@/components/ui/input';
-import { MultiSelect } from '@/components/ui/multi-select';
+import { MultiSelect } from '@/components/house/multi-select';
 import { Select } from '@/components/ui/select';
 import { TabCount, tabItem, tabMark, tabTrack } from '@/components/ui/page-tabs';
 import { inboxDefaults, inboxLink, type InboxFilters } from '../lib/inbox-link.ts';
@@ -25,14 +25,14 @@ const queues = { staff: [['open', 'All open'], ['mine', 'Assigned to you'], ['un
 
 // A status that this list can never hold is not offered.
 const held = (queue: string) => ticketStatuses.filter(status => queue === 'all' || ['resolved', 'closed'].includes(status) === (queue === 'resolved'));
-const listed = (value: string) => value ? value.split(',') : [];
+const listed = (value: string) => value ? value.split(',').map(item => item.trim()) : [];
 
 type Props = {
   actorId: string; staff: boolean; afterSetup: boolean; tickets: Ticket[]; counts: Record<string, number>; groups: Named[]; assignees: Named[];
-  filters: InboxFilters; views: Named[]; openView: string; total: number; page: number; pages: number; pageSize: number;
+  filters: InboxFilters; used: { category: string[]; product: string[]; tags: string[] }; views: Named[]; openView: string; total: number; page: number; pages: number; pageSize: number;
 };
 
-export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups, assignees, filters, views, openView, total, page, pages, pageSize, newTicket }: Props & { newTicket: ReactNode }) {
+export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups, assignees, filters, used, views, openView, total, page, pages, pageSize, newTicket }: Props & { newTicket: ReactNode }) {
   const router = useRouter(), [waiting, start] = useTransition();
   const tabs = queues[staff ? 'staff' : 'customer'], tab = openView || filters.queue;
   const [shownTab, showTab] = useOptimistic(tab);
@@ -40,8 +40,10 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
   const go = (href: string, next = tab, replace = false) => start(() => { showTab(next); router[replace ? 'replace' : 'push'](href, { scroll: false }); });
   const change = (part: Partial<InboxFilters>) => go(inboxLink({ ...filters, ...part }), filters.queue);
   // Ticks show at once and add up, also while the list is still loading.
-  const [statuses, tickStatuses] = useOptimistic(listed(filters.status)), [ranks, tickRanks] = useOptimistic(listed(filters.priority));
-  const tick = (key: 'status' | 'priority', next: string[]) => start(() => { (key === 'status' ? tickStatuses : tickRanks)(next); router.push(inboxLink({ ...filters, status: statuses.join(','), priority: ranks.join(','), [key]: next.join(',') }), { scroll: false }); });
+  const [statuses, tickStatuses] = useOptimistic(listed(filters.status)), [ranks, tickRanks] = useOptimistic(listed(filters.priority)), [tags, tickTags] = useOptimistic(listed(filters.tags));
+  const tick = (key: 'status' | 'priority' | 'tags', next: string[]) => start(() => { ({ status: tickStatuses, priority: tickRanks, tags: tickTags })[key](next); router.push(inboxLink({ ...filters, status: statuses.join(','), priority: ranks.join(','), tags: tags.join(', '), [key]: next.join(key === 'tags' ? ', ' : ',') }), { scroll: false }); });
+  // A saved view can name a value that no ticket has any more. It stays in the list, so it can be taken away.
+  const offered = (values: string[], chosen: string[]) => [...new Set([...values, ...chosen])].sort((a, b) => a.localeCompare(b));
 
   // The search answers while typing. An answer that arrives late never overwrites newer text.
   const [text, setText] = useState(filters.search), [sent, setSent] = useState(filters.search), [seen, setSeen] = useState(filters.search);
@@ -81,21 +83,20 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
         <label className="relative min-w-0 flex-1 basis-64 max-sm:basis-full"><span className="sr-only">Search tickets</span>
           <Search aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-3 my-auto size-4 text-muted-foreground" />
           <Input type="search" name="search" value={text} maxLength={200} placeholder="Search subject or number" className="ps-9" onChange={event => setText(event.target.value)} /></label>
-        <MultiSelect label="Status" any="All statuses" noun="statuses" className="w-40 max-sm:w-auto max-sm:flex-1" options={held(filters.queue).map(value => ({ value, label: words(value) }))} value={statuses} onChange={next => tick('status', next)} />
-        <MultiSelect label="Priority" any="All priorities" noun="priorities" className="w-36 max-sm:w-auto max-sm:flex-1" options={priorities.map(value => ({ value, label: words(value) }))} value={ranks} onChange={next => tick('priority', next)} />
+        <MultiSelect label="Status" all="All statuses" many="statuses" className="w-40 max-sm:w-[calc(50%-4px)]" options={held(filters.queue).map(value => ({ value, label: words(value) }))} value={statuses} onChange={next => tick('status', next)} />
+        <MultiSelect label="Priority" all="All priorities" many="priorities" className="w-36 max-sm:w-[calc(50%-4px)]" options={priorities.map(value => ({ value, label: words(value) }))} value={ranks} onChange={next => tick('priority', next)} />
         <Popover.Root>
-          <Popover.Trigger asChild><Button type="button" variant="secondary" className="max-md:h-11"><ListFilter aria-hidden="true" />Filters{chips.length > 0 && <TabCount value={chips.length} />}</Button></Popover.Trigger>
+          <Popover.Trigger asChild><Button type="button" variant="secondary" className="max-md:h-11 max-sm:flex-1"><ListFilter aria-hidden="true" />Filters{chips.length > 0 && <TabCount value={chips.length} />}</Button></Popover.Trigger>
           <Popover.Portal><Popover.Content data-motion="popup" align="start" sideOffset={6} collisionPadding={12} aria-label="Filters"
             className="z-40 grid max-h-(--radix-popover-content-available-height) w-[min(30rem,calc(100vw-24px))] origin-(--radix-popover-content-transform-origin) gap-4 overflow-y-auto rounded-xl border border-edge bg-popover p-4 text-popover-foreground shadow-lg outline-none">
             <FieldRow>
               {staff && filter('group', 'Group queue', 'All groups', groups.map(item => [item.id, item.name]))}
               {staff && filter('assignee', 'Assignee', 'Anyone', [['none', 'Unassigned'], ...assignees.map((item): [string, string] => [item.id, item.name])])}
               {filter('channel', 'Channel', 'Any channel', channels.map(value => [value, channelLabel(value)]))}
-              <TextFilter label="Category" value={filters.category} apply={category => change({ category })} />
-              <TextFilter label="Product" value={filters.product} apply={product => change({ product })} />
-              <TextFilter label="Tags" value={filters.tags} maxLength={2000} placeholder="sample-import, setup" apply={tags => change({ tags })} />
+              {filter('category', 'Category', 'Any category', offered(used.category, [filters.category].filter(Boolean)).map(value => [value, value]))}
+              {filter('product', 'Product', 'Any product', offered(used.product, [filters.product].filter(Boolean)).map(value => [value, value]))}
+              <Field label="Tags"><MultiSelect label="Tags" all="Any tag" many="tags" className="w-full" options={offered(used.tags, tags).map(value => ({ value, label: value }))} value={tags} onChange={next => tick('tags', next)} /></Field>
             </FieldRow>
-            <p className="text-xs text-muted-foreground">Category, product and tags match exactly. Separate tags with commas; a ticket must have all of them.</p>
           </Popover.Content></Popover.Portal>
         </Popover.Root>
         {!view && (narrowed || filters.sort !== inboxDefaults.sort) && <Modal label="Save view" icon={<Bookmark aria-hidden="true" />} className="max-md:h-11" title="Save view" description="Keep these filters and this order as a tab. Only you see it.">
@@ -114,9 +115,9 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
       <div data-refreshing={waiting} aria-busy={waiting}><PanelEnter order={order}>
         <div className="mb-3 flex min-h-9 items-center justify-between gap-3 text-muted-foreground"><p role="status">{chosen.length ? `${chosen.length} selected` : `${total} ${total === 1 ? 'ticket' : 'tickets'}`}</p>
           {chosen.length > 0 ? <BulkUpdate done={() => setSelected([])} actorId={actorId} chosen={chosen} assignees={assignees} />
-            : tickets.length > 0 && <label><span className="sr-only">Sort by</span><Select name="sort" value={filters.sort} className="w-44" onValueChange={value => change({ sort: value })} options={Object.entries(sorts).map(([value, name]) => ({ value, label: name }))} /></label>}</div>
+            : tickets.length > 0 && <label><span className="sr-only">Sort by</span><Select name="sort" value={filters.sort} className="w-44 max-md:w-52" onValueChange={value => change({ sort: value })} options={Object.entries(sorts).map(([value, name]) => ({ value, label: name }))} /></label>}</div>
         <TableFrame label="Tickets" after={!tickets.length && (narrowed
-          ? <Empty icon={SearchX} title="No matching tickets" action={<Button type="button" variant="secondary" onClick={() => { setText(''); setSent(''); go(inboxLink(cleared), filters.queue); }}>Clear filters</Button>}>{filters.tags ? 'Tags must match exactly: “sample import” does not find “sample-import”. Check spaces and hyphens.' : 'Try another search or clear your filters.'}</Empty>
+          ? <Empty icon={SearchX} title="No matching tickets" action={<Button type="button" variant="secondary" onClick={() => { setText(''); setSent(''); go(inboxLink(cleared), filters.queue); }}>Clear filters</Button>}>Try another search or clear your filters.</Empty>
           : <Empty icon={Inbox} title={filters.queue === 'open' ? 'No open tickets' : 'No tickets here'}>{filters.queue === 'open' ? 'New requests appear here.' : 'No ticket is in this list right now.'}</Empty>)}>
           <thead><tr>
             {staff && <th className="w-10"><Checkbox aria-label="Select all tickets on this page" className="block" disabled={!selectable.length} checked={selectable.length > 0 && chosen.length === selectable.length} onChange={event => setSelected(event.target.checked ? selectable.map(ticket => ticket.id) : [])} /></th>}
@@ -126,7 +127,7 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
             {staff && <td className="align-top sm:align-middle"><Checkbox aria-label={`Select ticket #${ticket.number}`} className="block" disabled={Boolean(ticket.merged_into)} checked={selected.includes(ticket.id)} onChange={event => setSelected(event.target.checked ? [...selected, ticket.id] : selected.filter(id => id !== ticket.id))} /></td>}
             <td className="w-full max-w-0 min-w-48"><Link href={`/tickets/${ticket.id}`} data-row-link="" title={ticket.subject} className="ticket-row block truncate max-sm:line-clamp-2 max-sm:whitespace-normal">{ticket.subject}</Link>
               <p className="truncate text-xs text-muted-foreground">{[`#${ticket.number}`, ticket.requester, ticket.organization, ticket.group_name, ticket.merged_into && 'Merged'].filter(Boolean).join(' · ')}</p>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground sm:hidden"><Status status={ticket.status} />{words(ticket.priority)}<span aria-hidden="true">·</span><DateLabel date={ticket.updated_at} /></div></td>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground sm:hidden"><Status status={ticket.status} />{words(ticket.priority)}<span className="whitespace-nowrap"><DateLabel date={ticket.updated_at} /></span></div></td>
             <td className="max-sm:hidden"><Status status={ticket.status} /></td><td className="max-md:hidden">{words(ticket.priority)}</td>
             <td className="max-w-44 whitespace-nowrap max-lg:hidden">{ticket.assignee ? <Person id={ticket.assignee_id} name={ticket.assignee} /> : <span className="text-muted-foreground">Unassigned</span>}</td>
             <td className="text-muted-foreground max-md:hidden"><DateLabel date={ticket.updated_at} /></td><td><ChevronRight aria-hidden="true" className="ms-auto size-4 text-muted-foreground" /></td>
@@ -146,12 +147,6 @@ function PageStep({ label, href, go }: { label: 'Previous' | 'Next'; href: strin
   const inner: ReactNode = label === 'Next' ? <>Next<ChevronRight aria-hidden="true" /></> : <><ChevronLeft aria-hidden="true" />Previous</>;
   if (!href) return <Button type="button" variant="secondary" disabled>{inner}</Button>;
   return <Button variant="secondary" asChild><Link href={href} onClick={event => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); go(href); window.scrollTo({ top: 0 }); }}>{inner}</Link></Button>;
-}
-
-/** Applies when the typing is done: on Enter or when the field is left. */
-function TextFilter({ label, value, apply, maxLength = 80, placeholder }: { label: string; value: string; apply: (value: string) => void; maxLength?: number; placeholder?: string }) {
-  const done = (next: string) => { if (next.trim() !== value) apply(next.trim()); };
-  return <Field label={label}><Input key={value} defaultValue={value} maxLength={maxLength} placeholder={placeholder} onBlur={event => done(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') done(event.currentTarget.value); }} /></Field>;
 }
 
 function BulkUpdate({ done, actorId, chosen, assignees }: { done: () => void; actorId: string; chosen: Ticket[]; assignees: Named[] }) {

@@ -54,7 +54,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
     <PageHeading title={ticket.subject} status={<Status status={ticket.status} />} description={<>#{ticket.number} · {ticket.requester} · {ticket.organization || 'Individual contact'} · Created <DateLabel date={ticket.created_at} /></>}>
       {writable && (completed
         ? <ActionForm operation="status" actions={<SubmitButton variant="secondary" pending="Reopening…">Reopen ticket</SubmitButton>}>{fields}<input type="hidden" name="status" value="open" /></ActionForm>
-        : <Modal look="secondary" label="Resolve ticket" title="Resolve this ticket?" description="The requester sees the resolution details.">
+        : <Modal at="resolve" look="secondary" label="Resolve ticket" title="Resolve this ticket?" description="The requester sees the resolution details.">
           <ActionForm operation="status" layout="window" actions={<SubmitButton pending="Resolving…">Resolve ticket</SubmitButton>}>{fields}<input type="hidden" name="status" value="resolved" /><Field label="Resolution details"><Textarea name="resolution_details" rows={4} maxLength={4000} required /></Field></ActionForm></Modal>)}
     </PageHeading>
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -62,7 +62,8 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
         {ticket.merged_into && <Notice tone="warning">This merged conversation is read-only. <Link data-text-link="" href={`/tickets/${ticket.merged_into}`}>Open the primary conversation</Link>. The link does not grant access.</Notice>}
         {ticket.followup_of && <Notice>This is a linked follow-up. Links do not grant access to the previous conversation.</Notice>}
         <TicketSatisfaction invitations={data.satisfaction} actorId={user.id} />
-        {ticket.resolution_details && <section data-panel=""><PanelHeading title="Resolution details" /><p className="article-text px-6 pb-5">{ticket.resolution_details}</p></section>}
+        {ticket.resolution_details && <section data-panel=""><PanelHeading title="Resolution details">{staff && writable && ticket.status === 'resolved' && <Modal look="link" label="Edit" ariaLabel="Edit resolution details" title="Edit resolution details">
+          <ActionForm operation="status" layout="window" actions={<SubmitButton>Save details</SubmitButton>}>{fields}<input type="hidden" name="status" value="resolved" /><Field label="Resolution details"><Textarea name="resolution_details" rows={4} maxLength={4000} required defaultValue={ticket.resolution_details} /></Field></ActionForm></Modal>}</PanelHeading><p className="article-text px-6 pb-5">{ticket.resolution_details}</p></section>}
         <section data-panel="" aria-label="Conversation" className="messages overflow-clip divide-y divide-edge">{messages.map(message => <article id={`message-${message.id}`} key={message.id} className={message.private ? 'message private-note' : 'message'}>
           <div className="grid gap-2 px-6 py-5">
             <header className="flex items-center gap-3"><InitialsAvatar id={message.author_id} name={message.author} />
@@ -83,7 +84,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
       <aside data-panel="" aria-label="Ticket details" className="min-w-0 divide-y divide-edge">
         {staff && writable && <TicketPresence ticketId={ticket.id} actorId={user.id} />}
         {staff && writable && <section className={section}><SectionHeading title="Status" />
-          <ActionForm operation="status" className="gap-3">{fields}<TicketState key={ticket.version} status={ticket.status} details={ticket.resolution_details} /></ActionForm></section>}
+          <TicketState ticketId={ticket.id} actorId={user.id} version={ticket.version} status={ticket.status} /></section>}
         <section className={section}><SectionHeading title="Details">{people && writable && <Modal look="link" label="Edit" ariaLabel="Edit details" title="Edit details" description="An assignee must belong to the group. Save a new group before you choose its assignee.">
           <ActionForm operation="assign" layout="window" actions={<SubmitButton>Save details</SubmitButton>}>{fields}
             <Field label="Group"><Select name="group_id" defaultValue={ticket.group_id || ''} options={[...(user.role === 'admin' ? [{ value: '', label: 'No group' }] : []), ...people.groups.map(group => ({ value: group.id, label: group.name }))]} /></Field>

@@ -12,7 +12,7 @@ export const chosen = list => list.getAttribute('data-value');
 export async function saved(page, button) {
   const document = await page.evaluateHandle(() => window.document);
   const [response] = await Promise.all([page.waitForResponse(reply => new URL(reply.url()).pathname.startsWith('/api/actions/') && reply.request().method() === 'POST'), button.click()]);
-  await page.waitForFunction(() => !window.document.querySelector('form[aria-busy="true"]'));
+  await page.waitForFunction(() => !window.document.querySelector(':is(form, [data-saving])[aria-busy="true"]'));
   if (!await document.evaluate(before => before === window.document)) throw new Error('Saving loaded the whole page again.');
   return response;
 }

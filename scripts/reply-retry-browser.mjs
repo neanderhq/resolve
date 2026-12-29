@@ -17,12 +17,12 @@ export async function browserReplyRetry({ page, fixture, origin }) {
   await page.goto(origin + redirect);
   const body = 'Synthetic committed reply with a lost HTTP response';
   const changedBody = 'Synthetic changed text must not become another send';
-  const editor = page.getByLabel('Public reply');
+  const editor = page.getByLabel(/^Public reply/);
   const send = page.getByRole('button', { name: 'Send public reply' });
   for (const text of ['Synthetic existing saved draft', body]) {
     await editor.fill(text);
     const saved = page.waitForResponse(response => response.url() === origin + '/api/actions/save-draft');
-    await page.getByRole('button', { name: 'Save public draft', exact: true }).click();
+    await page.getByRole('button', { name: 'Save draft of the public reply', exact: true }).click();
     assert.equal((await saved).status(), 200);
   }
   await page.reload();
