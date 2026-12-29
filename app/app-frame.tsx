@@ -8,6 +8,7 @@ import { PageEnter, PageSkeleton, Shimmer } from '@/components/house/motion';
 import { ProductIcon, productName } from '@/components/house/shell';
 import { Button } from '@/components/ui/button';
 import { notifyComposerLogout, storedComposerBrowser } from '../lib/composer-logout.ts';
+import { forgetPages, held } from './held.ts';
 import { roleLabel } from './status';
 import { Toast } from './toast';
 
@@ -38,8 +39,6 @@ function destinations(user: FrameUser): { groups: { caption: string; items: Dest
 }
 const inside = (path: string, href: string) => path === href || (href === '/' ? path.startsWith('/tickets/') : href !== '/manage' && path.startsWith(href + '/'));
 
-// Pages this tab already holds, with the time it got them. A full page load, such as signing out, forgets them all.
-const held = new Map<string, number>();
 const appPage = (link: HTMLAnchorElement) => {
   const url = new URL(link.href);
   return !link.target && !link.hasAttribute('download') && url.origin === window.location.origin && !/^\/(api|samples|login)(\/|$)/.test(url.pathname) ? url : null;
@@ -61,6 +60,7 @@ function useHeldPages(path: string) {
     const timer = setTimeout(() => {
       // Never under somebody's hands: a form in use keeps the version it was opened with.
       if (document.activeElement?.matches('input, textarea') || document.querySelector('[role=dialog], form[aria-busy=true]')) return;
+      forgetPages(); held.set(key, Date.now());
       startTransition(() => router.refresh());
     }, 350);
     return () => clearTimeout(timer);
