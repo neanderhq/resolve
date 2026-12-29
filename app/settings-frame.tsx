@@ -2,11 +2,11 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Archive, Building, Building2, CircleUserRound, History, ListChecks, Palette, Timer, UserMinus, Users, UsersRound, type LucideIcon } from 'lucide-react';
+import { Archive, Building, Building2, CircleUserRound, History, ListChecks, MessageSquareText, Palette, Timer, UserMinus, Users, UsersRound, type LucideIcon } from 'lucide-react';
 import { SlideMark } from '@/components/house/motion';
 import { settingsMenu } from './settings-menu.ts';
 
-const icons: Record<string, LucideIcon> = { profile: CircleUserRound, appearance: Palette, company: Building, people: Users, organizations: Building2, groups: UsersRound, sla: Timer, 'service-check': ListChecks, departing: UserMinus, archive: Archive, activity: History };
+const icons: Record<string, LucideIcon> = { profile: CircleUserRound, appearance: Palette, company: Building, people: Users, organizations: Building2, groups: UsersRound, replies: MessageSquareText, sla: Timer, 'service-check': ListChecks, departing: UserMinus, archive: Archive, activity: History };
 
 /** The Settings title and menu. It stays in place while the parts beside it change. */
 export function SettingsFrame({ role, target, children }: { role: string; target?: string; children: ReactNode }) {

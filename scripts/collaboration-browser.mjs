@@ -37,12 +37,12 @@ export async function browserSavedReplies({ browser, fixture, origin }) {
     await page.goto(origin + path);
     const editor = page.getByRole('textbox', { name: 'Public reply', exact: true });
     const form = editor.locator('xpath=ancestor::form');
-    const selector = form.getByRole('combobox', { name: 'Insert a personal saved reply', exact: true });
+    const selector = form.getByRole('combobox', { name: 'Insert a saved reply', exact: true });
     const create = form.getByRole('button', { name: 'Create a personal saved reply', exact: true });
     await create.and(page.locator(':enabled')).waitFor();
     assert.equal(await selector.isVisible(), true);
     assert.equal(await selector.isDisabled(), true);
-    assert.equal(await selector.textContent(), 'No personal saved replies yet');
+    assert.equal(await selector.textContent(), 'No saved replies yet');
     await editor.fill(draft);
     await create.click();
     const newTitle = page.getByLabel('New reply title', { exact: true });
@@ -79,11 +79,11 @@ export async function browserSavedReplies({ browser, fixture, origin }) {
     assert.equal((await database().query('SELECT count(*)::int AS count FROM mail_outbox WHERE ticket_id=$1', [ticketId])).rows[0].count, 0);
     await other.goto(origin + path);
     const otherForm = other.getByRole('textbox', { name: 'Public reply', exact: true }).locator('xpath=ancestor::form');
-    assert.deepEqual(await offered(otherForm.getByRole('combobox', { name: 'Insert a personal saved reply', exact: true })), ['Choose saved text…', otherTitle]);
+    assert.deepEqual(await offered(otherForm.getByRole('combobox', { name: 'Insert a saved reply', exact: true })), ['Choose saved text…', otherTitle]);
     assert.ok(!(await other.content()).includes(text));
     await login(other, 'customer');
     await other.goto(origin + path);
-    assert.equal(await other.getByRole('combobox', { name: 'Insert a personal saved reply', exact: true }).count(), 0);
+    assert.equal(await other.getByRole('combobox', { name: 'Insert a saved reply', exact: true }).count(), 0);
     assert.equal(await other.getByRole('button', { name: 'Create a personal saved reply', exact: true }).count(), 0);
     assert.deepEqual(errors, []);
     console.log('PASS: saved replies in Chromium cover empty agent composer, create/return with unsaved draft, append without sending, reload recovery, length limit, personal isolation and customer exclusion.');
@@ -144,7 +144,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await unfold(page.getByText('Add a private note', { exact: true }));
     const noteForm = page.locator('form').filter({ has: page.getByRole('textbox', { name: 'Private note', exact: true }) });
     const editor = noteForm.getByRole('textbox', { name: 'Private note', exact: true });
-    await choose(noteForm.getByRole('combobox', { name: 'Insert a personal saved reply', exact: true }), { label: marker });
+    await choose(noteForm.getByRole('combobox', { name: 'Insert a saved reply', exact: true }), { label: marker });
     await noteForm.getByRole('button', { name: 'Notify staff', exact: true }).click();
     await page.getByRole('dialog', { name: 'Notify staff privately', exact: true }).getByRole('checkbox', { name: fixture.users.manager.name, exact: true }).check();
     await page.keyboard.press('Escape');

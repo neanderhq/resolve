@@ -11,6 +11,7 @@ import { Select } from '@/components/ui/select';
 import { TabCount } from '@/components/ui/page-tabs';
 import { useSettle } from './settle.ts';
 import { say } from './toast';
+import { AddedFiles, AttachButton, filesFrom, useAddedFiles } from './message-files';
 import { recoverComposer, type ComposerInput } from '../lib/composer-recovery.ts';
 import { browserComposerLogout, composerPredatesLogout, currentComposerRecovery, discardSignedOutComposerRecovery, readComposerLogouts, watchComposerLogout, type ComposerLogoutNotice } from '../lib/composer-logout.ts';
 
@@ -20,14 +21,15 @@ class Overtaken extends RequestError {}
 type Draft = { body: string; version: number; base_version: number; mentions: string[] };
 type CannedReply = { id: string; title: string; body: string };
 
-type Props = { ticketId: string; actorId: string; browser?: string; logoutGeneration: number; openedAt: number; version: number; kind: 'reply' | 'note'; draft?: Draft; submissionId: string; canned?: CannedReply[]; manageCanned?: boolean; mentionChoices?: { id: string; name: string }[]; recoveryOnly?: boolean };
+type Props = { ticketId: string; actorId: string; browser?: string; logoutGeneration: number; openedAt: number; version: number; kind: 'reply' | 'note'; draft?: Draft; submissionId: string; canned?: CannedReply[]; shared?: CannedReply[]; /** False when the customer has no sign-in and so cannot open files. */ filesReach?: boolean; manageCanned?: boolean; mentionChoices?: { id: string; name: string }[]; recoveryOnly?: boolean };
 /** After a send the composer starts again with the version, draft and send key of the refreshed conversation. */
 export function TicketComposer(props: Props) {
   const [round, setRound] = useState(0);
   return <Composer key={round} {...props} again={() => setRound(value => value + 1)} />;
 }
-function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, version, kind, draft, submissionId, canned = [], manageCanned = false, mentionChoices = [], recoveryOnly = false, again }: Props & { again: () => void }) {
+function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, version, kind, draft, submissionId, canned = [], shared = [], filesReach = true, manageCanned = false, mentionChoices = [], recoveryOnly = false, again }: Props & { again: () => void }) {
   const [body, setBody] = useState(draft?.body || ''), [mentions, setMentions] = useState<string[]>(draft?.mentions || []);
+  const added = useAddedFiles(), keptFiles = useRef(added.files);
   const [pending, setPending] = useState(false), [notice, setNotice] = useState(''), [ready, setReady] = useState(false), [expired, setExpired] = useState(false);
   const [recoveryState, setRecoveryState] = useState({ mode: 'draft', baseVersion: draft?.base_version ?? version });
   const draftVersion = useRef(draft?.version ?? 0), baseVersion = useRef(draft?.base_version ?? version);
@@ -43,10 +45,11 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
   const signedOut = useRef(false);
   const [cleared, setCleared] = useState(false);
   const storageKey = `resolve:composer:${actorId}:${ticketId}:${kind}`;
+  const restoreFiles = added.restore;
   function persist(currentBody = body, currentMentions = mentions) {
     if (signedOut.current || !browserAtOpen.current) return;
     setRecoveryState({ mode: submission.current ? 'sending' : saveAttempt.current ? 'saving' : 'draft', baseVersion: baseVersion.current });
-    try { window.sessionStorage.setItem(storageKey, JSON.stringify({ body: currentBody, mentions: currentMentions, baseVersion: baseVersion.current, draftVersion: draftVersion.current, submission: submission.current, saveAttempt: saveAttempt.current, logoutBrowser: browserAtOpen.current, logoutGeneration: generationAtOpen.current, openedAt: openedAtRef.current })); return true; }
+    try { window.sessionStorage.setItem(storageKey, JSON.stringify({ body: currentBody, mentions: currentMentions, files: added.ready.map(({ id, name, size }) => ({ id, name, size })), baseVersion: baseVersion.current, draftVersion: draftVersion.current, submission: submission.current, saveAttempt: saveAttempt.current, logoutBrowser: browserAtOpen.current, logoutGeneration: generationAtOpen.current, openedAt: openedAtRef.current })); return true; }
     catch { setNotice('Device recovery is unavailable. Save a draft to your account before leaving.'); return false; }
   }
   useEffect(() => {
@@ -115,7 +118,7 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
       try {
         const recovered = recoverComposer(currentComposerRecovery(storageKey, binding, generation), ticketId, actorId, kind);
         if (recovered) {
-          setBody(recovered.body); setMentions(recovered.mentions); baseVersion.current = recovered.baseVersion; draftVersion.current = recovered.draftVersion;
+          setBody(recovered.body); setMentions(recovered.mentions); restoreFiles(recovered.files); baseVersion.current = recovered.baseVersion; draftVersion.current = recovered.draftVersion;
           submission.current = recovered.submission; saveAttempt.current = recovered.saveAttempt;
           setRecoveryState({ mode: recovered.submission ? 'sending' : recovered.saveAttempt ? 'saving' : 'draft', baseVersion: recovered.baseVersion });
           setNotice(recovered.submission ? 'Recovered an unconfirmed send. Retry its original text and mentions to safely recover the result before editing.' : 'Recovered your draft from this browser tab. Review the conversation before sending.');
@@ -129,14 +132,20 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
       active = false;
       unwatch();
     };
-  }, [storageKey, ticketId, actorId, kind]);
+  }, [storageKey, ticketId, actorId, kind, restoreFiles]);
+  // Files finish on their own time. What is written meanwhile is kept with them.
+  useEffect(() => {
+    if (keptFiles.current === added.files) return;
+    keptFiles.current = added.files;
+    if (ready) persist();
+  });
   async function request(operation: string, input: Record<string, string>) {
     const response = await fetch(`/api/actions/${operation}`, { method: 'POST', body: new URLSearchParams(input) });
     const result = await response.json();
     if (signedOut.current) throw new RequestError('Signed out.');
     if (!response.ok) {
       if (response.status === 401) setExpired(true);
-      if (!recoveryOnly && response.status === 409 && (String(result.error).startsWith('This conversation changed.') || String(result.error).startsWith('Mentioned staff no longer'))) {
+      if (!recoveryOnly && response.status === 409 && (String(result.error).startsWith('This conversation changed.') || String(result.error).startsWith('Mentioned staff no longer') || String(result.error).startsWith('A file is no longer'))) {
         if (operation === 'save-draft') saveAttempt.current = null;
         else { submission.current = null; sendKey.current = crypto.randomUUID(); }
         persist();
@@ -148,7 +157,9 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
   }
   async function save(send: boolean) {
     if (locked.current || !ready || signedOut.current) return;
+    if (send && added.waiting) { setNotice(added.waiting); return; }
     locked.current = true; setPending(true); setNotice('');
+    const files = added.ready.map(file => file.id);
     const input = { ticket_id: ticketId, actor_id: actorId, kind, body, mentions: JSON.stringify([...mentions].sort()), version: String(baseVersion.current) };
     try {
       if (submission.current) {
@@ -165,8 +176,8 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
         persist();
         const saved = await request('save-draft', saveAttempt.current);
         draftVersion.current = saved.version; saveAttempt.current = null;
-        setNotice('Draft saved to your account.');
-        if (send) submission.current = { ...input, submission_id: sendKey.current };
+        setNotice(files.length ? 'Draft saved to your account. Your files wait in this browser tab for one day.' : 'Draft saved to your account.');
+        if (send) submission.current = { ...input, ...(files.length ? { files: JSON.stringify(files) } : {}), submission_id: sendKey.current };
         persist();
       }
       if (send && submission.current) {
@@ -190,7 +201,7 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
     finally { if (!redirecting.current) { locked.current = false; setPending(false); } }
   }
   // While nothing is written, the conversation on screen is the one to answer.
-  const empty = !body && !mentions.length && recoveryState.mode === 'draft';
+  const empty = !body && !mentions.length && !added.files.length && recoveryState.mode === 'draft';
   useEffect(() => {
     if (!empty || locked.current || submission.current || saveAttempt.current || baseVersion.current === version) return;
     baseVersion.current = version;
@@ -208,12 +219,15 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
   if (cleared) return null;
   if (recoveryOnly && (!ready || recoveryState.mode !== 'sending')) return null;
   const label = recoveryOnly ? 'Recover previous send result' : stale ? (kind === 'reply' ? 'I have read it, send reply' : 'I have read it, save note') : kind === 'reply' ? 'Send public reply' : 'Save private note';
-  return <form onSubmit={submit} aria-busy={pending} className="grid gap-4"><fieldset disabled={pending || !ready} className="contents">
+  const choices = [...shared.map(reply => ({ ...reply, group: 'Team' })), ...canned.map(reply => ({ ...reply, group: 'Only you' }))], sending = recoveryState.mode === 'sending';
+  return <form onSubmit={submit} aria-busy={pending} {...(recoveryOnly ? {} : filesFrom(added, ready && !pending && !sending))} className="grid gap-4"><fieldset disabled={pending || !ready} className="contents">
     {recoveryOnly && <Notice tone="warning">Recover an earlier unconfirmed send using its original key. This cannot add a new message to the merged conversation.</Notice>}
     <Field label={kind === 'reply' ? 'Public reply' : 'Private note'}><Textarea id={`composer-${ticketId}-${kind}`} name="body" rows={5} maxLength={20000} required readOnly={recoveryOnly} value={body} onChange={event => changeBody(event.target.value)} /></Field>
-    {!recoveryOnly && (manageCanned || canned.length > 0) && <div className="flex flex-wrap items-center gap-2">
-      <label className="min-w-0 max-sm:w-full"><span className="sr-only">Insert a personal saved reply</span><Select className="sm:w-64" disabled={!canned.length} value="" onValueChange={value => { const reply = canned.find(item => item.id === value); if (reply) { const combined = [body, reply.body].filter(Boolean).join('\n\n'); if (combined.length > 20000) setNotice('This reply would exceed 20000 characters. Nothing was inserted; shorten your draft first.'); else changeBody(combined); } }} options={[canned.length ? { value: '', label: 'Choose saved text…' } : { value: '', label: 'No personal saved replies yet' }, ...canned.map(reply => ({ value: reply.id, label: reply.title }))]} /></label>
+    {!recoveryOnly && <AddedFiles added={added} locked={sending}>{!filesReach && <Notice tone="warning">This customer has no sign-in yet, so they cannot open files. Say in your reply what the file shows, or have an administrator invite them.</Notice>}</AddedFiles>}
+    {!recoveryOnly && <div className="flex flex-wrap items-center gap-2">
+      {(manageCanned || choices.length > 0) && <label className="min-w-0 max-sm:w-full"><span className="sr-only">Insert a saved reply</span><Select className="sm:w-64" disabled={!choices.length} value="" onValueChange={value => { const reply = choices.find(item => item.id === value); if (reply) { const combined = [body, reply.body].filter(Boolean).join('\n\n'); if (combined.length > 20000) setNotice('This reply would exceed 20000 characters. Nothing was inserted; shorten your draft first.'); else changeBody(combined); } }} options={[choices.length ? { value: '', label: 'Choose saved text…' } : { value: '', label: 'No saved replies yet' }, ...choices.map(reply => ({ value: reply.id, label: reply.title, group: reply.group }))]} /></label>}
       {manageCanned && <Button type="button" variant="ghost" aria-controls="personal-canned-replies" aria-label={canned.length ? 'Manage personal saved replies' : 'Create a personal saved reply'} onClick={() => { const manager = document.getElementById('personal-canned-replies'); if (manager instanceof HTMLDetailsElement) { manager.open = true; manager.querySelector<HTMLInputElement>('[data-new-reply] input[name="title"]')?.focus(); } }}>{canned.length ? 'Manage' : 'Create one'}</Button>}
+      <AttachButton added={added} disabled={sending} />
       {mentionChoices.length > 0 && <Popover.Root>
         <Popover.Trigger asChild><Button type="button" variant="ghost"><AtSign aria-hidden="true" />Notify staff{mentions.length > 0 && <TabCount value={mentions.length} />}</Button></Popover.Trigger>
         <Popover.Portal><Popover.Content data-motion="popup" align="start" sideOffset={6} collisionPadding={12} aria-label="Notify staff privately" className="z-40 max-h-(--radix-popover-content-available-height) w-72 origin-(--radix-popover-content-transform-origin) overflow-y-auto rounded-xl border border-edge bg-popover p-1.5 text-popover-foreground shadow-lg outline-none">

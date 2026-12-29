@@ -5,7 +5,7 @@ import { Select as List } from "radix-ui"
 import { Check, ChevronDown } from "lucide-react"
 import { cn } from "../../lib/utils"
 
-export type Option = { value: string; label: string; disabled?: boolean }
+export type Option = { value: string; label: string; disabled?: boolean; /** Options in a row with the same group stand under its name. */ group?: string }
 // The list cannot hold an empty value, so "nothing chosen" gets a name of its own inside.
 const none = "~none", inside = (value: string) => value || none, outside = (value: string) => value === none ? "" : value
 
@@ -37,12 +37,12 @@ export function Select({ options, name, value, defaultValue, onValueChange, requ
           <List.Content data-motion="popup" data-slot="select-content" position="popper" align="start" sideOffset={6} collisionPadding={12}
             className="z-[60] max-h-[min(20rem,var(--radix-select-content-available-height))] max-w-[min(28rem,calc(100vw-24px))] min-w-(--radix-select-trigger-width) origin-(--radix-select-content-transform-origin) overflow-hidden rounded-xl border border-edge bg-popover text-popover-foreground shadow-lg">
             <List.Viewport className="p-1.5">
-              {options.map(option => (
+              {options.map((option, index) => (<List.Group key={option.value}>{option.group && option.group !== options[index - 1]?.group && <List.Label className="px-2.5 pt-2 pb-1 text-xs font-medium text-muted-foreground">{option.group}</List.Label>}
                 <List.Item key={option.value} value={inside(option.value)} disabled={option.disabled} data-value={option.value}
                   className="flex min-h-9 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm font-normal outline-none select-none data-[disabled]:cursor-default data-[disabled]:opacity-50 data-[highlighted]:bg-accent max-md:min-h-11">
                   <span className="min-w-0 flex-1 [overflow-wrap:anywhere]"><List.ItemText>{option.label}</List.ItemText></span>
                   <List.ItemIndicator><Check aria-hidden="true" className="size-4 text-muted-foreground" /></List.ItemIndicator>
-                </List.Item>
+                </List.Item></List.Group>
               ))}
             </List.Viewport>
           </List.Content>

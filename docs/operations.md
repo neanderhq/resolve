@@ -98,8 +98,8 @@ Public files present at the first attempt get per-file links; every new payload
 also links to the signed-in conversation, including files uploaded later.
 Downloading requires a current session and current ticket/file access. Private
 notes/files never enter email or customer file lists. Previously snapshotted
-payloads are not rewritten. Validated UTF-8 TXT, PDF, JPEG and PNG files are supported (256 KiB each;
-five/message; 100/ticket). Apply additive migration `011_attachment_formats.sql`
+payloads are not rewritten. Validated UTF-8 TXT, PDF, JPEG and PNG files are supported (10 MB each;
+five/message; 100/ticket; 200 MB per person and day). Apply additive migration `011_attachment_formats.sql`
 explicitly with `pnpm db:migrate` before enabling the new formats; existing bytes
 and relations are retained. PDF.js parses every page and Sharp fully decodes images
 on the server; extensions, MIME declarations and contents must agree. Malformed,
@@ -194,3 +194,19 @@ changed retries conflict. Only the current original requester may read/answer,
 not shared customers or staff. Answers are separate from public messages/mail.
 **Delivery is portal-only:** no invitation email or extra outbox item is generated;
 live email delivery is not claimed. Scoped satisfaction reporting is available in Reports.
+
+## Files, search and team replies
+
+A file is sent to the server as soon as it is added to a message and waits in
+`pending_files`, where only its author can use or remove it. Sending the message
+moves its files to the ticket in the same transaction. Files that are never sent
+are deleted after one day. Pictures also get a small copy without camera data for
+the conversation; the download stays the original. Files are stored in PostgreSQL:
+plan database storage and backups for them, and keep request bodies of 10 MB plus
+form overhead possible in front of the app.
+
+Migration `020_search_replies_files.sql` adds the word index for messages. Creating
+it reads every message once, so allow time for it on a large database. Searching
+uses the same visibility rule as the ticket list, and never shows customers that a
+private note matched. Replies for the whole team are under **Settings → Team
+replies**; administrators and managers change them.

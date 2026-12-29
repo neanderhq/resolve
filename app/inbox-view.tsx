@@ -14,6 +14,7 @@ import { MultiSelect } from '@/components/house/multi-select';
 import { Select } from '@/components/ui/select';
 import { TabCount, tabItem, tabMark, tabTrack } from '@/components/ui/page-tabs';
 import { inboxDefaults, inboxLink, type InboxFilters } from '../lib/inbox-link.ts';
+import type { Excerpt } from '../lib/search.ts';
 import type { Named, Ticket } from '../lib/resolve.ts';
 import { priorities, ticketStatuses } from '../lib/ticket-options.ts';
 import { ActionForm, SubmitButton, WorkspaceTitle } from './forms';
@@ -29,10 +30,10 @@ const listed = (value: string) => value ? value.split(',').map(item => item.trim
 
 type Props = {
   actorId: string; staff: boolean; afterSetup: boolean; tickets: Ticket[]; counts: Record<string, number>; groups: Named[]; assignees: Named[];
-  filters: InboxFilters; used: { category: string[]; product: string[]; tags: string[] }; views: Named[]; openView: string; total: number; page: number; pages: number; pageSize: number;
+  filters: InboxFilters; used: { category: string[]; product: string[]; tags: string[] }; views: Named[]; openView: string; total: number; /** What the same search finds in all tickets. */ everywhere: number; excerpts: Record<string, Excerpt>; page: number; pages: number; pageSize: number;
 };
 
-export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups, assignees, filters, used, views, openView, total, page, pages, pageSize, newTicket }: Props & { newTicket: ReactNode }) {
+export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups, assignees, filters, used, views, openView, total, everywhere, excerpts, page, pages, pageSize, newTicket }: Props & { newTicket: ReactNode }) {
   const router = useRouter(), [waiting, start] = useTransition();
   const tabs = queues[staff ? 'staff' : 'customer'], tab = openView || filters.queue;
   const [shownTab, showTab] = useOptimistic(tab);
@@ -62,6 +63,8 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
   for (const key of ['category', 'product', 'tags'] as const) if (filters[key]) chips.push([key, `${words(key)}: ${filters[key]}`]);
   const narrowed = chips.length > 0 || Boolean(filters.search || filters.status || filters.priority), cleared = { ...inboxDefaults, queue: filters.queue, sort: filters.sort, page_size: filters.page_size };
   const view = views.find(item => item.id === openView);
+  // The number of the other lists together. A status that only this list holds would hide them.
+  const more = everywhere - total, lookEverywhere = () => go(inboxLink({ ...filters, queue: 'all' }), 'all');
   const [selected, setSelected] = useState<string[]>([]);
   const chosen = tickets.filter(ticket => selected.includes(ticket.id)), selectable = tickets.filter(ticket => !ticket.merged_into);
   const tabLink = (key: string, label: string, href: string, count?: number) => <Link key={key} href={href} scroll={false} data-queue={key} className={tabItem} aria-current={shownTab === key ? 'page' : undefined}
@@ -82,7 +85,7 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
       <div className="mb-3 flex flex-wrap items-center gap-2" role="search">
         <label className="relative min-w-0 flex-1 basis-64 max-sm:basis-full"><span className="sr-only">Search tickets</span>
           <Search aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-3 my-auto size-4 text-muted-foreground" />
-          <Input type="search" name="search" value={text} maxLength={200} placeholder="Search subject or number" className="ps-9" onChange={event => setText(event.target.value)} /></label>
+          <Input type="search" name="search" value={text} maxLength={200} placeholder="Search tickets and messages" className="ps-9" onChange={event => setText(event.target.value)} /></label>
         <MultiSelect label="Status" all="All statuses" many="statuses" className="w-40 max-sm:w-[calc(50%-4px)]" options={held(filters.queue).map(value => ({ value, label: words(value) }))} value={statuses} onChange={next => tick('status', next)} />
         <MultiSelect label="Priority" all="All priorities" many="priorities" className="w-36 max-sm:w-[calc(50%-4px)]" options={priorities.map(value => ({ value, label: words(value) }))} value={ranks} onChange={next => tick('priority', next)} />
         <Popover.Root>
@@ -113,11 +116,12 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
       </div>}
 
       <div data-refreshing={waiting} aria-busy={waiting}><PanelEnter order={order}>
-        <div className="mb-3 flex min-h-9 items-center justify-between gap-3 text-muted-foreground"><p role="status">{chosen.length ? `${chosen.length} selected` : `${total} ${total === 1 ? 'ticket' : 'tickets'}`}</p>
+        <div className="mb-3 flex min-h-9 items-center justify-between gap-3 text-muted-foreground"><p><span role="status">{chosen.length ? `${chosen.length} selected` : `${total} ${total === 1 ? 'ticket' : 'tickets'}`}</span>{!chosen.length && total > 0 && more > 0 && <> · <button type="button" data-text-link="" onClick={lookEverywhere}>{more} more in All tickets</button></>}</p>
           {chosen.length > 0 ? <BulkUpdate done={() => setSelected([])} actorId={actorId} chosen={chosen} assignees={assignees} />
             : tickets.length > 0 && <label><span className="sr-only">Sort by</span><Select name="sort" value={filters.sort} className="w-44 max-md:w-52" onValueChange={value => change({ sort: value })} options={Object.entries(sorts).map(([value, name]) => ({ value, label: name }))} /></label>}</div>
         <TableFrame label="Tickets" after={!tickets.length && (narrowed
-          ? <Empty icon={SearchX} title="No matching tickets" action={<Button type="button" variant="secondary" onClick={() => { setText(''); setSent(''); go(inboxLink(cleared), filters.queue); }}>Clear filters</Button>}>Try another search or clear your filters.</Empty>
+          ? more > 0 ? <Empty icon={SearchX} title="Nothing in this list" action={<Button type="button" variant="secondary" onClick={lookEverywhere}>{`Show ${more} in All tickets`}</Button>}>The search found {more === 1 ? 'one ticket' : `${more} tickets`} elsewhere.</Empty>
+          : <Empty icon={SearchX} title="No matching tickets" action={<Button type="button" variant="secondary" onClick={() => { setText(''); setSent(''); go(inboxLink(cleared), filters.queue); }}>Clear filters</Button>}>Try another search or clear your filters.</Empty>
           : <Empty icon={Inbox} title={filters.queue === 'open' ? 'No open tickets' : 'No tickets here'}>{filters.queue === 'open' ? 'New requests appear here.' : 'No ticket is in this list right now.'}</Empty>)}>
           <thead><tr>
             {staff && <th className="w-10"><Checkbox aria-label="Select all tickets on this page" className="block" disabled={!selectable.length} checked={selectable.length > 0 && chosen.length === selectable.length} onChange={event => setSelected(event.target.checked ? selectable.map(ticket => ticket.id) : [])} /></th>}
@@ -125,8 +129,9 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
           </tr></thead>
           <tbody>{tickets.map(ticket => <tr key={ticket.id} data-row="">
             {staff && <td className="align-top sm:align-middle"><Checkbox aria-label={`Select ticket #${ticket.number}`} className="block" disabled={Boolean(ticket.merged_into)} checked={selected.includes(ticket.id)} onChange={event => setSelected(event.target.checked ? [...selected, ticket.id] : selected.filter(id => id !== ticket.id))} /></td>}
-            <td className="w-full max-w-0 min-w-48"><Link href={`/tickets/${ticket.id}`} data-row-link="" title={ticket.subject} className="ticket-row block truncate max-sm:line-clamp-2 max-sm:whitespace-normal">{ticket.subject}</Link>
+            <td className="w-full max-w-0 min-w-48"><Link href={`/tickets/${ticket.id}${excerpts[ticket.id] ? `#message-${excerpts[ticket.id].message}` : ''}`} data-row-link="" title={ticket.subject} className="ticket-row block truncate max-sm:line-clamp-2 max-sm:whitespace-normal">{ticket.subject}</Link>
               <p className="truncate text-xs text-muted-foreground">{[`#${ticket.number}`, ticket.requester, ticket.organization, ticket.group_name, ticket.merged_into && 'Merged'].filter(Boolean).join(' · ')}</p>
+              {excerpts[ticket.id] && <p data-excerpt="" className="mt-1 truncate text-xs text-muted-foreground max-sm:line-clamp-2 max-sm:whitespace-normal">{excerpts[ticket.id].before}<mark className="rounded-sm bg-[color-mix(in_srgb,var(--primary)_16%,transparent)] px-0.5 text-foreground">{excerpts[ticket.id].hit}</mark>{excerpts[ticket.id].after}</p>}
               <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground sm:hidden"><Status status={ticket.status} />{words(ticket.priority)}<span className="whitespace-nowrap"><DateLabel date={ticket.updated_at} /></span></div></td>
             <td className="max-sm:hidden"><Status status={ticket.status} /></td><td className="max-md:hidden">{words(ticket.priority)}</td>
             <td className="max-w-44 whitespace-nowrap max-lg:hidden">{ticket.assignee ? <Person id={ticket.assignee_id} name={ticket.assignee} /> : <span className="text-muted-foreground">Unassigned</span>}</td>

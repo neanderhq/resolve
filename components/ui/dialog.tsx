@@ -30,9 +30,9 @@ export function openWindow(at: string) {
 
 /** A button and the window it opens. `drawer` floats at the right, for creating and for short records.
  *  `at` gives the window its own address, so a link or a reload opens it again and Back closes it. */
-export function Modal({ label, ariaLabel, icon, look = "secondary", size, title, description, drawer = false, at, className, disabled, children }: {
+export function Modal({ label, ariaLabel, icon, look = "secondary", size, title, description, drawer = false, wide = false, at, className, disabled, children }: {
   label: ReactNode; ariaLabel?: string; icon?: ReactNode; look?: ButtonProps["variant"] | "row" | "link"; size?: ButtonProps["size"]
-  title: string; description?: ReactNode; drawer?: boolean; at?: string; className?: string; disabled?: boolean; children: ReactNode
+  title: string; description?: ReactNode; drawer?: boolean; /** For a picture. */ wide?: boolean; at?: string; className?: string; disabled?: boolean; children: ReactNode
 }) {
   const search = useSearchParams(), wanted = useSyncExternalStore(watchAddress, () => new URLSearchParams(window.location.search).get("open"), () => search.get("open"))
   const [local, setLocal] = useState(false), [asking, setAsking] = useState(false)
@@ -71,7 +71,7 @@ export function Modal({ label, ariaLabel, icon, look = "secondary", size, title,
       <Dialog.Portal>
         <Dialog.Overlay data-motion="overlay" className="fixed inset-0 z-50 bg-black/50" />
         <Dialog.Content data-slot="dialog-content" data-drawer={drawer ? "" : undefined} data-motion={drawer ? "drawer" : "dialog"} {...(description ? {} : { "aria-describedby": undefined })}
-          style={drawer ? { maxWidth: 600 } : undefined} onInput={enter}
+          style={drawer ? { maxWidth: 600 } : wide ? { maxWidth: "min(72rem, calc(100% - 2rem))", width: "fit-content", minWidth: "min(24rem, calc(100% - 2rem))" } : undefined} onInput={enter}
           // Escape inside a line that is being edited ends only that edit.
           onEscapeKeyDown={event => { if (document.activeElement?.closest("[data-inline-text]")) event.preventDefault() }}
           onOpenAutoFocus={event => {

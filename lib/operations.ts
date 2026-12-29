@@ -62,7 +62,7 @@ async function depart(client: PoolClient, user: Actor, input: Record<string, unk
 async function archive(client: PoolClient, user: Actor, input: Record<string, unknown>) {
   const kind = choice(input.kind, ['ticket', 'file']), id = uuid(input.id), restore = choice(input.action, ['archive', 'restore']) === 'restore';
   const table = kind === 'ticket' ? 'tickets' : 'attachments';
-  const current = (await client.query(`SELECT * FROM ${table} WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [user.tenant_id, id])).rows[0];
+  const current = (await client.query(`SELECT ${kind === 'ticket' ? '*' : 'archived_at,archive_version'} FROM ${table} WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [user.tenant_id, id])).rows[0];
   if (!current) throw new AppError('Record not found.', 404);
   if (kind === 'ticket' && String(input.version) !== String(current.version)) throw new AppError('This ticket changed. Reload before archiving or restoring.', 409);
   if (kind === 'file' && String(input.expected_archived_at ?? '') !== (current.archived_at?.toISOString() ?? '')) throw new AppError('This file changed. Reload before archiving or restoring.', 409);

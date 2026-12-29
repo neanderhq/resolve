@@ -56,13 +56,17 @@ export async function browserAttachments({ browser, fixture, origin }) {
     await customer.goto(origin + '/tickets/new');
     await customer.getByLabel('Subject', { exact: true }).fill('Files with the ticket ' + randomUUID());
     await customer.getByLabel('Tell us more', { exact: true }).fill('Both files belong to this message.');
-    const [chosen] = attachmentFixtures, picker = customer.locator('input[type="file"]');
-    await picker.setInputFiles([{ name: chosen.filename, mimeType: chosen.type, buffer: chosen.content }, { name: 'too-large.txt', mimeType: 'text/plain', buffer: Buffer.alloc(262145, 97) }]);
-    await customer.getByRole('alert').filter({ hasText: 'too-large.txt is larger than 256 KB.' }).waitFor();
+    const [chosen] = attachmentFixtures, picker = customer.getByLabel('Files (optional)', { exact: true });
+    await picker.setInputFiles([{ name: chosen.filename, mimeType: chosen.type, buffer: chosen.content }, { name: 'too-large.txt', mimeType: 'text/plain', buffer: Buffer.alloc(10485761, 97) }]);
+    await customer.getByRole('alert').filter({ hasText: 'too-large.txt is larger than 10 MB.' }).waitFor();
     await picker.setInputFiles([{ name: 'not-a-picture.png', mimeType: 'image/png', buffer: Buffer.from('plain words') }]);
+    await customer.getByText('This file is damaged, or it is not a real PDF, JPEG or PNG.', { exact: true }).waitFor();
+    // Nothing is sent while a file has a problem.
+    await customer.getByRole('button', { name: 'Create ticket', exact: true }).click();
+    assert.equal(new URL(customer.url()).pathname, '/tickets/new');
+    await customer.getByRole('button', { name: 'Remove not-a-picture.png', exact: true }).click();
     await customer.getByRole('button', { name: 'Create ticket', exact: true }).click();
     await customer.waitForURL(/\/tickets\/[a-f0-9-]{36}$/);
-    await customer.locator('[data-toast]').filter({ hasText: 'The ticket is created, but not every file was added. not-a-picture.png' }).waitFor();
     const kept = customer.getByRole('link', { name: /^Download / }); assert.equal(await kept.count(), 1);
     await download(customer, (await kept.getAttribute('href')).split('/').pop(), chosen);
     const created = await action(customer, 'customer', 'create-ticket', { subject: 'Attachment browser ' + randomUUID(), body: 'Original byte regression' });
@@ -74,9 +78,19 @@ export async function browserAttachments({ browser, fixture, origin }) {
       await download(foreign, id, file, 404); await download(anonymous, id, file, 401);
     }
     const pdf = attachmentFixtures[1];
-    for (const file of [{ ...pdf, content: attachmentFixtures[3].content }, { ...pdf, content: pdf.content.subarray(0, -10) }, { ...pdf, filename: 'unsupported.svg', type: 'image/svg+xml' }]) {
+    for (const file of [{ ...pdf, content: attachmentFixtures[3].content }, { ...pdf, content: pdf.content.subarray(0, -10) }]) {
       await upload(customer, file, 415); await customer.reload();
     }
+    // The screen refuses other kinds before sending them, and the server refuses them on its own.
+    const later = customer.locator('details').filter({ has: customer.getByText('Attach a file to this message', { exact: true }) }).last();
+    await later.locator('summary').click();
+    await later.getByLabel('Attachment', { exact: true }).setInputFiles({ name: 'unsupported.svg', mimeType: 'image/svg+xml', buffer: pdf.content });
+    await later.getByRole('button', { name: 'Upload file', exact: true }).click();
+    await later.getByRole('alert').getByText('unsupported.svg is not a TXT, PDF, JPEG or PNG file.', { exact: true }).waitFor();
+    const message = await later.locator('input[name="message"]').inputValue();
+    const direct = await customer.request.post(origin + '/api/files', { headers: { origin }, multipart: { ticket, message, id: randomUUID(), file: { name: 'unsupported.svg', mimeType: 'image/svg+xml', buffer: pdf.content } } });
+    assert.equal(direct.status(), 415);
+    await customer.reload();
     assert.equal((await database().query('SELECT count(*)::int count FROM attachments WHERE ticket_id=$1', [ticket])).rows[0].count, 4);
     await admin.goto(ticketUrl);
     await unfold(admin.getByText('Add a private note', { exact: true }));

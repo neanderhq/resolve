@@ -8,6 +8,7 @@ import { ticketData } from '../../../lib/resolve.ts';
 import { TicketGrants } from '../../ticket-grants';
 import { TicketComposer } from '../../ticket-composer';
 import { FileUpload } from '../../file-upload';
+import { SentFiles } from '../../sent-files';
 import { AppError } from '../../../lib/security.ts';
 import { ActionForm, SubmitButton } from '../../forms';
 import { PageInfo } from '../../app-frame';
@@ -23,7 +24,7 @@ import { TicketPresence } from '../../ticket-presence';
 import { TicketSla } from '../../ticket-sla';
 import { TicketSatisfaction } from '../../ticket-satisfaction';
 import { DateLabel, Status, handlePageError, sessionToken } from '../../ui';
-import { Download, Lock } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import { PageHeading, PanelHeading } from '@/components/house/app-shell';
 import { InitialsAvatar } from '@/components/house/initials-avatar';
 import { Modal } from '@/components/ui/dialog';
@@ -46,7 +47,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
   const { id } = await params, session = await sessionToken();
   const browser = composerBrowserToken((await cookies()).get(COMPOSER_BROWSER_COOKIE)?.value);
   const data = await ticketData(session, id, browser ?? null).catch(error => { if (error instanceof AppError && error.status === 401) redirect(`/login?session=ended&return_to=${encodeURIComponent(`/tickets/${id}`)}`); if (error instanceof AppError && [400, 404].includes(error.status)) notFound(); return handlePageError(error); });
-  const { user, ticket, composerBrowser, composerGeneration, composerOpenedAt, messages, groups, allGroups, teams, keepsAccess, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices } = data;
+  const { user, ticket, composerBrowser, composerGeneration, composerOpenedAt, messages, groups, allGroups, teams, keepsAccess, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, filesReach, events, canned, shared, mentionChoices, mergeChoices } = data;
   const writable = !ticket.merged_into, mailNotes = new Map(data.mailNotes.map(notes => [notes.message_id, notes]));
   const staff = user.role !== 'customer', people = canAssign;
   const fields = <><input type="hidden" name="ticket_id" value={ticket.id} /><input type="hidden" name="actor_id" value={user.id} /><input type="hidden" name="version" value={ticket.version} /></>;
@@ -77,13 +78,13 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
             {message.ticket_id !== ticket.id && <p className="text-xs text-muted-foreground">Preserved from a merged conversation. <Link data-text-link="" href={`/tickets/${message.ticket_id}`}>View original</Link></p>}
             {mailNotes.has(message.id) && <MailNotes notes={mailNotes.get(message.id)!} />}
             <p className="article-text">{message.body}</p>
-            {files.some(file => file.message_id === message.id) && <div className="flex flex-wrap gap-2">{files.filter(file => file.message_id === message.id).map(file => <a key={file.id} href={`/api/files/${file.id}`} className="inline-flex min-h-8 max-w-full items-center gap-2 rounded-lg border border-edge bg-card px-3 py-1 font-medium transition-colors hover:bg-accent"><Download aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /><span className="sr-only">Download </span><span className="truncate">{file.filename}</span></a>)}</div>}
+            {files.some(file => file.message_id === message.id) && <SentFiles files={files.filter(file => file.message_id === message.id).map(({ id, filename, size }) => ({ id, filename, size }))} />}
             {writable && message.ticket_id === ticket.id && message.author_id === user.id && ticket.status !== 'closed' && <FileUpload ticket={ticket.id} message={message.id} id={randomUUID()} />}
           </div></article>)}</section>
         {writable && <section data-panel="" aria-labelledby="reply-heading" className="divide-y divide-edge">
           <div><PanelHeading id="reply-heading" title="Reply" description={staff ? 'When email is on, the customer also gets your reply by email. Files stay here, behind sign-in.' : 'The support team sees your reply in this conversation.'} />
-            <div className="px-6 pb-6"><TicketComposer key={user.id + ticket.id + ':reply'} {...composer} kind="reply" draft={drafts.find(draft => draft.kind === 'reply')} submissionId={randomUUID()} canned={canned} manageCanned={staff} mentionChoices={mentionChoices} /></div></div>
-          {staff && ticket.status !== 'closed' && <Fold title={<><Lock aria-hidden="true" className="size-4 text-muted-foreground" /><span>Add a private note</span></>}><TicketComposer key={user.id + ticket.id + ':note'} {...composer} kind="note" draft={drafts.find(draft => draft.kind === 'note')} submissionId={randomUUID()} canned={canned} manageCanned={staff} mentionChoices={mentionChoices} /></Fold>}
+            <div className="px-6 pb-6"><TicketComposer key={user.id + ticket.id + ':reply'} {...composer} kind="reply" draft={drafts.find(draft => draft.kind === 'reply')} submissionId={randomUUID()} canned={canned} shared={shared} manageCanned={staff} mentionChoices={mentionChoices} filesReach={filesReach} /></div></div>
+          {staff && ticket.status !== 'closed' && <Fold title={<><Lock aria-hidden="true" className="size-4 text-muted-foreground" /><span>Add a private note</span></>}><TicketComposer key={user.id + ticket.id + ':note'} {...composer} kind="note" draft={drafts.find(draft => draft.kind === 'note')} submissionId={randomUUID()} canned={canned} shared={shared} manageCanned={staff} mentionChoices={mentionChoices} /></Fold>}
         </section>}
         {!writable && <><TicketComposer key={user.id + ticket.id + ':reply'} {...composer} kind="reply" submissionId={randomUUID()} recoveryOnly />{staff && <TicketComposer key={user.id + ticket.id + ':note'} {...composer} kind="note" submissionId={randomUUID()} recoveryOnly />}</>}
       </div>

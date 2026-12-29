@@ -5,6 +5,9 @@ import { transaction } from './db.ts';
 import { AppError, choice, digest, email, hashPassword, password, text, uuid } from './security.ts';
 import { canReopen, expectedVersion, lifecycleRules, ticketStatuses } from './lifecycle.ts';
 import { mutateCompany, readLogo } from './company.ts';
+import { claimFiles, fileIds } from './files.ts';
+import { excerpt, messageWords, searchWords, wordQuery, type Excerpt } from './search.ts';
+import { mutateTeamReplies, teamReplies } from './team-replies.ts';
 import { canEmailInvites, changeRole, invite, inviteState, type InviteRow } from './people.ts';
 import { dispatchManagedRecovery } from './managed-mail-jobs.ts';
 import { enqueueReply } from './mail-outbox.ts';
@@ -95,6 +98,11 @@ export async function notificationData(session: string | undefined) {
     return { user, notifications };
   });
 }
+/** One word of a search: in the subject, the number, the requester, or at the start of a word in a message this person may read. */
+const wordFound = (at: number) => `(strpos(lower(t.subject),$${at})>0 OR t.number::text=$${at}
+  OR EXISTS(SELECT 1 FROM users r WHERE r.tenant_id=t.tenant_id AND r.id=t.requester_id AND (strpos(lower(r.name),$${at})>0 OR ($2::text<>'customer' AND strpos(lower(r.email),$${at})>0)))
+  OR t.id IN (SELECT coalesce(t.merged_into,t.id) FROM messages m JOIN tickets t ON t.tenant_id=m.tenant_id AND t.id=m.ticket_id
+    WHERE m.tenant_id=$1 AND ($2::text<>'customer' OR NOT m.private) AND ${messageWords} @@ to_tsquery('simple',$${at + 1}) AND ${visibility}))`;
 export async function workspaceData(session: string | undefined, filter: string | Record<string, unknown> = 'open', groupId = '') {
   return transaction(async client => {
     const user = await authorized(client, session);
@@ -107,19 +115,28 @@ export async function workspaceData(session: string | undefined, filter: string 
     if (filters.group) { staff(user); await permittedGroup(client, user, filters.group); }
     const rawPage = requested.page || '1';
     if (!/^[1-9]\d{0,6}$/.test(String(rawPage))) throw new AppError('Invalid page.');
+    const words = searchWords(filters.search);
     const where = `WHERE t.tenant_id=$1 AND ${visibility} AND ($5='all' OR t.merged_into IS NULL)
       AND ($5='all' OR ($5='open' AND t.status IN ('new','open','pending_customer')) OR ($5='resolved' AND t.status IN ('resolved','closed'))
       OR ($5='mine' AND t.assignee_id=$3 AND t.status IN ('new','open','pending_customer')) OR ($5='unassigned' AND t.assignee_id IS NULL AND t.status IN ('new','open','pending_customer')))
       AND ($6::uuid IS NULL OR t.group_id=$6) AND ($7='' OR t.status=ANY(string_to_array($7,','))) AND ($8='' OR t.priority=ANY(string_to_array($8,',')))
       AND ($9='' OR ($9='none' AND t.assignee_id IS NULL) OR t.assignee_id::text=$9)
       AND ($10='' OR t.category=$10) AND ($11='' OR t.product=$11) AND t.tags @> $12::text[]
-      AND ($13='' OR t.channel=$13) AND ($14='' OR strpos(lower(t.subject),lower($14))>0 OR t.number::text=$14)`;
-    const values = [...scope(user), queue, filters.group || null, filters.status, filters.priority, filters.assignee, filters.category, filters.product, ticketTags(filters.tags), filters.channel, filters.search];
+      AND ($13='' OR t.channel=$13)${filters.search ? ` AND (strpos(lower(t.subject),lower($14))>0${words.length ? ` OR (${words.map((_, index) => wordFound(15 + index * 2)).join(' AND ')})` : ''})` : ''}`;
+    const values = [...scope(user), queue, filters.group || null, filters.status, filters.priority, filters.assignee, filters.category, filters.product, ticketTags(filters.tags), filters.channel, ...(filters.search ? [filters.search, ...words.flatMap(word => [word, wordQuery([word])])] : [])];
     const total = (await client.query<{ count: number }>(`SELECT count(*)::int count FROM tickets t ${where}`, values)).rows[0].count;
     const pageSize = Number(filters.page_size), pages = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(Number(rawPage), pages);
     const ordering = { updated_desc: 't.updated_at DESC', created_desc: 't.created_at DESC', created_asc: 't.created_at ASC', priority_desc: `CASE t.priority WHEN 'urgent' THEN 4 WHEN 'high' THEN 3 WHEN 'normal' THEN 2 ELSE 1 END DESC`, number_desc: 't.number DESC' }[filters.sort];
-    const tickets = await client.query<Ticket>(`${ticketSelect} ${where} ORDER BY ${ordering},t.id DESC LIMIT $15 OFFSET $16`, [...values, pageSize, (page - 1) * pageSize]);
+    const tickets = await client.query<Ticket>(`${ticketSelect} ${where} ORDER BY ${ordering},t.id DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, pageSize, (page - 1) * pageSize]);
+    // What the same search finds in all tickets, and where in the messages the words are.
+    const everywhere = filters.search && queue !== 'all' ? (await client.query<{ count: number }>(`SELECT count(*)::int count FROM tickets t ${where}`, values.map((value, index) => index === 4 ? 'all' : value))).rows[0].count : total;
+    const excerpts: Record<string, Excerpt> = {};
+    if (words.length && tickets.rows.length) for (const { ticket, id, body } of (await client.query<{ ticket: string; id: string; body: string }>(`SELECT DISTINCT ON (coalesce(t.merged_into,t.id)) coalesce(t.merged_into,t.id) ticket,m.id,m.body FROM messages m JOIN tickets t ON t.tenant_id=m.tenant_id AND t.id=m.ticket_id
+      WHERE m.tenant_id=$1 AND ($2::text<>'customer' OR NOT m.private) AND ${visibility} AND coalesce(t.merged_into,t.id)=ANY($5::uuid[]) AND ${messageWords} @@ to_tsquery('simple',$6)
+      ORDER BY coalesce(t.merged_into,t.id),ts_rank(${messageWords},to_tsquery('simple',$6)) DESC,m.created_at DESC`, [...scope(user), tickets.rows.map(ticket => ticket.id), wordQuery(words)])).rows) {
+      const found = excerpt(id, body, words); if (found) excerpts[ticket] = found;
+    }
     const counts = await client.query(`SELECT count(*) FILTER(WHERE t.status IN ('new','open','pending_customer'))::int open,
       count(*) FILTER(WHERE t.status IN ('resolved','closed'))::int resolved,
       count(*) FILTER(WHERE t.status IN ('new','open','pending_customer') AND t.assignee_id=$3)::int mine,
@@ -132,7 +149,7 @@ export async function workspaceData(session: string | undefined, filter: string 
     const used = (await client.query<{ category: string[]; product: string[] }>(`SELECT coalesce(array_agg(DISTINCT t.category) FILTER(WHERE t.category<>''),'{}') category,
       coalesce(array_agg(DISTINCT t.product) FILTER(WHERE t.product<>''),'{}') product FROM tickets t WHERE t.tenant_id=$1 AND ${visibility}`, scope(user))).rows[0];
     const tags = (await client.query<{ tag: string }>(`SELECT DISTINCT tag FROM tickets t CROSS JOIN unnest(t.tags) tag WHERE t.tenant_id=$1 AND ${visibility} ORDER BY tag`, scope(user))).rows.map(row => row.tag);
-    return { user, used: { ...used, tags }, tickets: visibleTickets, counts: counts.rows[0] as Record<string, number>, groups, filters, views, total, page, pages, pageSize, assignees };
+    return { user, used: { ...used, tags }, tickets: visibleTickets, counts: counts.rows[0] as Record<string, number>, groups, filters, views, total, everywhere, excerpts, page, pages, pageSize, assignees };
   });
 }
 /** What each person of the staff still holds: tickets given to them, how many of those have no group, and articles they own. */
@@ -217,9 +234,9 @@ export async function ticketData(session: string | undefined, id: string, compos
       organizations: (await client.query<Named>(`SELECT o.id,o.name FROM ticket_organization_grants p JOIN organizations o ON o.tenant_id=p.tenant_id AND o.id=p.organization_id WHERE p.tenant_id=$1 AND p.ticket_id=$2`, [user.tenant_id, ticket.id])).rows,
     } : null;
     const drafts = (await client.query<{ kind: string; body: string; version: number; base_version: number; mentions: string[] }>(`SELECT kind,body,version,base_version,CASE WHEN $4::text='customer' THEN '{}'::uuid[] ELSE mentions END mentions FROM ticket_drafts WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3 AND ($4::text<>'customer' OR kind='reply')`, [user.tenant_id, ticket.id, user.id, user.role])).rows;
-    const files = (await client.query<{ id: string; message_id: string; filename: string }>(`SELECT a.id,a.message_id,a.filename FROM attachments a
+    const files = (await client.query<{ id: string; message_id: string; filename: string; size: number }>(`SELECT a.id,a.message_id,a.filename,octet_length(a.content) size FROM attachments a
       JOIN messages m ON m.tenant_id=a.tenant_id AND m.ticket_id=a.ticket_id AND m.id=a.message_id
-      WHERE a.tenant_id=$1 AND a.archived_at IS NULL AND a.ticket_id=ANY($2::uuid[]) AND ($3::text<>'customer' OR NOT m.private) ORDER BY a.created_at`, [user.tenant_id, sources, user.role])).rows;
+      WHERE a.tenant_id=$1 AND a.archived_at IS NULL AND a.ticket_id=ANY($2::uuid[]) AND ($3::text<>'customer' OR NOT m.private) ORDER BY a.created_at,a.id`, [user.tenant_id, sources, user.role])).rows;
     const recipients = user.role === 'customer' ? [] : (await client.query<{ id: string; name: string; email: string; kind: string }>(`SELECT u.id,u.name,u.email,CASE WHEN u.id=t.requester_id THEN 'To' ELSE 'CC' END kind
       FROM tickets t JOIN users u ON u.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.id=$2 AND u.active AND u.role='customer'
       AND (u.id=t.requester_id OR (EXISTS(SELECT 1 FROM ticket_cc cc WHERE cc.tenant_id=t.tenant_id AND cc.ticket_id=t.id AND cc.user_id=u.id)
@@ -234,6 +251,8 @@ export async function ticketData(session: string | undefined, id: string, compos
       JOIN users u ON u.tenant_id=e.tenant_id AND u.id=e.actor_id WHERE e.tenant_id=$1 AND e.ticket_id=ANY($2::uuid[]) ORDER BY e.created_at,e.id`, [user.tenant_id, sources])).rows;
     await nameEvents(client, user.tenant_id, events);
     const canned = user.role === 'customer' ? [] : (await client.query<{ id: string; title: string; body: string; version: number }>('SELECT id,title,body,version FROM canned_replies WHERE tenant_id=$1 AND user_id=$2 ORDER BY title,id', [user.tenant_id, user.id])).rows;
+    const shared = user.role === 'customer' ? [] : await teamReplies(client, user.tenant_id);
+    const filesReach = user.role === 'customer' || Boolean((await client.query('SELECT 1 FROM users WHERE tenant_id=$1 AND id=$2 AND password_hash IS NOT NULL', [user.tenant_id, ticket.requester_id])).rowCount);
     const mentionChoices = user.role === 'customer' ? [] : await ticketStaff(client, user, ticket.id);
     const mergeChoices = !['admin', 'manager'].includes(user.role) || ticket.merged_into ? [] : (await client.query<{ id: string; number: string; subject: string; version: number }>(`SELECT t.id,t.number,t.subject,t.version FROM tickets t WHERE t.tenant_id=$1 AND ${visibility}
       AND t.id<>$5 AND t.requester_id=$6 AND t.organization_id IS NOT DISTINCT FROM $7::uuid AND t.group_id IS NOT DISTINCT FROM $8::uuid
@@ -252,7 +271,7 @@ export async function ticketData(session: string | undefined, id: string, compos
     } : sla;
     const automation = user.role === 'customer' ? [] : (await client.query<{ id: string; kind: string; detail: string; created_at: Date }>('SELECT id,kind,detail,created_at FROM automation_actions WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY created_at,id', [user.tenant_id, ticket.id])).rows;
     const satisfaction = await ticketSatisfaction(client, user, ticket);
-    return { user, ticket: user.role === 'customer' ? customerTicket(ticket) : ticket, requesterHistory, sla: visibleSla, automation, satisfaction, serviceCheck, messages: messages.rows, mailNotes, confirmation, groups, allGroups, teams, keepsAccess, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices, composerBrowser: boundBrowser, composerGeneration: composerLogout?.generations[user.id] ?? 0, composerOpenedAt };
+    return { user, ticket: user.role === 'customer' ? customerTicket(ticket) : ticket, requesterHistory, sla: visibleSla, automation, satisfaction, serviceCheck, messages: messages.rows, mailNotes, confirmation, groups, allGroups, teams, keepsAccess, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, filesReach, events, canned, shared, mentionChoices, mergeChoices, composerBrowser: boundBrowser, composerGeneration: composerLogout?.generations[user.id] ?? 0, composerOpenedAt };
   });
 }
 /** The history names groups and people instead of showing their IDs. */
@@ -427,6 +446,7 @@ export async function mutate(session: string | undefined, operation: string, inp
       await recordEvent(client, user, ticket, 'sla-tier');
       return `/tickets/${ticket.id}`;
     }
+    if (['save-team-reply', 'delete-team-reply'].includes(operation)) return mutateTeamReplies(client, user, operation, input);
     if (['save-canned', 'delete-canned'].includes(operation)) {
       staff(user);
       if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
@@ -540,13 +560,12 @@ export async function mutate(session: string | undefined, operation: string, inp
       const requester = user.role === 'customer' ? user : await customer(client, user.tenant_id, input.requester_id);
       if (user.role !== 'customer' && user.role !== 'admin' && !(await visibleContacts(client, user)).some(person => person.id === requester.id)) throw new AppError('Customer not found or unavailable to your account.', 404);
       const group = user.role === 'customer' ? null : await permittedGroup(client, user, input.group_id);
-      const id = randomUUID(), message = input.message_id ? uuid(input.message_id) : randomUUID();
-      // Files follow the ticket and name this message, so the form may choose its ID.
-      if (input.message_id && (await client.query('SELECT 1 FROM messages WHERE id=$1', [message])).rowCount) throw new AppError('This ticket was already created. Look for it in the ticket list.', 409);
+      const id = randomUUID(), message = randomUUID();
       const channel = choice(input.channel || 'portal', ['portal', 'phone', 'walk_up']);
       if (user.role === 'customer' && (channel !== 'portal' || input.category || input.product || input.tags)) throw new AppError('Staff manage intake channels and classification.', 403);
       await client.query(`INSERT INTO tickets(id,tenant_id,requester_id,organization_id,subject,priority,group_id,channel,category,product,tags) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [id, user.tenant_id, requester.id, requester.organization_id, text(input.subject, 'Subject', 200), choice(input.priority || 'normal', priorities), group, channel, text(input.category ?? '', 'Category', 80, 0), text(input.product ?? '', 'Product', 80, 0), ticketTags(input.tags)]);
       await client.query(`INSERT INTO messages(id,tenant_id,ticket_id,author_id,body) VALUES($1,$2,$3,$4,$5)`, [message, user.tenant_id, id, user.id, text(input.body, 'Description', 20000)]);
+      await claimFiles(client, user, id, message, fileIds(input.files));
       await refreshSla(client, user.tenant_id, id);
       await noticeStaff(client, user.tenant_id, 'new', id, id, user.id);
       return `/tickets/${id}`;
@@ -605,9 +624,9 @@ export async function mutate(session: string | undefined, operation: string, inp
       if (operation === 'reply' || operation === 'note') {
         const body = text(input.body, 'Message', 20000);
         submission = uuid(input.submission_id);
-        const mentions = mentionIds(input.mentions);
+        const mentions = mentionIds(input.mentions), files = fileIds(input.files);
         if (mentions.length) staff(user);
-        fingerprint = digest(JSON.stringify(mentions.length ? [ticket.id, operation, body, mentions] : [ticket.id, operation, body]));
+        fingerprint = digest(JSON.stringify([ticket.id, operation, body, ...(mentions.length || files.length ? [mentions] : []), ...(files.length ? [files] : [])]));
         const previous = await client.query('SELECT fingerprint,redirect FROM ticket_submissions WHERE tenant_id=$1 AND user_id=$2 AND submission_id=$3', [user.tenant_id, user.id, submission]);
         if (previous.rowCount) {
           if (previous.rows[0].fingerprint !== fingerprint) throw new AppError('This send key was already used for a different message.', 409);
@@ -630,6 +649,7 @@ export async function mutate(session: string | undefined, operation: string, inp
         } else if (operation === 'note' && ticket.status === 'closed') throw new AppError('Closed conversations are read-only.');
         else if (operation === 'reply') await client.query(`UPDATE tickets SET status=CASE WHEN status IN ('new','pending_customer','resolved') THEN 'open' ELSE status END WHERE tenant_id=$1 AND id=$2`, [user.tenant_id, ticket.id]);
         await client.query('INSERT INTO messages(id,tenant_id,ticket_id,author_id,body,private,human_response) VALUES($1,$2,$3,$4,$5,$6,$7)', [message, user.tenant_id, destination, user.id, body, operation === 'note', operation === 'reply' && user.role !== 'customer']);
+        await claimFiles(client, user, destination, message, fileIds(input.files));
         await refreshSla(client, user.tenant_id, destination);
         const mentions = mentionIds(input.mentions);
         if (mentions.length) {

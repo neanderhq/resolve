@@ -9,6 +9,9 @@ IDs, email domains, assignments and related organization fields cannot override 
 | Ticket lists, queue counts, detail and public messages | Business-wide | Member groups or explicit person grant | Member groups or explicit person grant | Own, explicit person grant, or explicit organization-ticket grant |
 | Public reply and resolve/reopen | Business-wide | Same ticket scope | Same ticket scope | Same ticket scope |
 | Private notes | Business-wide | Same ticket scope | Same ticket scope | Never; excluded in SQL and returned payloads |
+| Search inside messages | Business-wide | Same ticket scope | Same ticket scope | Same ticket scope, never private notes |
+| Team replies | Use and change | Use and change | Use | No |
+| Files waiting for an unsent message | Own only | Own only | Own only | Own only |
 | Ungrouped triage | Yes | Explicit person grant only | Explicit person grant only | Own or explicitly granted public flow only |
 | Mark an email ticket as spam | Yes | Same ticket scope | Same ticket scope | No |
 | Undo spam on a ticket | Yes | Only what they marked themselves | Same as manager | No |

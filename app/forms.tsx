@@ -33,7 +33,7 @@ export function ConfirmSubmit({ label, pending, title, children }: { label: stri
 }
 
 /** `layout` says where the form stands: on a page, in a window with its own footer, or on an account screen. */
-export function ActionForm({ operation, children, actions, layout = 'page', className, focusFeedback = false, follow = false, stay = false, told = false, done, after, onSaved }: { operation: string; children?: ReactNode; actions?: ReactNode; layout?: 'page' | 'window' | 'account'; className?: string; focusFeedback?: boolean; /** Go to the answered page even when it is this one without its filters. */ follow?: boolean; /** Stay on this page whatever the answer says. */ stay?: boolean; /** Say the answer in the corner, not in a box beside the button. */ told?: boolean; /** What the corner says once it is saved. */ done?: string; /** More work with the answer before the page changes. What it returns is said in the corner. */ after?: (address: string) => Promise<string | { text: string; problem: boolean }>; onSaved?: () => void }) {
+export function ActionForm({ operation, children, actions, layout = 'page', className, focusFeedback = false, follow = false, stay = false, told = false, done, onSaved }: { operation: string; children?: ReactNode; actions?: ReactNode; layout?: 'page' | 'window' | 'account'; className?: string; focusFeedback?: boolean; /** Go to the answered page even when it is this one without its filters. */ follow?: boolean; /** Stay on this page whatever the answer says. */ stay?: boolean; /** Say the answer in the corner, not in a box beside the button. */ told?: boolean; /** What the corner says once it is saved. */ done?: string; onSaved?: () => void }) {
   const [pending, setPending] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
   const feedback = useRef<HTMLDivElement>(null), form = useRef<HTMLFormElement>(null), surrounding = useWindow();
   // A saved form starts again from what is stored now: new values in an edit form, empty fields in a create form.
@@ -65,12 +65,12 @@ export function ActionForm({ operation, children, actions, layout = 'page', clas
       else if (result.redirect) {
         // Signing in changes who the whole app is for, so only that loads it again.
         if (layout === 'account') { window.location.assign(result.redirect); return; }
-        const told = await after?.(result.redirect) ?? done ?? (/^(delete|deactivate)/.test(operation) ? 'Done' : 'Saved');
+        const told = done ?? (/^(delete|deactivate)/.test(operation) ? 'Done' : 'Saved');
         const button = form.current?.contains(document.activeElement) || document.activeElement === document.body;
         settle(stay ? window.location.pathname + window.location.search : result.redirect, () => {
           setPending(false); setRound(value => value + 1); onSaved?.();
           if (button && layout === 'page') requestAnimationFrame(() => (form.current?.querySelector<HTMLElement>('button:not([type=button], [hidden])') ?? form.current?.querySelector<HTMLElement>('[role=combobox]'))?.focus({ preventScroll: true }));
-        }, follow, () => { surrounding?.saved(layout === 'window'); if (typeof told === 'string') say(told); else say(told.text, told); });
+        }, follow, () => { surrounding?.saved(layout === 'window'); say(told); });
         return; // Stay busy until the new data is here.
       }
       else if (told) say(result.message);

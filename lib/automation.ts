@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { database, transaction } from './db.ts';
+import { dropOldFiles } from './files.ts';
 import { noticeAssigned } from './mail-notices.ts';
 import { calculateBackgroundSla, persistSla, slaHeadMatches, type PolicyRecord } from './sla.ts';
 
 export async function runAutomation(limit = 100, tenantId: string | null = null) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error('Choose an automation batch size from 1 to 1000.');
+  await dropOldFiles(database());
   const candidates = (await database().query<{ tenant_id: string; id: string }>(`SELECT t.tenant_id,t.id FROM tickets t
     LEFT JOIN ticket_sla s ON s.tenant_id=t.tenant_id AND s.ticket_id=t.id
     WHERE ($2::uuid IS NULL OR t.tenant_id=$2) AND (
