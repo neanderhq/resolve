@@ -44,8 +44,7 @@ article.message:target { box-shadow: inset 2px 0 var(--primary); }
   tr[data-row] { transition: background 120ms ease-out; }
 }
 
-/* The account screens use the app's own font, and an empty bar stays visible on a dark card. */
-body [data-auth-page] { font-family: var(--font-body); }
+/* An empty bar stays visible on a dark card. */
 html.dark [data-progress-track] { background: #383838; }
 
 /* The next page is on its way. A quick answer changes nothing; after a moment the skeleton takes the old page's place. */

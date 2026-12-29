@@ -77,7 +77,7 @@ async function main(){
   await openTemplateView(page, origin, templateInbox);
   await page.locator('[data-app-sidebar]').getByRole('button', {name: /Avery Chen/}).click();
   const account = page.getByRole('menu');
-  await account.getByText('Avery Chen', {exact:true}).waitFor();
+  await account.getByText('admin@example.invalid', {exact:true}).waitFor();
   await page.keyboard.press('Escape');
   await account.waitFor({state:'hidden'});
   assert.equal(await page.title(),'Neander Customer Help Desk');

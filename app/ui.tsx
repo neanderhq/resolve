@@ -22,7 +22,7 @@ export async function SignIn({ reset = false, ended = false }: { reset?: boolean
     {reset && <AuthMessage kind="notice">Password updated. Sign in with your new password.</AuthMessage>}
     {ended && <AuthMessage kind="notice">Your session ended. Please sign in again.</AuthMessage>}
     <ActionForm operation="login" layout="account" actions={<SubmitButton pending="Signing in…">Sign in</SubmitButton>}>
-      <div data-auth-field=""><label htmlFor="workspace">Business workspace</label><input id="workspace" name="workspace" autoComplete="organization" placeholder="e.g. acme-support" maxLength={63} autoCapitalize="none" spellCheck={false} required /></div>
+      <div data-auth-field=""><label htmlFor="workspace">Business workspace</label><input id="workspace" name="workspace" autoComplete="organization" maxLength={63} autoCapitalize="none" spellCheck={false} required /></div>
       <div data-auth-field=""><label htmlFor="email">Email address</label><input id="email" name="email" type="email" autoComplete="username" maxLength={254} required /></div>
       <PasswordField autoComplete="current-password" maxLength={128}><Link data-auth-link="" href="/recover">Forgot password?</Link></PasswordField>
     </ActionForm>

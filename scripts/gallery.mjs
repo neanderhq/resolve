@@ -70,7 +70,8 @@ async function installFixtureClock(url) {
 
 async function capture(page, directory, name, passwords) {
   await page.evaluate(() => document.fonts.ready);
-  assert.ok(await page.locator('body').evaluate(body =>
+  // Account screens use the system font. Every page inside the app uses the bundled one.
+  assert.ok(name === setupFile || await page.locator('body').evaluate(body =>
     getComputedStyle(body).fontFamily.includes('Inter') &&
     [...document.fonts].some(font => font.family === 'Inter' && font.status === 'loaded'),
   ), 'The bundled Inter font must be visible');
