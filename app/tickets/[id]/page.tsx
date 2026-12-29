@@ -54,7 +54,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
     <PageHeading title={ticket.subject} status={<Status status={ticket.status} />} description={<>#{ticket.number} · {ticket.requester} · {ticket.organization || 'Individual contact'} · Created <DateLabel date={ticket.created_at} /></>}>
       {writable && (completed
         ? <ActionForm operation="status" actions={<SubmitButton variant="secondary" pending="Reopening…">Reopen ticket</SubmitButton>}>{fields}<input type="hidden" name="status" value="open" /></ActionForm>
-        : <Modal look="default" label="Resolve ticket" title="Resolve this ticket?" description="The requester sees the resolution details.">
+        : <Modal look="secondary" label="Resolve ticket" title="Resolve this ticket?" description="The requester sees the resolution details.">
           <ActionForm operation="status" layout="window" actions={<SubmitButton pending="Resolving…">Resolve ticket</SubmitButton>}>{fields}<input type="hidden" name="status" value="resolved" /><Field label="Resolution details"><Textarea name="resolution_details" rows={4} maxLength={4000} required /></Field></ActionForm></Modal>)}
     </PageHeading>
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">

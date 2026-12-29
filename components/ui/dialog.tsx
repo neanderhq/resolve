@@ -64,7 +64,7 @@ export function Modal({ label, ariaLabel, icon, look = "secondary", size, title,
         <Dialog.Content data-slot="dialog-content" data-drawer={drawer ? "" : undefined} data-motion={drawer ? "drawer" : "dialog"} {...(description ? {} : { "aria-describedby": undefined })}
           style={drawer ? { maxWidth: 600 } : undefined} onInput={enter}
           // Escape inside a line that is being edited ends only that edit.
-          onEscapeKeyDown={event => { if (document.activeElement?.closest("[data-edit-line]")) event.preventDefault() }}
+          onEscapeKeyDown={event => { if (document.activeElement?.closest("[data-inline-text]")) event.preventDefault() }}
           onOpenAutoFocus={event => {
             // Start in the first field. Without one, the window itself takes the keyboard.
             const content = event.currentTarget as HTMLElement

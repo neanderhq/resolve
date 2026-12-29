@@ -1,7 +1,8 @@
 import { ChevronRight, Plus, Timer } from 'lucide-react';
 import { Modal } from '@/components/ui/dialog';
 import { Badge, Empty, Fold } from '@/components/ui/display';
-import { SettingRow, SettingsSection } from '@/components/ui/settings';
+import { SettingRow } from '@/components/house/setting-row';
+import { SettingsSection } from '@/components/ui/settings';
 import { slaPolicyData } from '../../../lib/resolve.ts';
 import { FilterTable } from '../../filter-table';
 import { ActionForm, SubmitButton } from '../../forms';
@@ -20,7 +21,7 @@ export default async function SlaPolicies() {
       rows={policies.map(policy => ({ id: policy.id, text: `${policy.name} ${scope(policy)}`, facets: { status: policy.enabled ? 'on' : 'off' }, row: <tr key={policy.id} data-row=""><td><Modal drawer at={policy.id} look="row" label={policy.name} title={policy.name} description="Changes apply from now on."><PolicyForm policy={policy} groups={groups} /></Modal><p className="text-xs text-muted-foreground">{scope(policy)}</p></td>
         <td className="whitespace-nowrap max-sm:hidden">{duration(policy.response_minutes, true)}</td><td className="whitespace-nowrap max-sm:hidden">{duration(policy.resolution_minutes, true)}</td><td className="max-lg:hidden">{policy.timezone.replaceAll('_', ' ')}</td><td><Badge tone={policy.enabled ? 'success' : 'neutral'}>{policy.enabled ? 'On' : 'Off'}</Badge></td><td><ChevronRight aria-hidden="true" className="ms-auto size-4 text-muted-foreground" /></td></tr> }))} />
     <div data-panel="" className="mt-6 divide-y divide-edge">
-      <SettingRow label="Scheduled checks" help="Routing, raised priorities, reminders and ticket email run every five minutes once this is on."><ActionForm operation="enable-schedule" told className="justify-items-end" actions={<SubmitButton variant="secondary" pending="Enabling…">Enable scheduled checks</SubmitButton>} /></SettingRow>
+      <SettingRow id="checks" label="Scheduled checks" help="Routing, raised priorities, reminders and ticket email run every five minutes once this is on."><ActionForm operation="enable-schedule" told className="justify-items-end" actions={<SubmitButton variant="secondary" pending="Enabling…">Enable scheduled checks</SubmitButton>} /></SettingRow>
       <Fold title="How a policy is chosen"><ul className="grid list-disc gap-1.5 ps-5 text-muted-foreground">
         <li>A policy for the ticket’s group wins, then one for its tier, then one for its priority.</li>
         <li>Waiting for the customer pauses both clocks. Resolving stops them, and reopening continues where they stopped.</li>

@@ -1,19 +1,19 @@
-import type { ReactNode } from 'react';
 import { ChevronRight, Plus, Users } from 'lucide-react';
 import { InitialsAvatar } from '@/components/house/initials-avatar';
+import { SettingRow } from '@/components/house/setting-row';
 import { SecretInput } from '@/components/house/secret-input';
 import { Modal } from '@/components/ui/dialog';
-import { Badge, Empty, Properties } from '@/components/ui/display';
+import { Badge, Empty } from '@/components/ui/display';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { SettingsSection } from '@/components/ui/settings';
 import { directory } from '../../../lib/resolve.ts';
 import { CsvImport } from '../../csv-import';
-import { EditLine } from '../../edit-line';
 import { FilterTable } from '../../filter-table';
 import { ActionForm, InviteForm, SubmitButton } from '../../forms';
 import { SavingSelect } from '../../saving-select';
+import { SavingText } from '../../saving-text';
 import { roleLabel } from '../../status';
 import { sessionToken, handlePageError } from '../../ui';
 
@@ -38,11 +38,12 @@ export default async function PeoplePage() {
         <td><div className="flex min-w-0 items-center gap-3"><InitialsAvatar id={person.id} name={person.name} size="small" /><div className="min-w-0">
           {!admin ? <p className="font-medium">{person.name}</p> : <Modal drawer at={person.id} look="row" label={person.name} title={person.name} description={person.email}>
             <div className="min-h-0 divide-y divide-edge overflow-y-auto">
-              <section aria-label="Details" className="px-6 py-5"><Properties items={[
-                ['Name', <EditLine key="name" operation="update-contact" name="name" label="name" value={person.name} fields={{ id: person.id, organization_id: person.organization_id ?? '' }} />],
-                ['Email', person.email], ['Role', roleLabel(person.role)],
-                ...(person.role === 'customer' ? [['Organization', <SavingSelect key="organization" operation="update-contact" name="organization_id" label="Organization" value={person.organization_id ?? ''} fields={{ id: person.id, name: person.name }} options={[{ value: '', label: 'None' }, ...orgs]} />] as [string, ReactNode]] : []),
-              ]} />{person.role === 'customer' && <p className="mt-3 text-xs text-muted-foreground">Existing tickets keep the organization they were sent for.</p>}</section>
+              <section aria-label="Details">
+                <SavingText operation="update-contact" name="name" label="Name" value={person.name} fields={{ id: person.id, organization_id: person.organization_id ?? '' }} />
+                <SettingRow id={`email-${person.id}`} label="Email">{person.email}</SettingRow>
+                <SettingRow id={`role-${person.id}`} label="Role">{roleLabel(person.role)}</SettingRow>
+                {person.role === 'customer' && <SettingRow id={`organization-${person.id}`} label="Organization" help="Existing tickets keep the organization they were sent for."><SavingSelect operation="update-contact" name="organization_id" label="Organization" value={person.organization_id ?? ''} fields={{ id: person.id, name: person.name }} options={[{ value: '', label: 'None' }, ...orgs]} /></SettingRow>}
+              </section>
               {person.active && person.id !== user.id && <>{person.can_invite && <InviteForm userId={person.id} />}
                 <ActionForm operation="deactivate-contact" stay className="px-6 py-5" actions={<SubmitButton variant="destructive" pending="Deactivating…">Deactivate account</SubmitButton>}><input type="hidden" name="id" value={person.id} />
                   <p className="text-muted-foreground">Deactivating signs the person out and stops their links. No record is deleted.</p></ActionForm></>}

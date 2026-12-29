@@ -71,3 +71,12 @@ html.dark [data-progress-track] { background: #383838; }
   nav[data-settings-menu] { align-self: stretch; margin-inline: -16px; padding-inline: 16px; overflow-x: auto; scrollbar-width: none; }
   nav[data-settings-menu]::-webkit-scrollbar { display: none; }
 }
+
+/* Our own tick box, the same in every browser. */
+input[type="checkbox"] { appearance: none; display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; margin: 0; border: 1px solid var(--field-focus); border-radius: 4px; background: var(--card); cursor: pointer; }
+input[type="checkbox"]:is(:checked, :indeterminate) { border-color: var(--primary); background: var(--primary); }
+input[type="checkbox"]::before { content: ""; width: 12px; height: 12px; background: var(--primary-foreground); clip-path: polygon(14% 47%, 4% 57%, 38% 90%, 96% 24%, 86% 14%, 38% 69%); transform: scale(0); }
+input[type="checkbox"]:checked::before { transform: none; }
+input[type="checkbox"]:indeterminate::before { transform: none; clip-path: inset(42% 12%); }
+input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
+@media (forced-colors: active) { input[type="checkbox"] { appearance: auto; } }

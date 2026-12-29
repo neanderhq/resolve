@@ -1,14 +1,15 @@
 import { Building2, ChevronRight, Plus } from 'lucide-react';
+import { GroupAvatar } from '@/components/house/group-avatar';
 import { InitialsAvatar } from '@/components/house/initials-avatar';
 import { Modal } from '@/components/ui/dialog';
-import { Empty, Properties, SectionHeading } from '@/components/ui/display';
+import { Empty, SectionHeading } from '@/components/ui/display';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { SettingsSection } from '@/components/ui/settings';
 import { admin } from '../../../lib/auth.ts';
 import { directory } from '../../../lib/resolve.ts';
 import { CsvImport } from '../../csv-import';
-import { EditLine } from '../../edit-line';
+import { SavingText } from '../../saving-text';
 import { FilterTable } from '../../filter-table';
 import { ActionForm, SubmitButton } from '../../forms';
 import { sessionToken, handlePageError } from '../../ui';
@@ -21,10 +22,10 @@ export default async function OrganizationsPage() {
       head={<tr><th>Name</th><th className="text-end">People</th><th className="w-12"><span className="sr-only">Open</span></th></tr>}
       rows={organizations.map(org => {
         const people = contacts.filter(person => person.organization_id === org.id);
-        return { id: org.id, text: org.name, row: <tr key={org.id} data-row=""><td className="w-full"><Modal drawer at={org.id} look="row" label={org.name} title={org.name}><div className="min-h-0 divide-y divide-edge overflow-y-auto">
-          <section aria-label="Details" className="px-6 py-5"><Properties items={[['Name', <EditLine key="name" operation="organization" name="name" label="name" value={org.name} fields={{ id: org.id }} />]]} /></section>
+        return { id: org.id, text: org.name, row: <tr key={org.id} data-row=""><td className="w-full"><div className="flex items-center gap-3"><GroupAvatar id={org.id} name={org.name} size="small" /><Modal drawer at={org.id} look="row" label={org.name} title={org.name}><div className="min-h-0 divide-y divide-edge overflow-y-auto">
+          <section aria-label="Details"><SavingText operation="organization" name="name" label="Name" value={org.name} fields={{ id: org.id }} /></section>
           <section className="grid gap-3 px-6 py-5"><SectionHeading title="People" />{people.length ? <ul className="grid gap-3">{people.map(person => <li key={person.id} className="flex items-center gap-3"><InitialsAvatar id={person.id} name={person.name} size="small" /><span className="min-w-0"><span className="block">{person.name}</span><span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">{person.email}</span></span></li>)}</ul> : <p className="text-muted-foreground">Nobody yet. Choose this organization on a customer’s record.</p>}</section>
-        </div></Modal></td><td className="text-end tabular-nums">{people.length}</td><td><ChevronRight aria-hidden="true" className="ms-auto size-4 text-muted-foreground" /></td></tr> };
+        </div></Modal></div></td><td className="text-end tabular-nums">{people.length}</td><td><ChevronRight aria-hidden="true" className="ms-auto size-4 text-muted-foreground" /></td></tr> };
       })} />
   </SettingsSection>;
 }

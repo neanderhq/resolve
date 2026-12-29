@@ -18,5 +18,5 @@ export function Menu({ trigger, align = "end", children }: { trigger: ReactNode;
 }
 /** What can be done with one row, behind three dots at its end. */
 export function RowMenu({ label, children }: { label: string; children: ReactNode }) {
-  return <Menu trigger={<Button type="button" variant="ghost" size="icon" data-above-row="" aria-label={label}><Ellipsis aria-hidden="true" /></Button>}>{children}</Menu>
+  return <Menu trigger={<Button type="button" variant="ghost" size="icon" className="max-md:size-11" data-above-row="" aria-label={label}><Ellipsis aria-hidden="true" /></Button>}>{children}</Menu>
 }
