@@ -1,3 +1,4 @@
+import { choose } from './page-actions.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -144,7 +145,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
     await navigate('admin', ticketUrl);
     const access = adminPage.locator('summary').filter({ hasText: /^Ticket access/ });
     await access.click();
-    await adminPage.getByRole('combobox', { name: 'Grant organization', exact: true }).selectOption(fixture.orgs.atlas);
+    await choose(adminPage.getByRole('combobox', { name: 'Grant organization', exact: true }), fixture.orgs.atlas);
     await adminPage.getByRole('button', { name: 'Grant organization access', exact: true }).click();
     await adminPage.locator('summary').filter({ hasText: 'Ticket access (1)' }).click();
     await adminPage.getByRole('button', { name: 'Revoke Atlas Studio (synthetic)', exact: true }).waitFor();

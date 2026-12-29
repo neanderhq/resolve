@@ -1,3 +1,4 @@
+import { choose, saved } from './page-actions.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { database } from '../lib/db.ts';
@@ -20,9 +21,9 @@ export async function browserWorkspace({ browser, fixture, origin }) {
   }
   async function create(channel) {
     await page.goto(origin + '/tickets/new');
-    await page.getByRole('combobox', { name: 'Customer', exact: true }).selectOption(fixture.users.customer.id);
-    await page.getByRole('combobox', { name: 'Group', exact: true }).selectOption(fixture.groups.cedar);
-    await page.getByRole('combobox', { name: 'Intake channel', exact: true }).selectOption(channel);
+    await choose(page.getByRole('combobox', { name: 'Customer', exact: true }), fixture.users.customer.id);
+    await choose(page.getByRole('combobox', { name: 'Group', exact: true }), fixture.groups.cedar);
+    await choose(page.getByRole('combobox', { name: 'Intake channel', exact: true }), channel);
     await page.getByLabel('Subject', { exact: true }).fill(marker + ' ' + channel);
     await page.getByLabel('Category', { exact: true }).fill(marker);
     await page.getByLabel('Product', { exact: true }).fill('Portal');
@@ -37,7 +38,7 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     const phone = await create('phone'), walkUp = await create('walk_up');
     await page.getByRole('button', { name: 'Edit classification', exact: true }).click();
     await page.getByLabel('Product', { exact: true }).fill('Desktop');
-    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.getByRole('button', { name: 'Save classification', exact: true }).click()]);
+    await saved(page, page.getByRole('button', { name: 'Save classification', exact: true }));
     await page.getByRole('button', { name: 'Edit classification', exact: true }).click();
     assert.equal(await page.getByLabel('Product', { exact: true }).inputValue(), 'Desktop');
     await filter();
@@ -49,10 +50,10 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     await page.getByLabel('Tags', { exact: true }).fill('setup, review');
     await page.getByLabel('Tags', { exact: true }).press('Enter');
     await page.waitForURL(/tags=/);
-    await page.getByRole('combobox', { name: 'Intake channel', exact: true }).selectOption('phone');
+    await choose(page.getByRole('combobox', { name: 'Intake channel', exact: true }), 'phone');
     await page.waitForURL(/channel=phone/);
     await page.keyboard.press('Escape');
-    await page.getByRole('combobox', { name: 'Sort by', exact: true }).selectOption('priority_desc');
+    await choose(page.getByRole('combobox', { name: 'Sort by', exact: true }), 'priority_desc');
     await page.waitForURL(/sort=priority_desc/);
     await page.getByRole('button', { name: 'Remove filter Channel: Phone', exact: true }).waitFor();
     assert.equal(await page.locator('.ticket-row').count(), 1);
@@ -69,9 +70,8 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     await filter();
     await page.getByRole('checkbox', { name: 'Select all tickets on this page', exact: true }).check();
     await page.getByRole('button', { name: 'Update selected tickets (2)', exact: true }).click();
-    await page.getByRole('combobox', { name: 'New priority', exact: true }).selectOption('urgent');
-    await page.getByRole('button', { name: 'Apply to 2 tickets', exact: true }).click();
-    await page.waitForURL(origin + '/');
+    await choose(page.getByRole('combobox', { name: 'New priority', exact: true }), 'urgent');
+    await saved(page, page.getByRole('button', { name: 'Apply to 2 tickets', exact: true }));
     const updated = (await database().query('SELECT id,priority FROM tickets WHERE tenant_id=$1 AND id=ANY($2::uuid[])', [fixture.businesses.cedar, [phone, walkUp]])).rows;
     assert.equal(updated.length, 2); assert.ok(updated.every(ticket => ticket.priority === 'urgent'));
     await database().query(`INSERT INTO tickets(id,tenant_id,requester_id,group_id,subject,category)

@@ -2,13 +2,14 @@
 import { useState } from 'react';
 import { Notice } from '@/components/ui/display';
 import { Field } from '@/components/ui/field';
-import { Input, Select, Textarea } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { ActionForm, SubmitButton } from '../../forms';
 
 export function CsvImport({ actorId }: { actorId: string }) {
   const [csv, setCsv] = useState(''), [error, setError] = useState('');
   return <ActionForm operation="ops-import" className="max-w-2xl" actions={<SubmitButton pending="Importing…">Validate and import</SubmitButton>}><input type="hidden" name="actor_id" value={actorId} />
-    <Field label="Import type"><Select name="kind"><option value="organizations">Organizations</option><option value="contacts">Customer contacts</option><option value="staff">Staff</option></Select></Field>
+    <Field label="Import type"><Select name="kind" options={[{ value: 'organizations', label: 'Organizations' }, { value: 'contacts', label: 'Customer contacts' }, { value: 'staff', label: 'Staff' }]} /></Field>
     <Field label="CSV file (UTF-8, up to 100 KB)"><Input type="file" accept=".csv,text/csv" onChange={async event => {
     const file = event.target.files?.[0]; setError(''); if (!file) return;
     try { if (file.size > 100000) throw new Error('Use a file up to 100 KB.'); setCsv(new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())); }

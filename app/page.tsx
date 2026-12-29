@@ -1,5 +1,6 @@
 import { workspaceData } from '../lib/resolve.ts';
 import { InboxView } from './inbox-view';
+import { NewTicketForm } from './new-ticket-form';
 import { SignIn, sessionToken, handlePageError } from './ui';
 
 export const dynamic = 'force-dynamic';
@@ -10,5 +11,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const { user, tickets, counts, groups, filters, views, total, page, pages, pageSize, assignees } = await workspaceData(session, query).catch(handlePageError);
   return <InboxView actorId={user.id} staff={user.role !== 'customer'} afterSetup={query.setup === 'complete'} tickets={tickets} counts={counts} groups={groups}
     assignees={assignees} filters={filters} views={views.map(({ id, name }) => ({ id, name }))} openView={typeof query.view === 'string' ? query.view : ''}
-    total={total} page={page} pages={pages} pageSize={pageSize} />;
+    total={total} page={page} pages={pages} pageSize={pageSize}
+    newTicket={<NewTicketForm session={session} role={user.role} groups={groups} />} />;
 }

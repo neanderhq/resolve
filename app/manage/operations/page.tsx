@@ -5,7 +5,7 @@ import { InitialsAvatar } from '@/components/house/initials-avatar';
 import { Button } from '@/components/ui/button';
 import { Empty, Fold, TableFrame } from '@/components/ui/display';
 import { Field, FieldRow } from '@/components/ui/field';
-import { Select } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { PageTabs } from '@/components/ui/page-tabs';
 import { operationsData } from '../../../lib/operations.ts';
 import { ActionForm, SubmitButton } from '../../forms';
@@ -26,8 +26,8 @@ export default async function Operations({ searchParams }: { searchParams: Promi
       { value: 'import', label: 'Import', content: <section data-panel=""><PanelHeading title="CSV imports" description={<>Start from a sample: <a data-text-link="" href="/samples/organizations.csv">organizations</a>, <a data-text-link="" href="/samples/contacts.csv">contacts</a> or <a data-text-link="" href="/samples/staff.csv">staff</a>.</>} /><div className="px-6 pb-6"><CsvImport actorId={user.id} /></div></section> },
       { value: 'staff', label: 'Departing staff', content: <div className="grid gap-4"><section data-panel=""><PanelHeading title="Departing staff" description="Hands every ticket and article to someone else, then turns the account off and signs it out. History stays." />
         <ActionForm operation="ops-depart" className="max-w-2xl px-6 pb-6" actions={<SubmitButton variant="destructive" pending="Reassigning…">Reassign and deactivate</SubmitButton>}><input type="hidden" name="actor_id" value={user.id} /><FieldRow>
-          <Field label="Departing staff"><Select name="source_id" required><option value="">Choose staff</option>{data.people.filter(person => person.id !== user.id).map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</Select></Field>
-          <Field label="Replacement"><Select name="replacement_id" required><option value="">Choose replacement</option>{data.people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</Select></Field></FieldRow>
+          <Field label="Departing staff"><Select name="source_id" required options={[{ value: '', label: 'Choose staff' }, ...data.people.filter(person => person.id !== user.id).map(person => ({ value: person.id, label: person.name }))]} /></Field>
+          <Field label="Replacement"><Select name="replacement_id" required options={[{ value: '', label: 'Choose replacement' }, ...data.people.map(person => ({ value: person.id, label: person.name }))]} /></Field></FieldRow>
           <p className="text-xs text-muted-foreground">The replacement must belong to all the groups involved. Tickets without a group need an administrator.</p></ActionForm></section>
         <section data-panel=""><Fold title={<h2 className="text-base leading-6 font-semibold">Administrator recovery</h2>}><p className="text-muted-foreground">An active administrator can use <Link data-text-link="" href="/recover">password recovery</Link>. It needs a working email provider, expires after 30 minutes and ends old sessions. There is no default password and no way around it. Without email or an active administrator, follow the database recovery procedure in the handover. Do not overwrite accounts or run the first setup again.</p></Fold></section></div> },
       { value: 'tickets', label: 'Tickets', count: data.totals.tickets, content: <>{about('Archiving hides a ticket from lists, reports, files and email. Restoring brings it back with the same status and access. It does not pause SLA time.')}

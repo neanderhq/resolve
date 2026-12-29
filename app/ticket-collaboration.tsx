@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Fold } from '@/components/ui/display';
 import { Field } from '@/components/ui/field';
-import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
+import { Checkbox, Input, Textarea } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { ActionForm, SubmitButton } from './forms';
 
 type Canned = { id: string; title: string; body: string; version: number };
@@ -25,7 +26,7 @@ export function MergeTicket({ ticketId, actorId, version, choices }: { ticketId:
     <p className="text-xs text-muted-foreground">This ticket becomes read-only and keeps its history, files and email routes. Both tickets must have the same requester, organization, group, access and CC.</p>
     {choices.length ? <ActionForm operation="merge" className="gap-3" actions={<SubmitButton variant="secondary" pending="Merging…">Merge into primary ticket</SubmitButton>}>
       <input type="hidden" name="ticket_id" value={ticketId} /><input type="hidden" name="actor_id" value={actorId} /><input type="hidden" name="version" value={version} /><input type="hidden" name="primary_version" value={choices.find(choice => choice.id === primary)?.version ?? ''} />
-      <Field label="Primary conversation" hint="The latest 100 possible duplicates."><Select name="primary_id" required value={primary} onChange={event => setPrimary(event.target.value)}><option value="">Choose a possible duplicate…</option>{choices.map(choice => <option key={choice.id} value={choice.id}>#{choice.number} · {choice.subject}</option>)}</Select></Field>
+      <Field label="Primary conversation" hint="The latest 100 possible duplicates."><Select name="primary_id" required value={primary} onValueChange={value => setPrimary(value)} options={[{ value: '', label: 'Choose a possible duplicate…' }, ...choices.map(choice => ({ value: choice.id, label: `#${choice.number} · ${choice.subject}` }))]} /></Field>
       <label className="flex items-start gap-2"><Checkbox required className="mt-0.5" /> I understand this conversation becomes read-only.</label>
     </ActionForm> : <p>No possible duplicates in this group and organization.</p>}
   </Fold>;

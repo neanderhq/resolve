@@ -1,3 +1,4 @@
+import { choose, saved, unfold } from './page-actions.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -25,15 +26,14 @@ export async function browserOperations({ browser, fixture, origin }) {
   }
   async function importCsv(kind, csv, succeeds = true) {
     const form = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Validate and import', exact: true }) });
-    await form.getByRole('combobox', { name: 'Import type', exact: true }).selectOption(kind);
+    await choose(form.getByRole('combobox', { name: 'Import type', exact: true }), kind);
     await form.getByLabel('CSV file (UTF-8, up to 100 KB)', { exact: true }).setInputFiles({ name: 'synthetic.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
     await admin.waitForFunction(value => document.querySelector('textarea[name="csv"]').value === value, csv);
     assert.equal(await form.getByRole('textbox', { name: 'CSV contents', exact: true }).inputValue(), csv);
     const responsePromise = admin.waitForResponse(response => new URL(response.url()).pathname === '/api/actions/ops-import');
-    const navigation = succeeds ? admin.waitForNavigation({ waitUntil: 'load' }) : null;
     await form.getByRole('button', { name: 'Validate and import', exact: true }).click();
     const response = await responsePromise; assert.equal(response.status(), succeeds ? 200 : 400);
-    if (succeeds) await navigation;
+    if (succeeds) await admin.waitForFunction(() => !document.querySelector('form[aria-busy="true"]'));
     else await form.getByRole('alert').filter({ hasText: 'no records saved' }).waitFor();
   }
   try {
@@ -101,13 +101,13 @@ export async function browserOperations({ browser, fixture, origin }) {
     await admin.reload();
     await admin.getByRole('tab', { name: 'Departing staff', exact: true }).click();
     const departure = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Reassign and deactivate', exact: true }) });
-    await departure.getByRole('combobox', { name: 'Departing staff', exact: true }).selectOption(source); await departure.getByRole('combobox', { name: 'Replacement', exact: true }).selectOption(fixture.users.manager.id);
-    await Promise.all([admin.waitForNavigation({ waitUntil: 'load' }), departure.getByRole('button', { name: 'Reassign and deactivate', exact: true }).click()]);
+    await choose(departure.getByRole('combobox', { name: 'Departing staff', exact: true }), source); await choose(departure.getByRole('combobox', { name: 'Replacement', exact: true }), fixture.users.manager.id);
+    await saved(admin, departure.getByRole('button', { name: 'Reassign and deactivate', exact: true }));
     assert.equal((await database().query('SELECT active FROM users WHERE id=$1', [source])).rows[0].active, false);
     assert.equal((await database().query('SELECT assignee_id FROM tickets WHERE id=$1', [ticketId])).rows[0].assignee_id, fixture.users.manager.id);
     await admin.goto(origin + created.redirect);
     const upload = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Upload file', exact: true }) }).first();
-    await admin.getByText('Attach a file to this message', { exact: true }).first().click();
+    await unfold(admin.getByText('Attach a file to this message', { exact: true }).first());
     await upload.getByLabel('Attachment', { exact: true }).setInputFiles({ name: 'operations.txt', mimeType: 'text/plain', buffer: Buffer.from('Protected browser archive bytes\n') });
     const uploadResponse = admin.waitForResponse(response => new URL(response.url()).pathname === '/api/files' && response.request().method() === 'POST');
     await upload.getByRole('button', { name: 'Upload file', exact: true }).click(); const uploaded = await uploadResponse; assert.equal(uploaded.status(), 200); const fileId = (await uploaded.json()).id;
@@ -115,15 +115,15 @@ export async function browserOperations({ browser, fixture, origin }) {
     await admin.goto(origin + '/manage/operations');
     await admin.getByRole('tab', { name: /^Files/ }).click();
     const fileDetails = admin.locator('tr').filter({ has: admin.locator(`input[name="id"][value="${fileId}"]`) });
-    await Promise.all([admin.waitForNavigation({ waitUntil: 'load' }), fileDetails.getByRole('button', { name: 'Archive file', exact: true }).click()]);
+    await saved(admin, fileDetails.getByRole('button', { name: 'Archive file', exact: true }));
     assert.equal((await customer.request.get(origin + '/api/files/' + fileId)).status(), 404);
-    await Promise.all([admin.waitForNavigation({ waitUntil: 'load' }), fileDetails.getByRole('button', { name: 'Restore file', exact: true }).click()]);
+    await saved(admin, fileDetails.getByRole('button', { name: 'Restore file', exact: true }));
     assert.equal(await (await customer.request.get(origin + '/api/files/' + fileId)).text(), 'Protected browser archive bytes\n');
     await admin.getByRole('tab', { name: /^Tickets/ }).click();
     const ticketDetails = admin.locator('tr').filter({ has: admin.locator(`input[name="id"][value="${ticketId}"]`) });
-    await Promise.all([admin.waitForNavigation({ waitUntil: 'load' }), ticketDetails.getByRole('button', { name: 'Archive ticket', exact: true }).click()]);
+    await saved(admin, ticketDetails.getByRole('button', { name: 'Archive ticket', exact: true }));
     assert.equal((await customer.goto(origin + created.redirect)).status(), 404); assert.equal((await customer.request.get(origin + '/api/files/' + fileId)).status(), 404);
-    await Promise.all([admin.waitForNavigation({ waitUntil: 'load' }), ticketDetails.getByRole('button', { name: 'Restore ticket', exact: true }).click()]);
+    await saved(admin, ticketDetails.getByRole('button', { name: 'Restore ticket', exact: true }));
     assert.equal((await customer.goto(origin + created.redirect)).status(), 200);
     assert.equal((await database().query('SELECT status FROM tickets WHERE id=$1', [ticketId])).rows[0].status, 'resolved');
     await customer.locator('article.message').getByText('Operations browser conversation', { exact: true }).waitFor();

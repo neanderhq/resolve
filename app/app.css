@@ -47,10 +47,16 @@ article.message:target { box-shadow: inset 2px 0 var(--primary); }
 /* An empty bar stays visible on a dark card. */
 html.dark [data-progress-track] { background: #383838; }
 
-/* The next page is on its way. A quick answer changes nothing; after a moment the skeleton takes the old page's place. */
+/* The next page is on its way. A page that is already here changes nothing; otherwise its title and skeleton take the old page's place at once. */
 [data-page-stack] { display: grid; grid-template-columns: minmax(0, 1fr); }
 [data-page-stack] > * { grid-area: 1 / 1; min-width: 0; }
-[data-leaving="true"] > :first-child { animation: app-leave 1ms linear 250ms both; }
-[data-page-stack] > [data-page-loader] { animation: app-arrive 160ms ease-out 250ms both; }
+[data-leaving="true"] > :first-child { animation: app-leave 1ms linear 60ms both; }
+[data-page-stack] > [data-page-loader] { animation: app-arrive 120ms ease-out 60ms both; }
 @keyframes app-leave { from { visibility: visible; } to { visibility: hidden; } }
 @keyframes app-arrive { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
+
+/* The keyboard's place looks like hover with a soft ring. No dark line under a button or a menu row. */
+@media (forced-colors: none) {
+  body :is(button, a[href][aria-label], [data-action], [role="button"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], details[data-fold] > summary, [data-secret] > button):not([data-slot="select-trigger"], [data-focus-field]):focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--field-focus, #c4c4c4) 45%, transparent); }
+  body :is([role="menuitem"], [role="option"], [role="menuitemradio"], [role="menuitemcheckbox"]):is(:focus, :focus-visible, [data-highlighted]) { outline: none; box-shadow: none; background: var(--accent); }
+}

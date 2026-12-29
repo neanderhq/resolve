@@ -1,3 +1,4 @@
+import { choose, chosen, saved } from './page-actions.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { database } from '../lib/db.ts';
@@ -25,8 +26,8 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     return response.json();
   }
   async function saveEditor(status) {
-    if (status) await admin.getByRole('combobox', { name: 'Publication state', exact: true }).selectOption(status);
-    await Promise.all([admin.waitForNavigation({ waitUntil: 'load' }), admin.getByRole('button', { name: 'Save article', exact: true }).click()]);
+    if (status) await choose(admin.getByRole('combobox', { name: 'Publication state', exact: true }), status);
+    await saved(admin, admin.getByRole('button', { name: 'Save article', exact: true }));
   }
   async function absent(page, path, secrets) {
     const response = await page.request.get(origin + path);
@@ -42,13 +43,13 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     await admin.getByRole('tab', { name: /^Categories/ }).click();
     await admin.getByRole('button', { name: 'Add category', exact: true }).click();
     await admin.getByRole('textbox', { name: 'Category name', exact: true }).fill(marker);
-    await Promise.all([admin.waitForNavigation({ waitUntil: 'load' }), admin.getByRole('dialog').getByRole('button', { name: 'Add category', exact: true }).click()]);
+    await saved(admin, admin.getByRole('dialog').getByRole('button', { name: 'Add category', exact: true }));
     await admin.getByRole('tab', { name: /^Articles/ }).click();
     await admin.getByRole('button', { name: 'New article', exact: true }).click();
     await admin.getByRole('textbox', { name: 'Article title', exact: true }).fill(marker + ' original');
-    await admin.getByRole('combobox', { name: 'Category', exact: true }).selectOption({ label: marker });
-    await admin.getByRole('combobox', { name: 'Owner', exact: true }).selectOption(fixture.users.agent.id);
-    await admin.getByRole('combobox', { name: 'Visibility', exact: true }).selectOption('public');
+    await choose(admin.getByRole('combobox', { name: 'Category', exact: true }), { label: marker });
+    await choose(admin.getByRole('combobox', { name: 'Owner', exact: true }), fixture.users.agent.id);
+    await choose(admin.getByRole('combobox', { name: 'Visibility', exact: true }), 'public');
     const unsafe = '<script>window.knowledgeUnsafe=1</script> Plain text, not executable.';
     await admin.getByRole('textbox', { name: 'Article text', exact: true }).fill(unsafe);
     await saveEditor();
@@ -62,7 +63,7 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     await anonymous.getByRole('textbox', { name: 'Business workspace', exact: true }).fill('synthetic-cedar');
     await Promise.all([anonymous.waitForURL(origin + root), anonymous.getByRole('button', { name: 'Open help centre', exact: true }).click()]);
     await anonymous.getByRole('textbox', { name: 'Search help', exact: true }).fill(marker);
-    await Promise.all([anonymous.waitForNavigation({ waitUntil: 'load' }), anonymous.getByRole('button', { name: 'Search articles', exact: true }).click()]);
+    await Promise.all([anonymous.waitForURL(/[?&]q=/), anonymous.getByRole('button', { name: 'Search articles', exact: true }).click()]);
     await anonymous.getByRole('link', { name: marker + ' original', exact: true }).click();
     await anonymous.locator('.help-article').getByText(unsafe, { exact: true }).waitFor();
     assert.equal(await anonymous.locator('.help-article script').count(), 0);
@@ -97,9 +98,9 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     await admin.getByRole('alert').getByText('This article changed. Reload before saving.', { exact: true }).waitFor();
     await admin.reload();
     await admin.locator('summary').filter({ hasText: /^Revision 1 ·/ }).click();
-    await Promise.all([admin.waitForNavigation({ waitUntil: 'load' }), admin.getByRole('button', { name: 'Restore revision 1 as draft', exact: true }).click()]);
+    await saved(admin, admin.getByRole('button', { name: 'Restore revision 1 as draft', exact: true }));
     assert.equal(await admin.getByRole('textbox', { name: 'Article title', exact: true }).inputValue(), marker + ' original');
-    assert.equal(await admin.getByRole('combobox', { name: 'Publication state', exact: true }).inputValue(), 'draft');
+    assert.equal(await chosen(admin.getByRole('combobox', { name: 'Publication state', exact: true })), 'draft');
     assert.equal((await anonymous.request.get(origin + root + '/' + id)).status(), 404);
     await saveEditor('archived');
     assert.equal((await customer.request.get(origin + root + '/' + id)).status(), 404);
@@ -123,9 +124,9 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     assert.equal(await colleague.locator('.satisfaction').count(), 0);
     await action(colleague, 'colleague', 'satisfaction-answer', { invitation_id: first.id, rating: '5' }, 404);
     const comment = marker + ' private feedback';
-    await customer.getByRole('combobox', { name: 'Rating', exact: true }).selectOption('5');
+    await choose(customer.getByRole('combobox', { name: 'Rating', exact: true }), '5');
     await customer.getByRole('textbox', { name: 'Comment (optional)', exact: true }).fill(comment);
-    await Promise.all([customer.waitForNavigation({ waitUntil: 'load' }), customer.getByRole('button', { name: 'Send satisfaction response', exact: true }).click()]);
+    await saved(customer, customer.getByRole('button', { name: 'Send satisfaction response', exact: true }));
     await customer.getByText('Thank you · 5/5', { exact: true }).waitFor();
     await customer.reload();
     assert.equal(await customer.getByRole('button', { name: 'Send satisfaction response', exact: true }).count(), 0);
@@ -137,8 +138,8 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     await customer.reload();
     await customer.getByRole('heading', { name: 'Resolution 2', exact: true }).waitFor();
     await customer.getByText('Thank you · 5/5', { exact: true }).waitFor();
-    await customer.getByRole('combobox', { name: 'Rating', exact: true }).selectOption('3');
-    await Promise.all([customer.waitForNavigation({ waitUntil: 'load' }), customer.getByRole('button', { name: 'Send satisfaction response', exact: true }).click()]);
+    await choose(customer.getByRole('combobox', { name: 'Rating', exact: true }), '3');
+    await saved(customer, customer.getByRole('button', { name: 'Send satisfaction response', exact: true }));
     await customer.getByText('Thank you · 3/5', { exact: true }).waitFor();
     const invitations = (await database().query('SELECT * FROM satisfaction_invitations WHERE ticket_id=$1 ORDER BY cycle', [ticket])).rows;
     assert.equal(invitations.length, 2); assert.deepEqual(invitations[0], recorded); assert.equal(invitations[1].comment, '');

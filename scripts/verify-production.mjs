@@ -1,3 +1,4 @@
+import { choose, saved, unfold } from './page-actions.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync,spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -174,7 +175,7 @@ try {
     if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/actions/create-ticket')createRequests.push(request);
   };
   page.on('request',recordCreate);
-  await page.getByRole('link',{name:'New ticket'}).click();
+  await page.getByRole('button',{name:'New ticket'}).click();
   const subject=page.getByRole('textbox',{name:'Subject',exact:true});
   await subject.fill('Synthetic browser request');
   assert.equal(await subject.getAttribute('name'),'subject');
@@ -219,21 +220,17 @@ try {
     assert.equal((await post('create-ticket',{subject:'Revoked',body:'No access'},{cookie:`resolve_session=${sessionCookie.value}`})).status,401);
     await login('admin');await page.goto(ticketUrl);
     await page.getByRole('button',{name:'Edit details',exact:true}).click();
-    await page.locator('select[name="group_id"]').selectOption(fixture.groups.cedar);
-    await page.locator('select[name="assignee_id"]').selectOption(fixture.users.agent.id);
-    const [assignmentResponse]=await Promise.all([
-      page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/actions/assign'),
-      page.waitForNavigation({waitUntil:'domcontentloaded'}),
-      page.getByRole('button',{name:'Save details'}).click()
-    ]);
+    await choose(page.getByRole('dialog').getByRole('combobox',{name:'Group',exact:true}), fixture.groups.cedar);
+    await choose(page.getByRole('dialog').getByRole('combobox',{name:'Assigned to',exact:true}), fixture.users.agent.id);
+    const assignmentResponse=await saved(page,page.getByRole('button',{name:'Save details'}));
     assert.equal(assignmentResponse.status(),200);
     assert.equal(page.url(),ticketUrl);
     const assignedInput=new URLSearchParams(assignmentResponse.request().postData());
     assert.equal(assignedInput.get('group_id'),fixture.groups.cedar);
     assert.equal(assignedInput.get('assignee_id'),fixture.users.agent.id);
     await page.getByRole('button',{name:'Edit details',exact:true}).click();
-    assert.equal(await page.locator('select[name="group_id"]').inputValue(),fixture.groups.cedar);
-    assert.equal(await page.locator('select[name="assignee_id"]').inputValue(),fixture.users.agent.id);
+    assert.equal(await page.getByRole('dialog').getByRole('combobox',{name:'Group',exact:true}).inputValue(),fixture.groups.cedar);
+    assert.equal(await page.getByRole('dialog').getByRole('combobox',{name:'Assigned to',exact:true}).inputValue(),fixture.users.agent.id);
     const assignment=(await database().query('SELECT group_id,assignee_id FROM tickets WHERE id=$1',[new URL(ticketUrl).pathname.split('/').pop()])).rows[0];
     assert.deepEqual(assignment,{group_id:fixture.groups.cedar,assignee_id:fixture.users.agent.id});
     if(process.argv.includes('--ticket-assignment-only')) {
@@ -241,7 +238,7 @@ try {
       console.log('PASS: Save details returned success, completed navigation and persisted the selected group/assignee in the UI and database.');
     } else {
       await login('agent');await page.goto(ticketUrl);
-      await page.getByText('Add a private note',{exact:true}).click();
+      await unfold(page.getByText('Add a private note',{exact:true}));
       await page.getByLabel('Private note',{exact:true}).fill('SYNTHETIC-PRIVATE-STAFF-ONLY');
       await page.getByRole('button',{name:'Save private note'}).click();await page.locator('article.message').getByText('SYNTHETIC-PRIVATE-STAFF-ONLY',{exact:true}).waitFor();
       await page.getByLabel('Public reply').fill('Synthetic durable account draft');
@@ -255,7 +252,7 @@ try {
       await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:'test-results/ticket-mobile.png',fullPage:true});
       await page.goto(origin+'/');await page.locator('[data-queue="resolved"]').click();await page.waitForURL(/queue=resolved/);
       await page.getByRole('button',{name:'Filters',exact:true}).click();
-      await page.getByRole('combobox',{name:'Group queue',exact:true}).selectOption(fixture.groups.cedar);await page.waitForURL(/group=/);
+      await choose(page.getByRole('combobox',{name:'Group queue',exact:true}), fixture.groups.cedar);await page.waitForURL(/group=/);
       await page.keyboard.press('Escape');
       await page.setViewportSize({width:320,height:740});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.setViewportSize({width:390,height:844});

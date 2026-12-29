@@ -6,8 +6,11 @@ import { PendingLabel } from '@/components/house/motion';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/display';
 import { Field } from '@/components/ui/field';
-import { Checkbox, Select, Textarea } from '@/components/ui/input';
+import { Checkbox, Textarea } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { TabCount } from '@/components/ui/page-tabs';
+import { useSettle } from './settle.ts';
+import { say } from './toast';
 import { recoverComposer, type ComposerInput } from '../lib/composer-recovery.ts';
 import { browserComposerLogout, composerPredatesLogout, currentComposerRecovery, discardSignedOutComposerRecovery, readComposerLogouts, watchComposerLogout, type ComposerLogoutNotice } from '../lib/composer-logout.ts';
 
@@ -15,14 +18,20 @@ class RequestError extends Error {}
 type Draft = { body: string; version: number; base_version: number; mentions: string[] };
 type CannedReply = { id: string; title: string; body: string };
 
-export function TicketComposer({ ticketId, actorId, browser, logoutGeneration, openedAt, version, kind, draft, submissionId, canned = [], manageCanned = false, mentionChoices = [], recoveryOnly = false }: { ticketId: string; actorId: string; browser?: string; logoutGeneration: number; openedAt: number; version: number; kind: 'reply' | 'note'; draft?: Draft; submissionId: string; canned?: CannedReply[]; manageCanned?: boolean; mentionChoices?: { id: string; name: string }[]; recoveryOnly?: boolean }) {
+type Props = { ticketId: string; actorId: string; browser?: string; logoutGeneration: number; openedAt: number; version: number; kind: 'reply' | 'note'; draft?: Draft; submissionId: string; canned?: CannedReply[]; manageCanned?: boolean; mentionChoices?: { id: string; name: string }[]; recoveryOnly?: boolean };
+/** After a send the composer starts again with the version, draft and send key of the refreshed conversation. */
+export function TicketComposer(props: Props) {
+  const [round, setRound] = useState(0);
+  return <Composer key={round} {...props} again={() => setRound(value => value + 1)} />;
+}
+function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, version, kind, draft, submissionId, canned = [], manageCanned = false, mentionChoices = [], recoveryOnly = false, again }: Props & { again: () => void }) {
   const [body, setBody] = useState(draft?.body || ''), [mentions, setMentions] = useState<string[]>(draft?.mentions || []);
   const [pending, setPending] = useState(false), [notice, setNotice] = useState(''), [ready, setReady] = useState(false), [expired, setExpired] = useState(false);
   const [recoveryState, setRecoveryState] = useState({ mode: 'draft', baseVersion: draft?.base_version ?? version });
   const draftVersion = useRef(draft?.version ?? 0), baseVersion = useRef(draft?.base_version ?? version);
   const submission = useRef<ComposerInput | null>(null), saveAttempt = useRef<ComposerInput | null>(null), sendKey = useRef(submissionId);
   const locked = useRef(false);
-  const redirecting = useRef(false);
+  const redirecting = useRef(false), [, settle] = useSettle();
   const browserAtOpen = useRef(browser);
   const generationAtOpen = useRef(logoutGeneration);
   const openedAtRef = useRef(openedAt);
@@ -157,12 +166,19 @@ export function TicketComposer({ ticketId, actorId, browser, logoutGeneration, o
       if (send && submission.current) {
         const result = await request(kind, submission.current);
         try { window.sessionStorage.removeItem(storageKey); } catch {}
-        window.location.assign(result.redirect);
         redirecting.current = true;
+        settle(result.redirect, () => { say(kind === 'reply' ? 'Reply sent' : 'Note saved'); again(); });
       }
     } catch (error) { setNotice(error instanceof RequestError ? error.message : submission.current ? 'Send not confirmed. Retry with the original text to recover the result safely. Sign in again if your session expired; recovery stays in this browser tab across reloads.' : 'Could not reach Neander Customer Help Desk. Recovery stays in this browser tab. Retry saving before leaving.'); }
     finally { if (!redirecting.current) { locked.current = false; setPending(false); } }
   }
+  // While nothing is written, the conversation on screen is the one to answer.
+  const empty = !body && !mentions.length && recoveryState.mode === 'draft';
+  useEffect(() => {
+    if (!empty || locked.current || submission.current || saveAttempt.current || baseVersion.current === version) return;
+    baseVersion.current = version;
+    setRecoveryState({ mode: 'draft', baseVersion: version });
+  }, [empty, version]);
   function changeBody(value: string) { setBody(value); persist(value, mentions); }
   function changeMentions(value: string[]) { setMentions(value); persist(body, value); }
   function review() {
@@ -178,7 +194,7 @@ export function TicketComposer({ ticketId, actorId, browser, logoutGeneration, o
     {recoveryOnly && <Notice tone="warning">Recover an earlier unconfirmed send using its original key. This cannot add a new message to the merged conversation.</Notice>}
     <Field label={kind === 'reply' ? 'Public reply' : 'Private note'}><Textarea id={`composer-${ticketId}-${kind}`} name="body" rows={5} maxLength={20000} required readOnly={recoveryOnly} value={body} onChange={event => changeBody(event.target.value)} /></Field>
     {!recoveryOnly && (manageCanned || canned.length > 0) && <div className="flex flex-wrap items-center gap-2">
-      <label className="min-w-0 max-sm:w-full"><span className="sr-only">Insert a personal canned reply</span><Select className="sm:w-64" disabled={!canned.length} defaultValue="" onChange={event => { const reply = canned.find(item => item.id === event.target.value); if (reply) { const combined = [body, reply.body].filter(Boolean).join('\n\n'); if (combined.length > 20000) setNotice('This reply would exceed 20000 characters. Nothing was inserted; shorten your draft first.'); else changeBody(combined); } event.target.value = ''; }}>{canned.length ? <option value="">Choose saved text…</option> : <option value="">No personal canned replies yet</option>}{canned.map(reply => <option key={reply.id} value={reply.id}>{reply.title}</option>)}</Select></label>
+      <label className="min-w-0 max-sm:w-full"><span className="sr-only">Insert a personal canned reply</span><Select className="sm:w-64" disabled={!canned.length} value="" onValueChange={value => { const reply = canned.find(item => item.id === value); if (reply) { const combined = [body, reply.body].filter(Boolean).join('\n\n'); if (combined.length > 20000) setNotice('This reply would exceed 20000 characters. Nothing was inserted; shorten your draft first.'); else changeBody(combined); } }} options={[canned.length ? { value: '', label: 'Choose saved text…' } : { value: '', label: 'No personal canned replies yet' }, ...canned.map(reply => ({ value: reply.id, label: reply.title }))]} /></label>
       {manageCanned && <Button type="button" variant="ghost" aria-controls="personal-canned-replies" aria-label={canned.length ? 'Manage personal canned replies' : 'Create a personal canned reply'} onClick={() => { const manager = document.getElementById('personal-canned-replies'); if (manager instanceof HTMLDetailsElement) { manager.open = true; manager.querySelector<HTMLInputElement>('[data-new-reply] input[name="title"]')?.focus(); } }}>{canned.length ? 'Manage' : 'Create one'}</Button>}
       {mentionChoices.length > 0 && <Popover.Root>
         <Popover.Trigger asChild><Button type="button" variant="ghost"><AtSign aria-hidden="true" />Notify staff{mentions.length > 0 && <TabCount value={mentions.length} />}</Button></Popover.Trigger>
@@ -196,6 +212,6 @@ export function TicketComposer({ ticketId, actorId, browser, logoutGeneration, o
   </fieldset>
     <p role="status" aria-live="polite" className="empty:hidden">{notice}</p>
     {expired && <p><a data-text-link="" href={`/login?return_to=${encodeURIComponent(`/tickets/${ticketId}`)}`}>Sign in again and return to this conversation</a></p>}
-    <p className="text-xs text-muted-foreground">Unsent text stays in this browser tab. Save a draft to keep it in your account, and clear the tab before you leave a shared device.{recoveryState.mode === 'draft' && <> <button type="button" data-text-link="" disabled={pending || !ready} onClick={() => { try { window.sessionStorage.removeItem(storageKey); window.location.reload(); } catch { setNotice('Device recovery could not be cleared.'); } }}>Clear tab recovery and reload account draft</button></>}</p>
+    <p className="text-xs text-muted-foreground">Unsent text stays in this browser tab. Save a draft to keep it in your account, and clear the tab before you leave a shared device.{recoveryState.mode === 'draft' && <> <button type="button" data-text-link="" disabled={pending || !ready} onClick={() => { try { window.sessionStorage.removeItem(storageKey); setPending(true); settle(window.location.pathname + window.location.search, again); } catch { setNotice('Device recovery could not be cleared.'); } }}>Clear tab recovery and reload account draft</button></>}</p>
   </form>;
 }

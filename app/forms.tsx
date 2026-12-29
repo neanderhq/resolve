@@ -5,10 +5,12 @@ import { AuthMessage, PasswordField } from '@/components/house/auth';
 import { PendingLabel } from '@/components/house/motion';
 import { SecretInput } from '@/components/house/secret-input';
 import { Button, type ButtonProps } from '@/components/ui/button';
-import { WindowBody, WindowFooter } from '@/components/ui/dialog';
+import { WindowBody, WindowFooter, useWindow } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/display';
 import { Field } from '@/components/ui/field';
 import { cn } from '../lib/utils.ts';
+import { useSettle } from './settle.ts';
+import { say } from './toast';
 import { storedComposerBrowser } from '../lib/composer-logout.ts';
 
 const Pending = createContext(false);
@@ -19,9 +21,11 @@ export function SubmitButton({ children, pending = 'Saving…', ...props }: Omit
 }
 
 /** `layout` says where the form stands: on a page, in a window with its own footer, or on an account screen. */
-export function ActionForm({ operation, children, actions, layout = 'page', className, focusFeedback = false }: { operation: string; children?: ReactNode; actions?: ReactNode; layout?: 'page' | 'window' | 'account'; className?: string; focusFeedback?: boolean }) {
+export function ActionForm({ operation, children, actions, layout = 'page', className, focusFeedback = false, follow = false, onSaved }: { operation: string; children?: ReactNode; actions?: ReactNode; layout?: 'page' | 'window' | 'account'; className?: string; focusFeedback?: boolean; /** Go to the answered page even when it is this one without its filters. */ follow?: boolean; onSaved?: () => void }) {
   const [pending, setPending] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
-  const feedback = useRef<HTMLDivElement>(null);
+  const feedback = useRef<HTMLDivElement>(null), form = useRef<HTMLFormElement>(null), surrounding = useWindow();
+  // A saved form starts again from what is stored now: new values in an edit form, empty fields in a create form.
+  const [round, setRound] = useState(0), [, settle] = useSettle();
   useEffect(() => { if (focusFeedback && (error || message)) feedback.current?.focus(); }, [focusFeedback, error, message]);
   useEffect(() => {
     // The Back button can bring this page back exactly as it was left.
@@ -47,10 +51,15 @@ export function ActionForm({ operation, children, actions, layout = 'page', clas
       const result = await reply.json();
       if (!reply.ok) setError(result.error || 'Something went wrong. Please try again.');
       else if (result.redirect) {
-        const { pathname, search } = window.location;
-        // A save on a page with tabs comes back to the open tab.
-        window.location.assign(result.redirect === pathname && pathname.startsWith('/manage') ? pathname + search : result.redirect);
-        return; // Stay busy until the next page is here.
+        // Signing in changes who the whole app is for, so only that loads it again.
+        if (layout === 'account') { window.location.assign(result.redirect); return; }
+        const button = form.current?.contains(document.activeElement) || document.activeElement === document.body;
+        settle(result.redirect, () => {
+          setPending(false); setRound(value => value + 1); surrounding?.saved(layout === 'window'); onSaved?.();
+          say(/^(delete|deactivate)/.test(operation) ? 'Done' : 'Saved');
+          if (button && layout === 'page') requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('button:not([type=button])')?.focus({ preventScroll: true }));
+        }, follow);
+        return; // Stay busy until the new data is here.
       }
       else setMessage(result.message);
     } catch { setError('Could not reach Neander Customer Help Desk. Check your connection and try again.'); }
@@ -63,7 +72,7 @@ export function ActionForm({ operation, children, actions, layout = 'page', clas
     {message && (account ? <AuthMessage kind="notice">{message}</AuthMessage> : <Notice tone="success" role={focusFeedback ? 'status' : undefined}>{message}</Notice>)}
   </div>;
   return <Pending.Provider value={pending}>
-    <form method="post" onSubmit={submit} aria-busy={pending} data-auth-form={account ? '' : undefined} className={cn(layout === 'window' && 'flex min-h-0 flex-1 flex-col', layout === 'page' && 'grid gap-4', className)}>
+    <form ref={form} key={round} method="post" onSubmit={submit} aria-busy={pending} data-auth-form={account ? '' : undefined} className={cn(layout === 'window' && 'flex min-h-0 flex-1 flex-col', layout === 'page' && 'grid gap-4', className)}>
       <fieldset disabled={pending} className="contents">
         {layout === 'window' ? <><WindowBody>{children}{response}</WindowBody><WindowFooter>{actions}</WindowFooter></>
           : <>{children}{response}{account ? actions : actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}</>}

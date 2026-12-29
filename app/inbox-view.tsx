@@ -10,7 +10,8 @@ import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
 import { Empty, TableFrame } from '@/components/ui/display';
 import { Field, FieldRow } from '@/components/ui/field';
-import { Checkbox, Input, Select, Textarea } from '@/components/ui/input';
+import { Checkbox, Input, Textarea } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { TabCount, tabItem, tabMark, tabTrack } from '@/components/ui/page-tabs';
 import { inboxDefaults, inboxLink, type InboxFilters } from '../lib/inbox-link.ts';
 import type { Named, Ticket } from '../lib/resolve.ts';
@@ -27,7 +28,7 @@ type Props = {
   filters: InboxFilters; views: Named[]; openView: string; total: number; page: number; pages: number; pageSize: number;
 };
 
-export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups, assignees, filters, views, openView, total, page, pages, pageSize }: Props) {
+export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups, assignees, filters, views, openView, total, page, pages, pageSize, newTicket }: Props & { newTicket: ReactNode }) {
   const router = useRouter(), [waiting, start] = useTransition();
   const tabs = queues[staff ? 'staff' : 'customer'], tab = openView || filters.queue;
   const [shownTab, showTab] = useOptimistic(tab);
@@ -58,12 +59,11 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
   const chosen = tickets.filter(ticket => selected.includes(ticket.id)), selectable = tickets.filter(ticket => !ticket.merged_into);
   const tabLink = (key: string, label: string, href: string, count?: number) => <Link key={key} href={href} scroll={false} data-queue={key} className={tabItem} aria-current={shownTab === key ? 'page' : undefined}
     aria-label={count === undefined ? label : `${label}, ${count}`} onClick={event => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); go(href, key); }}>{label}{count !== undefined && <TabCount value={count} />}</Link>;
-  const filter = (key: keyof InboxFilters, label: string, any: string, options: [string, string][]) => <Field label={label}><Select value={filters[key]} onChange={event => change({ [key]: event.target.value })}>
-    <option value="">{any}</option>{options.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</Select></Field>;
+  const filter = (key: keyof InboxFilters, label: string, any: string, options: [string, string][]) => <Field label={label}><Select value={filters[key]} onValueChange={value => change({ [key]: value })} options={[{ value: '', label: any }, ...options.map(([value, name]) => ({ value: value, label: name }))]} /></Field>;
 
   return <>
     <div data-page-heading=""><div><WorkspaceTitle afterSetup={afterSetup}>Tickets</WorkspaceTitle>{!staff && <p>Your requests and the conversations shared with you.</p>}</div>
-      <div data-heading-actions=""><Button asChild><Link href="/tickets/new"><Plus aria-hidden="true" />New ticket</Link></Button></div></div>
+      <div data-heading-actions=""><Modal drawer at="ticket" look="default" label="New ticket" icon={<Plus aria-hidden="true" />} title="New ticket" description={staff ? 'Record a request for a customer.' : 'Tell us what happened. We answer in the same conversation.'}>{newTicket}</Modal></div></div>
 
     <div>
       <div className="mb-4 max-w-full overflow-x-auto [scrollbar-width:none]"><nav aria-label="Ticket queues" data-slide-track="" className={tabTrack}>
@@ -93,14 +93,14 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
             <p className="text-xs text-muted-foreground">Category, product and tags match exactly. Separate tags with commas; a ticket must have all of them.</p>
           </Popover.Content></Popover.Portal>
         </Popover.Root>
-        <label className="ms-auto max-sm:ms-0 max-sm:flex-1"><span className="sr-only">Sort by</span><Select name="sort" value={filters.sort} className="sm:w-44" onChange={event => change({ sort: event.target.value })}>{Object.entries(sorts).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</Select></label>
+        <label className="ms-auto max-sm:ms-0 max-sm:flex-1"><span className="sr-only">Sort by</span><Select name="sort" value={filters.sort} className="sm:w-44" onValueChange={value => change({ sort: value })} options={[...Object.entries(sorts).map(([value, name]) => ({ value: value, label: name }))]} /></label>
         {!view && (narrowed || filters.sort !== inboxDefaults.sort) && <Modal label="Save view" icon={<Bookmark aria-hidden="true" />} className="max-md:h-11" title="Save view" description="Keep these filters and this order as a tab. Only you see it.">
           <ActionForm operation="save-view" layout="window" actions={<SubmitButton>Save view</SubmitButton>}>
             <input type="hidden" name="actor_id" value={actorId} />{Object.entries(filters).map(([key, value]) => <input key={key} type="hidden" name={key} value={value} />)}
             <Field label="View name" hint="A view you already have with this name is replaced."><Input name="name" required maxLength={80} placeholder="My follow-ups" /></Field>
           </ActionForm></Modal>}
         {view && <Modal label="Delete view" icon={<Trash2 aria-hidden="true" />} className="max-md:h-11" title={`Delete “${view.name}”?`} description="Only the saved view goes. Its tickets stay as they are.">
-          <ActionForm operation="delete-view" layout="window" actions={<SubmitButton variant="destructive" pending="Deleting…">Delete view</SubmitButton>}><input type="hidden" name="id" value={view.id} /></ActionForm></Modal>}
+          <ActionForm operation="delete-view" follow layout="window" actions={<SubmitButton variant="destructive" pending="Deleting…">Delete view</SubmitButton>}><input type="hidden" name="id" value={view.id} /></ActionForm></Modal>}
       </div>
       {chips.length > 0 && <div data-content-enter="" className="mb-3 flex flex-wrap items-center gap-2">
         {chips.map(([key, label]) => <button key={key} type="button" aria-label={`Remove filter ${label}`} onClick={() => change({ [key]: '' })} className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-muted ps-3 pe-2 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--foreground)_12%,transparent)]"><span className="truncate">{label}</span><X aria-hidden="true" className="size-3.5 shrink-0" /></button>)}
@@ -109,7 +109,7 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
 
       <div data-refreshing={waiting} aria-busy={waiting}><PanelEnter order={order}>
         <div className="mb-3 flex min-h-9 items-center justify-between gap-3 text-muted-foreground"><p role="status">{chosen.length ? `${chosen.length} selected` : `${total} ${total === 1 ? 'ticket' : 'tickets'}`}</p>
-          {chosen.length > 0 && <BulkUpdate actorId={actorId} chosen={chosen} assignees={assignees} />}</div>
+          {chosen.length > 0 && <BulkUpdate done={() => setSelected([])} actorId={actorId} chosen={chosen} assignees={assignees} />}</div>
         <TableFrame label="Tickets" after={!tickets.length && (narrowed
           ? <Empty icon={SearchX} title="No matching tickets" action={<Button type="button" variant="secondary" onClick={() => { setText(''); setSent(''); go(inboxLink(cleared), filters.queue); }}>Clear filters</Button>}>{filters.tags ? 'Tags must match exactly: “sample import” does not find “sample-import”. Check spaces and hyphens.' : 'Try another search or clear your filters.'}</Empty>
           : <Empty icon={Inbox} title="No tickets here">{filters.queue === 'open' ? 'New requests appear here.' : 'No ticket is in this list right now.'}</Empty>)}>
@@ -130,7 +130,7 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
           </tr>)}</tbody>
         </TableFrame>
         {total > 25 && <nav aria-label="Ticket pages" className="mt-4 flex flex-wrap items-center justify-between gap-3 text-muted-foreground">
-          <label className="flex items-center gap-2 whitespace-nowrap">Tickets per page<Select value={filters.page_size} className="w-20" onChange={event => change({ page_size: event.target.value })}>{['25', '50', '100'].map(size => <option key={size}>{size}</option>)}</Select></label>
+          <label className="flex items-center gap-2 whitespace-nowrap">Tickets per page<Select value={filters.page_size} className="w-20" onValueChange={value => change({ page_size: value })} options={[...['25', '50', '100'].map(size => ({ value: size, label: size }))]} /></label>
           <div className="flex items-center gap-2"><p aria-live="polite" className="me-2 whitespace-nowrap tabular-nums">{(page - 1) * pageSize + 1}–{Math.min(page * pageSize, total)} of {total}</p>
             <PageStep label="Previous" href={page > 1 ? inboxLink(filters, page - 1) : ''} go={go} /><PageStep label="Next" href={page < pages ? inboxLink(filters, page + 1) : ''} go={go} /></div>
         </nav>}
@@ -151,15 +151,15 @@ function TextFilter({ label, value, apply, maxLength = 80, placeholder }: { labe
   return <Field label={label}><Input key={value} defaultValue={value} maxLength={maxLength} placeholder={placeholder} onBlur={event => done(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') done(event.currentTarget.value); }} /></Field>;
 }
 
-function BulkUpdate({ actorId, chosen, assignees }: { actorId: string; chosen: Ticket[]; assignees: Named[] }) {
+function BulkUpdate({ done, actorId, chosen, assignees }: { done: () => void; actorId: string; chosen: Ticket[]; assignees: Named[] }) {
   const [field, setField] = useState('priority');
   return <Modal label={`Update selected tickets (${chosen.length})`} title="Update selected tickets" description="All of them change together, or none do.">
-    <ActionForm operation="bulk-update" layout="window" actions={<SubmitButton>{`Apply to ${chosen.length} tickets`}</SubmitButton>}>
+    <ActionForm operation="bulk-update" onSaved={done} layout="window" actions={<SubmitButton>{`Apply to ${chosen.length} tickets`}</SubmitButton>}>
       <input type="hidden" name="actor_id" value={actorId} /><input type="hidden" name="tickets" value={JSON.stringify(chosen.map(ticket => ({ id: ticket.id, version: ticket.version })))} />
-      <Field label="Change"><Select name="field" value={field} onChange={event => setField(event.target.value)}><option value="priority">Priority</option><option value="status">Status</option><option value="assignment">Assignment (keep each group)</option></Select></Field>
-      {field === 'priority' && <Field label="New priority"><Select name="priority">{priorities.map(priority => <option key={priority} value={priority}>{words(priority)}</option>)}</Select></Field>}
-      {field === 'status' && <><Field label="New status"><Select name="status">{ticketStatuses.map(status => <option key={status} value={status}>{words(status)}</option>)}</Select></Field><Field label="Resolution details (required when resolving)"><Textarea name="resolution_details" maxLength={4000} /></Field></>}
-      {field === 'assignment' && <Field label="Assign all to" hint="The person must belong to the group of every selected ticket."><Select name="assignee_id"><option value="">Unassigned</option>{assignees.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</Select></Field>}
-      <p className="text-xs text-muted-foreground">If a ticket changed since this page loaded, reload and check your selection.</p>
+      <Field label="Change"><Select name="field" value={field} onValueChange={value => setField(value)} options={[{ value: 'priority', label: 'Priority' }, { value: 'status', label: 'Status' }, { value: 'assignment', label: 'Assignment (keep each group)' }]} /></Field>
+      {field === 'priority' && <Field label="New priority"><Select name="priority" options={[...priorities.map(priority => ({ value: priority, label: words(priority) }))]} /></Field>}
+      {field === 'status' && <><Field label="New status"><Select name="status" options={[...ticketStatuses.map(status => ({ value: status, label: words(status) }))]} /></Field><Field label="Resolution details (required when resolving)"><Textarea name="resolution_details" maxLength={4000} /></Field></>}
+      {field === 'assignment' && <Field label="Assign all to" hint="The person must belong to the group of every selected ticket."><Select name="assignee_id" options={[{ value: '', label: 'Unassigned' }, ...assignees.map(person => ({ value: person.id, label: person.name }))]} /></Field>}
+      <p className="text-xs text-muted-foreground">If somebody changes one of these tickets first, nothing is saved and you can check your selection again.</p>
     </ActionForm></Modal>;
 }

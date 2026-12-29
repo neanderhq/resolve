@@ -2,7 +2,7 @@ import { MailCheck } from 'lucide-react';
 import { PageHeading } from '@/components/house/app-shell';
 import { InitialsAvatar } from '@/components/house/initials-avatar';
 import { Badge, Empty, Fold } from '@/components/ui/display';
-import { Select } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { admin } from '../../lib/auth.ts';
 import { transaction } from '../../lib/db.ts';
 import { authorized } from '../../lib/resolve.ts';
@@ -26,6 +26,6 @@ export default async function IntakePage() {
           <p className="text-muted-foreground">{item.reason}</p>
           <Fold inline title="Read the message"><p className="article-text">{item.body}</p></Fold>
           <ActionForm operation="review-mail" className="flex flex-wrap items-center gap-2" actions={<SubmitButton variant="secondary">Record review</SubmitButton>}><input type="hidden" name="id" value={item.id} />
-            <label className="w-full sm:w-72"><span className="sr-only">Review outcome</span><Select name="state"><option value="reviewed">Reviewed — no access granted</option><option value="dismissed">Dismissed</option></Select></label></ActionForm>
+            <label className="w-full sm:w-72"><span className="sr-only">Review outcome</span><Select name="state" options={[{ value: 'reviewed', label: 'Reviewed — no access granted' }, { value: 'dismissed', label: 'Dismissed' }]} /></label></ActionForm>
         </div></li>)}</ul>}</section></>;
 }

@@ -1,7 +1,8 @@
 import type { Article } from '../lib/knowledge.ts';
 import { articleStatuses, articleVisibilities } from '../lib/knowledge-rules.ts';
 import { Field, FieldRow } from '@/components/ui/field';
-import { Input, Select, Textarea } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { ActionForm, SubmitButton } from './forms';
 import { words } from './status';
 
@@ -11,10 +12,10 @@ export function KnowledgeEditor({ article, actorId, categories, owners, publish 
     {article && <><input type="hidden" name="id" value={article.id} /><input type="hidden" name="version" value={article.version} /></>}
     <Field label="Article title"><Input name="title" defaultValue={article?.title} required maxLength={200} /></Field>
     <FieldRow>
-      <Field label="Category"><Select name="category_id" defaultValue={article?.category_id} required><option value="">Choose a category</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</Select></Field>
-      <Field label="Owner"><Select name="owner_id" defaultValue={article?.owner_id || actorId} required><option value="">Choose active staff</option>{owners.map(owner => <option key={owner.id} value={owner.id}>{owner.name}</option>)}</Select></Field>
-      <Field label="Visibility"><Select name="visibility" defaultValue={article?.visibility || 'staff'}>{articleVisibilities.map(visibility => <option key={visibility} value={visibility}>{visibility === 'public' ? 'Public · anyone' : visibility === 'customer' ? 'Signed-in customers and staff' : 'Staff only'}</option>)}</Select></Field>
-      <Field label="Publication state"><Select name="status" defaultValue={article?.status || 'draft'}>{articleStatuses.map(status => <option key={status} value={status} disabled={!publish && ['published', 'archived'].includes(status)}>{words(status)}</option>)}</Select></Field>
+      <Field label="Category"><Select name="category_id" defaultValue={article?.category_id} required options={[{ value: '', label: 'Choose a category' }, ...categories.map(category => ({ value: category.id, label: category.name }))]} /></Field>
+      <Field label="Owner"><Select name="owner_id" defaultValue={article?.owner_id || actorId} required options={[{ value: '', label: 'Choose active staff' }, ...owners.map(owner => ({ value: owner.id, label: owner.name }))]} /></Field>
+      <Field label="Visibility"><Select name="visibility" defaultValue={article?.visibility || 'staff'} options={[...articleVisibilities.map(visibility => ({ value: visibility, label: visibility === 'public' ? 'Public · anyone' : visibility === 'customer' ? 'Signed-in customers and staff' : 'Staff only' }))]} /></Field>
+      <Field label="Publication state"><Select name="status" defaultValue={article?.status || 'draft'} options={[...articleStatuses.map(status => ({ value: status, label: words(status), disabled: !publish && ['published', 'archived'].includes(status) }))]} /></Field>
     </FieldRow>
     <Field label="Article text" hint={`Plain text only. Only published articles appear in the help centre.${publish ? '' : ' Managers and administrators publish and archive.'}`}><Textarea name="body" defaultValue={article?.body} required maxLength={20000} rows={14} /></Field>
   </ActionForm>;

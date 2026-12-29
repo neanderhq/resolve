@@ -1,6 +1,7 @@
 import { PageHeading } from '@/components/house/app-shell';
 import { Field } from '@/components/ui/field';
-import { Input, Select } from '@/components/ui/input';
+import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { serviceCheckManagement } from '../../../lib/resolve.ts';
 import { ActionForm, SubmitButton } from '../../forms';
 import { handlePageError, sessionToken } from '../../ui';
@@ -12,10 +13,7 @@ export default async function ServiceCheckSettings() {
     <section data-panel="" className="p-6 max-sm:p-4">
       <ActionForm operation="service-check-settings" actions={<SubmitButton>Save service check settings</SubmitButton>}>
         <Field label="Field label"><Input name="label" maxLength={80} defaultValue={settings?.label ?? 'Service check'} required /></Field>
-        <Field label="Specialist group" hint="Without a group, the check does not appear on tickets."><Select name="specialist_group_id" defaultValue={settings?.specialist_group_id ?? ''}>
-          <option value="">Disable service check</option>
-          {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
-        </Select></Field>
+        <Field label="Specialist group" hint="Without a group, the check does not appear on tickets."><Select name="specialist_group_id" defaultValue={settings?.specialist_group_id ?? ''} options={[{ value: '', label: 'Disable service check' }, ...groups.map(group => ({ value: group.id, label: group.name }))]} /></Field>
       </ActionForm>
     </section>
   </div>;

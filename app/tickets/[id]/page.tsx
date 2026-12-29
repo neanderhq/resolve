@@ -25,7 +25,8 @@ import { InitialsAvatar } from '@/components/house/initials-avatar';
 import { Modal } from '@/components/ui/dialog';
 import { Badge, Fold, Notice, Properties, SectionHeading } from '@/components/ui/display';
 import { Field } from '@/components/ui/field';
-import { Input, Select, Textarea } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 
 const managedReceiptLabel: Record<string, string> = {
   unconfirmed: 'Awaiting managed receipt',
@@ -82,12 +83,12 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
       <aside data-panel="" aria-label="Ticket details" className="min-w-0 divide-y divide-edge">
         {staff && writable && <TicketPresence ticketId={ticket.id} actorId={user.id} />}
         {staff && writable && <section className={section}><SectionHeading title="Status" />
-          <ActionForm operation="status" className="gap-3">{fields}<TicketState status={ticket.status} details={ticket.resolution_details} /></ActionForm></section>}
+          <ActionForm operation="status" className="gap-3">{fields}<TicketState key={ticket.version} status={ticket.status} details={ticket.resolution_details} /></ActionForm></section>}
         <section className={section}><SectionHeading title="Details">{people && writable && <Modal look="link" label="Edit" ariaLabel="Edit details" title="Edit details" description="An assignee must belong to the group. Save a new group before you choose its assignee.">
           <ActionForm operation="assign" layout="window" actions={<SubmitButton>Save details</SubmitButton>}>{fields}
-            <Field label="Group"><Select name="group_id" defaultValue={ticket.group_id || ''}>{user.role === 'admin' && <option value="">No group</option>}{people.groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</Select></Field>
-            <Field label="Assigned to"><Select name="assignee_id" defaultValue={ticket.assignee_id || ''}><option value="">Unassigned</option>{people.contacts.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</Select></Field>
-            <Field label="Priority"><Select name="priority" defaultValue={ticket.priority}>{['low', 'normal', 'high', 'urgent'].map(priority => <option key={priority} value={priority}>{words(priority)}</option>)}</Select></Field>
+            <Field label="Group"><Select name="group_id" defaultValue={ticket.group_id || ''} options={[...(user.role === 'admin' ? [{ value: '', label: 'No group' }] : []), ...people.groups.map(group => ({ value: group.id, label: group.name }))]} /></Field>
+            <Field label="Assigned to"><Select name="assignee_id" defaultValue={ticket.assignee_id || ''} options={[{ value: '', label: 'Unassigned' }, ...people.contacts.map(person => ({ value: person.id, label: person.name }))]} /></Field>
+            <Field label="Priority"><Select name="priority" defaultValue={ticket.priority} options={[...['low', 'normal', 'high', 'urgent'].map(priority => ({ value: priority, label: words(priority) }))]} /></Field>
           </ActionForm></Modal>}</SectionHeading>
           <Properties items={[['Priority', <Priority key="priority" priority={ticket.priority} />], ...(staff ? [['Group', ticket.group_name], ['Assignee', ticket.assignee && <span className="flex items-center gap-2"><InitialsAvatar id={ticket.assignee_id} name={ticket.assignee} size="tiny" />{ticket.assignee}</span>]] as [string, ReactNode][] : [])]} /></section>
         <section className={section}><SectionHeading title="Classification">{staff && writable && <Modal look="link" label="Edit" ariaLabel="Edit classification" title="Edit classification">
@@ -102,11 +103,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
             {fields}
             <input type="hidden" name="settings_revision" value={data.serviceCheck.revision} />
             <input type="hidden" name="submission_id" value={randomUUID()} />
-            <Field label="Record outcome" hint="The first Failed result sends this ticket to the specialist group and adds a private note."><Select name="outcome" defaultValue="" required>
-              <option value="" disabled>Choose an outcome</option>
-              <option value="passed">Passed</option>
-              <option value="failed">Failed</option>
-            </Select></Field>
+            <Field label="Record outcome" hint="The first Failed result sends this ticket to the specialist group and adds a private note."><Select name="outcome" defaultValue="" required options={[{ value: '', label: 'Choose an outcome' }, { value: 'passed', label: 'Passed' }, { value: 'failed', label: 'Failed' }]} /></Field>
           </ActionForm>}
         </section>}
         {staff && <section className={section} aria-labelledby="requester-history-heading">
@@ -120,8 +117,8 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
           <ul className="grid gap-2">{recipients.map(person => <li key={person.id} className="[overflow-wrap:anywhere]"><span className="text-muted-foreground">{person.kind}:</span> {person.name} ({person.email})</li>)}</ul>
           <p className="text-xs text-muted-foreground">A CC needs its own access to this ticket and an administrator’s approval. Removing a CC stops email, not the access.</p>
           {user.role === 'admin' && writable && <ActionForm operation="participant" className="gap-3" actions={<SubmitButton variant="secondary">Update CC</SubmitButton>}>{fields}
-            <Field label="CC contact"><Select name="user_id" required><option value="">Choose a granted contact or existing CC</option>{ccChoices.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</Select></Field>
-            <Field label="Action"><Select name="remove"><option value="no">Add explicitly granted contact</option><option value="yes">Remove CC</option></Select></Field></ActionForm>}
+            <Field label="CC contact"><Select name="user_id" required options={[{ value: '', label: 'Choose a granted contact or existing CC' }, ...ccChoices.map(person => ({ value: person.id, label: person.name }))]} /></Field>
+            <Field label="Action"><Select name="remove" options={[{ value: 'no', label: 'Add explicitly granted contact' }, { value: 'yes', label: 'Remove CC' }]} /></Field></ActionForm>}
           <div className="grid gap-1"><h3 className="font-medium">Email queue</h3>{deliveries.length === 0 ? <p className="text-muted-foreground">No queued mail.</p> : deliveries.map((delivery, index) => <p key={index}>{delivery.managed_status ? managedReceiptLabel[delivery.managed_status] : delivery.state === 'accepted' ? 'Provider accepted — inbox receipt unverified' : delivery.state}{delivery.error && `: ${delivery.error}`}</p>)}</div>
         </Fold>}
         {grants && writable && <TicketGrants session={session} ticketId={ticket.id} grants={grants} />}

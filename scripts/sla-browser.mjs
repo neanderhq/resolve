@@ -1,3 +1,4 @@
+import { choose, chosen, saved, unfold } from './page-actions.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -62,10 +63,8 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     return page;
   };
   const save = async (page, operation, button) => {
-    const [response] = await Promise.all([
-      page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/actions/' + operation),
-      page.waitForNavigation({ waitUntil: 'domcontentloaded' }), button.click()
-    ]);
+    const response = await saved(page, button);
+    assert.equal(new URL(response.request().url()).pathname.split('/')[3], operation === 'note' || operation === 'reply' ? 'save-draft' : operation);
     assert.equal(response.status(), 200);
   };
   try {
@@ -82,14 +81,14 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
       await admin.getByRole('button', { name: 'New policy', exact: true }).click();
       await newPolicy.getByLabel('Policy name', { exact: true }).fill(name);
       await newPolicy.getByLabel('Support tier', { exact: true }).fill(marker);
-      await newPolicy.getByRole('combobox', { name: 'Group', exact: true }).selectOption(scopedGroup);
+      await choose(newPolicy.getByRole('combobox', { name: 'Group', exact: true }), scopedGroup);
       await newPolicy.getByLabel('First human response (business minutes)', { exact: true }).fill('1');
       await newPolicy.getByLabel('Resolution (business minutes)', { exact: true }).fill('2');
       await newPolicy.getByLabel('IANA time zone', { exact: true }).fill('America/New_York');
       for (const day of ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']) await newPolicy.getByLabel(day + ' hours', { exact: true }).fill('00:00-24:00');
       await newPolicy.getByRole('textbox', { name: 'Holidays (one local YYYY-MM-DD date per line)', exact: true }).fill('2099-12-25');
-      await newPolicy.getByRole('combobox', { name: 'Route unassigned tickets to group (round robin)', exact: true }).selectOption(group);
-      await newPolicy.getByRole('combobox', { name: 'Escalation priority after breach', exact: true }).selectOption('urgent');
+      await choose(newPolicy.getByRole('combobox', { name: 'Route unassigned tickets to group (round robin)', exact: true }), group);
+      await choose(newPolicy.getByRole('combobox', { name: 'Escalation priority after breach', exact: true }), 'urgent');
       await newPolicy.getByLabel('Pending-customer follow-up delay (wall minutes)', { exact: true }).fill('1');
       await newPolicy.getByLabel('Resolved closure-review delay (wall minutes)', { exact: true }).fill('1');
     };
@@ -110,7 +109,7 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     assert.equal(stored.route_group_id, group); assert.equal(stored.escalation_priority, 'urgent');
     const create = async suffix => {
       await customer.goto(origin + '/');
-      await customer.getByRole('link', { name: 'New ticket', exact: true }).click();
+      await customer.getByRole('button', { name: 'New ticket', exact: true }).click();
       const subject = customer.getByRole('textbox', { name: 'Subject', exact: true });
       await subject.fill(marker + ' ' + suffix);
       await customer.getByLabel('Tell us more', { exact: true }).fill('Synthetic SLA browser request');
@@ -139,7 +138,7 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     await targets.getByText('Resolution breached at', { exact: false }).waitFor();
     await admin.getByRole('heading', { name: 'Automation activity', exact: true }).waitFor();
     await admin.getByText('SLA breach raised priority to urgent.', { exact: false }).waitFor();
-    await admin.getByText('Add a private note', { exact: true }).click();
+    await unfold(admin.getByText('Add a private note', { exact: true }));
     await admin.getByLabel('Private note', { exact: true }).fill(marker + ' private note');
     await save(admin, 'note', admin.getByRole('button', { name: 'Save private note', exact: true }));
     assert.equal((await database().query('SELECT state FROM ticket_sla WHERE ticket_id=$1', [id])).rows[0].state.responseAt, null);
@@ -150,7 +149,7 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     assert.ok(replied.responseAt);
     const setStatus = async status => {
       const form = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Update state', exact: true }) });
-      await form.getByRole('combobox', { name: 'Lifecycle state', exact: true }).selectOption(status);
+      await choose(form.getByRole('combobox', { name: 'Lifecycle state', exact: true }), status);
       if (status === 'resolved') await form.getByLabel('Resolution details', { exact: true }).fill('Synthetic SLA browser resolution.');
       await save(admin, 'status', form.getByRole('button', { name: 'Update state', exact: true }));
     };
@@ -179,13 +178,13 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     assert.deepEqual(relaxed.breaches, replied.breaches); assert.equal(relaxed.responseAt, replied.responseAt);
     const assignment = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Save details', exact: true }) });
     await admin.getByRole('button', { name: 'Edit details', exact: true }).click();
-    await assignment.getByRole('combobox', { name: 'Assigned to', exact: true }).selectOption('');
-    await assignment.getByRole('combobox', { name: 'Group', exact: true }).selectOption('');
-    await assignment.getByRole('combobox', { name: 'Priority', exact: true }).selectOption('low');
+    await choose(assignment.getByRole('combobox', { name: 'Assigned to', exact: true }), '');
+    await choose(assignment.getByRole('combobox', { name: 'Group', exact: true }), '');
+    await choose(assignment.getByRole('combobox', { name: 'Priority', exact: true }), 'low');
     await save(admin, 'assign', assignment.getByRole('button', { name: 'Save details', exact: true }));
     await admin.getByRole('button', { name: 'Edit details', exact: true }).click();
-    assert.equal(await assignment.getByRole('combobox', { name: 'Group', exact: true }).inputValue(), '');
-    assert.equal(await assignment.getByRole('combobox', { name: 'Priority', exact: true }).inputValue(), 'low');
+    assert.equal(await chosen(assignment.getByRole('combobox', { name: 'Group', exact: true })), '');
+    assert.equal(await chosen(assignment.getByRole('combobox', { name: 'Priority', exact: true })), 'low');
     const reassigned = (await database().query('SELECT state FROM ticket_sla WHERE ticket_id=$1', [id])).rows[0].state;
     assert.equal(reassigned.responseAt, replied.responseAt); assert.deepEqual(reassigned.breaches, replied.breaches);
     assert.ok(reassigned.resolutionElapsed >= reopened.resolutionElapsed);

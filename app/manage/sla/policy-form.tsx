@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
 import { Field, FieldRow } from '@/components/ui/field';
-import { Input, Select, Textarea } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { ActionForm, SubmitButton } from '../../forms';
 import { words } from '../../status';
 import type { PolicyRecord } from '../../../lib/sla.ts';
@@ -25,10 +26,10 @@ export function PolicyForm({ policy, groups }: { policy?: PolicyRecord; groups: 
     {policy && <><input type="hidden" name="id" value={policy.id} /><input type="hidden" name="version" value={policy.version} /></>}
     <Field label="Policy name"><Input name="name" defaultValue={policy?.name} maxLength={100} required /></Field>
     <FieldRow>
-      <Field label="Policy status"><Select name="enabled" defaultValue={policy?.enabled === false ? 'no' : 'yes'}><option value="yes">Enabled</option><option value="no">Disabled for new matches</option></Select></Field>
-      <Field label="Priority"><Select name="priority" defaultValue={policy?.priority ?? '*'}>{['*', 'low', 'normal', 'high', 'urgent'].map(priority => <option key={priority} value={priority}>{priority === '*' ? 'Any priority' : words(priority)}</option>)}</Select></Field>
+      <Field label="Policy status"><Select name="enabled" defaultValue={policy?.enabled === false ? 'no' : 'yes'} options={[{ value: 'yes', label: 'Enabled' }, { value: 'no', label: 'Disabled for new matches' }]} /></Field>
+      <Field label="Priority"><Select name="priority" defaultValue={policy?.priority ?? '*'} options={[...['*', 'low', 'normal', 'high', 'urgent'].map(priority => ({ value: priority, label: priority === '*' ? 'Any priority' : words(priority) }))]} /></Field>
       <Field label="Support tier"><Input name="tier" defaultValue={policy?.tier} maxLength={80} placeholder="Blank matches any tier" /></Field>
-      <Field label="Group"><Select name="group_id" defaultValue={policy?.group_id ?? ''}><option value="">Any group</option>{groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</Select></Field>
+      <Field label="Group"><Select name="group_id" defaultValue={policy?.group_id ?? ''} options={[{ value: '', label: 'Any group' }, ...groups.map(group => ({ value: group.id, label: group.name }))]} /></Field>
     </FieldRow>
     <FieldRow long>
       <Field label="First human response (business minutes)"><Input name="response_minutes" type="number" min={1} max={525600} defaultValue={policy?.response_minutes} required /></Field>
@@ -44,8 +45,8 @@ export function PolicyForm({ policy, groups }: { policy?: PolicyRecord; groups: 
     <h3 className={heading}>Automation</h3>
     <p className="text-xs text-muted-foreground">Off until you choose something, and it needs scheduled checks. Follow-ups and closure reminders go to staff only, never to customers.</p>
     <FieldRow long>
-      <Field label="Route unassigned tickets to group (round robin)"><Select name="route_group_id" defaultValue={policy?.route_group_id ?? ''}><option value="">No automatic routing</option>{groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</Select></Field>
-      <Field label="Escalation priority after breach"><Select name="escalation_priority" defaultValue={policy?.escalation_priority ?? ''}><option value="">No automatic escalation</option>{['low', 'normal', 'high', 'urgent'].map(priority => <option key={priority} value={priority}>{words(priority)}</option>)}</Select></Field>
+      <Field label="Route unassigned tickets to group (round robin)"><Select name="route_group_id" defaultValue={policy?.route_group_id ?? ''} options={[{ value: '', label: 'No automatic routing' }, ...groups.map(group => ({ value: group.id, label: group.name }))]} /></Field>
+      <Field label="Escalation priority after breach"><Select name="escalation_priority" defaultValue={policy?.escalation_priority ?? ''} options={[{ value: '', label: 'No automatic escalation' }, ...['low', 'normal', 'high', 'urgent'].map(priority => ({ value: priority, label: words(priority) }))]} /></Field>
       <Field label="Pending-customer follow-up delay (wall minutes)"><Input name="followup_minutes" type="number" min={1} max={525600} defaultValue={policy?.followup_minutes ?? ''} /></Field>
       <Field label="Resolved closure-review delay (wall minutes)"><Input name="closure_reminder_minutes" type="number" min={1} max={525600} defaultValue={policy?.closure_reminder_minutes ?? ''} /></Field>
     </FieldRow>

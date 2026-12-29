@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 const securityPolicy = "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
 const config: NextConfig = {
+  // Pages this tab already loaded show again at once; the frame checks them quietly (app/app-frame.tsx).
+  experimental: { staleTimes: { dynamic: 300, static: 300 } },
   output: "standalone", outputFileTracingRoot: process.cwd(),
   serverExternalPackages: ["@aws-sdk/client-scheduler"],
   // Worker imports run outside the Next bundle; include their parser assets.

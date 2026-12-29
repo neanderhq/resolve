@@ -12,10 +12,10 @@ export default async function SlaPolicies() {
   const { policies, groups } = await slaPolicyData(await sessionToken()).catch(handlePageError);
   const scope = (policy: (typeof policies)[number]) => [policy.priority === '*' ? 'Any priority' : words(policy.priority), policy.tier || 'any tier', groups.find(group => group.id === policy.group_id)?.name ?? 'any group'].join(' · ');
   return <><PageHeading title="SLA policies" description="How soon a person answers, and how soon a ticket is resolved.">
-    <Modal drawer look="default" label="New policy" icon={<Plus aria-hidden="true" />} title="New policy" description="It applies from now on and never changes earlier time."><PolicyForm groups={groups} /></Modal></PageHeading>
+    <Modal drawer at="policy" look="default" label="New policy" icon={<Plus aria-hidden="true" />} title="New policy" description="It applies from now on and never changes earlier time."><PolicyForm groups={groups} /></Modal></PageHeading>
     <TableFrame label="SLA policies" after={!policies.length && <Empty icon={Timer} title="No policies yet">Create the first one to start measuring response and resolution time.</Empty>}>
       <thead><tr><th>Policy</th><th className="text-end max-sm:hidden">First response</th><th className="text-end max-sm:hidden">Resolution</th><th className="max-md:hidden">Time zone</th><th>Status</th></tr></thead>
-      <tbody>{policies.map(policy => <tr key={policy.id} data-row=""><td><Modal drawer look="row" label={policy.name} title={policy.name} description="Changes apply from now on."><PolicyForm policy={policy} groups={groups} /></Modal><p className="text-xs text-muted-foreground">{scope(policy)}</p></td>
+      <tbody>{policies.map(policy => <tr key={policy.id} data-row=""><td><Modal drawer at={policy.id} look="row" label={policy.name} title={policy.name} description="Changes apply from now on."><PolicyForm policy={policy} groups={groups} /></Modal><p className="text-xs text-muted-foreground">{scope(policy)}</p></td>
         <td className="text-end whitespace-nowrap tabular-nums max-sm:hidden">{policy.response_minutes} min</td><td className="text-end whitespace-nowrap tabular-nums max-sm:hidden">{policy.resolution_minutes} min</td><td className="max-md:hidden">{policy.timezone}</td><td><Badge tone={policy.enabled ? 'success' : 'neutral'}>{policy.enabled ? 'Enabled' : 'Disabled'}</Badge></td></tr>)}</tbody>
     </TableFrame>
     <section data-panel="" className="mt-4 divide-y divide-edge">

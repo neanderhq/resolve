@@ -1,23 +1,49 @@
 "use client"
 
-import { createContext, useContext, useState, type ReactNode } from "react"
-import { Dialog } from "radix-ui"
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import { useSearchParams } from "next/navigation"
+import { AlertDialog, Dialog } from "radix-ui"
 import { X } from "lucide-react"
 import { cn } from "../../lib/utils"
 import { Button, type ButtonProps } from "./button"
 
-const InWindow = createContext(false)
-/** Forms ask this to put their buttons in the window's own footer. */
-export const useInWindow = () => useContext(InWindow)
+const OpenWindow = createContext<{ saved: (close: boolean) => void } | null>(null)
+/** A form tells the window around it that everything typed so far is saved. */
+export const useWindow = () => useContext(OpenWindow)
 
-/** A button and the window it opens. `drawer` is for a long form: it floats at the right. */
-export function Modal({ label, ariaLabel, icon, look = "secondary", size, title, description, drawer = false, className, disabled, children }: {
+/** A button and the window it opens. `drawer` floats at the right, for creating and for short records.
+ *  `at` gives the window its own address, so a link or a reload opens it again and Back closes it. */
+export function Modal({ label, ariaLabel, icon, look = "secondary", size, title, description, drawer = false, at, className, disabled, children }: {
   label: ReactNode; ariaLabel?: string; icon?: ReactNode; look?: ButtonProps["variant"] | "row" | "link"; size?: ButtonProps["size"]
-  title: string; description?: ReactNode; drawer?: boolean; className?: string; disabled?: boolean; children: ReactNode
+  title: string; description?: ReactNode; drawer?: boolean; at?: string; className?: string; disabled?: boolean; children: ReactNode
 }) {
-  const [open, setOpen] = useState(false)
+  const search = useSearchParams(), [local, setLocal] = useState(false), [asking, setAsking] = useState(false)
+  const addressed = at !== undefined && search.get("open") === at, open = at === undefined ? local : addressed || asking
+  const typed = useRef(false), pushed = useRef(false)
+  const address = () => { const url = new URL(window.location.href); url.searchParams.set("open", at!); return url }
+  function show() {
+    typed.current = false
+    if (at === undefined) return setLocal(true)
+    pushed.current = true
+    window.history.pushState(null, "", address())
+  }
+  function close() {
+    typed.current = false; setAsking(false)
+    if (at === undefined) return setLocal(false)
+    if (!addressed) return
+    if (pushed.current) { pushed.current = false; return window.history.back() }
+    const url = new URL(window.location.href); url.searchParams.delete("open"); window.history.replaceState(null, "", url)
+  }
+  const leave = () => { if (typed.current) setAsking(true); else close() }
+  // The Back button closes the window too, and asks the same question first.
+  const was = useRef(addressed)
+  useEffect(() => {
+    if (was.current && !addressed && typed.current) { pushed.current = true; window.history.pushState(null, "", address()); setAsking(true) }
+    was.current = addressed
+  })
+  const enter = () => { typed.current = true }
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
+    <Dialog.Root open={open} onOpenChange={next => { if (next) show(); else leave() }}>
       <Dialog.Trigger asChild>
         {look === "row" ? <button type="button" data-row-link="" aria-label={ariaLabel} className={className}>{label}</button>
           : look === "link" ? <button type="button" data-text-link="" aria-label={ariaLabel} disabled={disabled} className={cn("relative text-sm max-md:before:absolute max-md:before:-inset-3", className)}>{label}</button>
@@ -26,12 +52,12 @@ export function Modal({ label, ariaLabel, icon, look = "secondary", size, title,
       <Dialog.Portal>
         <Dialog.Overlay data-motion="overlay" className="fixed inset-0 z-50 bg-black/50" />
         <Dialog.Content data-slot="dialog-content" data-drawer={drawer ? "" : undefined} data-motion={drawer ? "drawer" : "dialog"} {...(description ? {} : { "aria-describedby": undefined })}
-          style={drawer ? { maxWidth: 600 } : undefined}
+          style={drawer ? { maxWidth: 600 } : undefined} onInput={enter}
           onOpenAutoFocus={event => {
             // Start in the first field. Without one, the window itself takes the keyboard.
             const content = event.currentTarget as HTMLElement
             event.preventDefault()
-            ;(content.querySelector<HTMLElement>("[data-window-body] :is(input:not([type=hidden], [type=password], [type=checkbox], [type=file]), select, textarea)") ?? content).focus()
+            ;(content.querySelector<HTMLElement>("[data-window-body] :is(input:not([type=hidden], [type=password], [type=checkbox], [type=file]), [data-slot=select-trigger], textarea)") ?? content).focus()
           }}
           className="fixed inset-0 z-50 m-auto flex h-fit max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg flex-col overflow-hidden border border-edge bg-popover text-popover-foreground shadow-xl outline-none">
           <header className="flex shrink-0 items-start gap-4 border-b border-edge py-4 ps-6 pe-4">
@@ -41,7 +67,20 @@ export function Modal({ label, ariaLabel, icon, look = "secondary", size, title,
             </div>
             <Dialog.Close asChild><Button type="button" variant="ghost" size="icon" aria-label="Close" className="-my-1.5"><X aria-hidden="true" /></Button></Dialog.Close>
           </header>
-          <InWindow.Provider value>{children}</InWindow.Provider>
+          <OpenWindow.Provider value={{ saved: done => { typed.current = false; if (done) close() } }}>{children}</OpenWindow.Provider>
+          <AlertDialog.Root open={asking} onOpenChange={setAsking}>
+            <AlertDialog.Portal>
+              <AlertDialog.Overlay data-motion="overlay" className="fixed inset-0 z-[60] bg-black/50" />
+              <AlertDialog.Content data-slot="dialog-content" data-motion="dialog" className="fixed inset-0 z-[60] m-auto grid h-fit w-[calc(100%-2rem)] max-w-sm gap-2 border border-edge bg-popover p-6 text-popover-foreground shadow-xl outline-none">
+                <AlertDialog.Title className="text-base leading-6 font-semibold">Leave without saving?</AlertDialog.Title>
+                <AlertDialog.Description className="text-sm text-muted-foreground">What you entered here is not saved yet.</AlertDialog.Description>
+                <div className="mt-4 flex justify-end gap-2">
+                  <AlertDialog.Cancel asChild><Button type="button" variant="secondary">Keep editing</Button></AlertDialog.Cancel>
+                  <Button type="button" variant="destructive" onClick={close}>Leave</Button>
+                </div>
+              </AlertDialog.Content>
+            </AlertDialog.Portal>
+          </AlertDialog.Root>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

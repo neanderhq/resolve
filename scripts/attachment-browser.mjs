@@ -1,3 +1,4 @@
+import { unfold } from './page-actions.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { attachmentFixtures } from '../tests/attachment-fixtures.mjs';
@@ -65,7 +66,7 @@ export async function browserAttachments({ browser, fixture, origin }) {
     }
     assert.equal((await database().query('SELECT count(*)::int count FROM attachments WHERE ticket_id=$1', [ticket])).rows[0].count, 4);
     await admin.goto(ticketUrl);
-    await admin.getByText('Add a private note', { exact: true }).click();
+    await unfold(admin.getByText('Add a private note', { exact: true }));
     await admin.getByLabel('Private note', { exact: true }).fill('Private attachment browser');
     await admin.getByRole('button', { name: 'Save private note', exact: true }).click();
     await admin.locator('article.message').getByText('Private attachment browser', { exact: true }).waitFor();

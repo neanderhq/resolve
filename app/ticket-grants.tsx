@@ -1,7 +1,7 @@
 import { InitialsAvatar } from '@/components/house/initials-avatar';
 import { Fold } from '@/components/ui/display';
 import { Field } from '@/components/ui/field';
-import { Select } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { directory, type Named } from '../lib/resolve.ts';
 import { ActionForm, SubmitButton } from './forms';
 
@@ -18,7 +18,7 @@ export async function TicketGrants({ session, ticketId, grants }: { session: str
           {person && <InitialsAvatar id={target.id} name={target.name} size="tiny" />}<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{target.name}</span></ActionForm>)}
         <ActionForm operation="ticket-grant" className="gap-3" actions={<SubmitButton variant="secondary">{person ? 'Grant person access' : 'Grant organization access'}</SubmitButton>}>
           <input type="hidden" name="ticket_id" value={ticketId} /><input type="hidden" name="kind" value={kind} />
-          <Field label={person ? 'Grant person' : 'Grant organization'}><Select name="target_id" required><option value="">{person ? 'Choose a person' : 'Choose an organization'}</option>{(person ? contacts.filter(contact => contact.active) : organizations).map(target => <option key={target.id} value={target.id}>{target.name}</option>)}</Select></Field></ActionForm></div>;
+          <Field label={person ? 'Grant person' : 'Grant organization'}><Select name="target_id" required options={[{ value: '', label: person ? 'Choose a person' : 'Choose an organization' }, ...(person ? contacts.filter(contact => contact.active) : organizations).map(target => ({ value: target.id, label: target.name }))]} /></Field></ActionForm></div>;
     })}
   </Fold>;
 }

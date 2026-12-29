@@ -7,10 +7,6 @@ const line = "h-9 max-md:h-11"
 export function Input({ className, type, ...props }: ComponentProps<"input">) {
   return <input type={type} data-slot="input" className={cn(control, line, type === "file" && "px-1 py-1 text-muted-foreground file:me-3 file:h-full file:cursor-pointer file:rounded-md file:bg-secondary file:px-3 file:text-sm file:font-medium file:text-secondary-foreground", className)} {...props} />
 }
-/** The browser's own list, with the shared field look. */
-export function Select({ className, ...props }: ComponentProps<"select">) {
-  return <select data-slot="select-trigger" className={cn(control, line, "cursor-pointer", className)} {...props} />
-}
 export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
   return <textarea data-slot="textarea" className={cn(control, "block min-h-20 resize-y py-2 leading-5", className)} {...props} />
 }

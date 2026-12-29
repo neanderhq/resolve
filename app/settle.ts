@@ -1,0 +1,15 @@
+'use client';
+import { useEffect, useRef, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+
+/** After a save: brings in the new data, or the next page, without loading the app again. `then` runs once it is on screen. */
+export function useSettle() {
+  const router = useRouter(), [settling, start] = useTransition(), after = useRef<(() => void) | null>(null);
+  useEffect(() => { if (!settling && after.current) { const then = after.current; after.current = null; then(); } }, [settling]);
+  function settle(href: string, then: () => void, follow = false) {
+    const next = new URL(href, window.location.href), stays = next.pathname === window.location.pathname && !follow && (!next.search || next.search === window.location.search);
+    after.current = then;
+    start(() => { if (!stays) router.push(href); router.refresh(); });
+  }
+  return [settling, settle] as const;
+}
