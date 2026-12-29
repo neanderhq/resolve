@@ -1,6 +1,11 @@
 import Link from 'next/link';
-import { Brand } from '../ui';
+import { AuthFrame } from '@/components/house/auth';
 
 export default function HelpLandingPage() {
-  return <main className="simple-auth"><Brand /><section className="panel"><h1>Find your help centre</h1><p>Use the help link shared by your support team, or enter their workspace below. Public articles do not require an account.</p><form action="/help/open" method="get"><label>Business workspace<input name="workspace" required pattern="[a-z0-9][a-z0-9-]{1,62}" maxLength={63} /></label><button className="primary">Open help centre</button></form><Link href="/login">Sign in for customer articles</Link></section></main>;
+  return <AuthFrame title="Find your help centre" description="Enter the workspace of your support team. Public articles need no account." footer={<Link href="/login">Sign in for customer articles</Link>}>
+    <form action="/help/open" method="get" data-auth-form="">
+      <div data-auth-field=""><label htmlFor="workspace">Business workspace</label><input id="workspace" name="workspace" required pattern="[a-z0-9][a-z0-9\-]{1,62}" maxLength={63} placeholder="e.g. acme-support" autoCapitalize="none" spellCheck={false} /></div>
+      <button data-action="primary">Open help centre</button>
+    </form>
+  </AuthFrame>;
 }

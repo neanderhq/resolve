@@ -75,7 +75,7 @@ async function main(){
   for(const [index,file]of attachmentFixtures.entries()){const response=await customer.get('/api/files/'+seedId('attachment:'+index));assert.equal(response.status(),200);assert.deepEqual(await response.body(),file.content);assert.ok(response.headers()['content-disposition'].startsWith('attachment;'));assert.equal((await other.get('/api/files/'+seedId('attachment:'+index))).status(),404);}
   browser=await chromium.launch();const context=await browser.newContext({viewport:{width:1500,height:1000},ignoreHTTPSErrors:true,storageState:await admin.storageState()});const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await openTemplateView(page, origin, templateInbox);
-  await page.getByRole('button', {name: /Account menu for Avery Chen$/}).click();
+  await page.locator('[data-app-sidebar]').getByRole('button', {name: /Avery Chen/}).click();
   const account = page.getByRole('menu');
   await account.getByText('Avery Chen', {exact:true}).waitFor();
   await page.keyboard.press('Escape');

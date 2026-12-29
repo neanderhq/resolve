@@ -39,8 +39,12 @@ export async function browserKnowledge({ browser, fixture, origin }) {
   try {
     await login(admin, 'admin'); await login(customer, 'customer'); await login(foreign, 'otherAdmin'); await login(colleague, 'colleague');
     await admin.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Knowledge base', exact: false }).click();
+    await admin.getByRole('tab', { name: /^Categories/ }).click();
+    await admin.getByRole('button', { name: 'Add category', exact: true }).click();
     await admin.getByRole('textbox', { name: 'Category name', exact: true }).fill(marker);
-    await Promise.all([admin.waitForNavigation({ waitUntil: 'load' }), admin.getByRole('button', { name: 'Add category', exact: true }).click()]);
+    await Promise.all([admin.waitForNavigation({ waitUntil: 'load' }), admin.getByRole('dialog').getByRole('button', { name: 'Add category', exact: true }).click()]);
+    await admin.getByRole('tab', { name: /^Articles/ }).click();
+    await admin.getByRole('button', { name: 'New article', exact: true }).click();
     await admin.getByRole('textbox', { name: 'Article title', exact: true }).fill(marker + ' original');
     await admin.getByRole('combobox', { name: 'Category', exact: true }).selectOption({ label: marker });
     await admin.getByRole('combobox', { name: 'Owner', exact: true }).selectOption(fixture.users.agent.id);

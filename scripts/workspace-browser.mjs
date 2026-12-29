@@ -16,7 +16,7 @@ export async function browserWorkspace({ browser, fixture, origin }) {
   }
   async function filter(extra = {}) {
     await page.goto(origin + '/?' + new URLSearchParams({ queue: 'all', category: marker, ...extra }));
-    await page.getByRole('heading', { name: 'Conversations', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Tickets', exact: true }).waitFor();
   }
   async function create(channel) {
     await page.goto(origin + '/tickets/new');
@@ -35,32 +35,40 @@ export async function browserWorkspace({ browser, fixture, origin }) {
   try {
     await login('admin');
     const phone = await create('phone'), walkUp = await create('walk_up');
+    await page.getByRole('button', { name: 'Edit classification', exact: true }).click();
     await page.getByLabel('Product', { exact: true }).fill('Desktop');
     await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.getByRole('button', { name: 'Save classification', exact: true }).click()]);
+    await page.getByRole('button', { name: 'Edit classification', exact: true }).click();
     assert.equal(await page.getByLabel('Product', { exact: true }).inputValue(), 'Desktop');
     await filter();
     assert.equal(await page.locator('.ticket-row').count(), 2);
+    await page.getByRole('button', { name: 'Filters', exact: true }).click();
     await page.getByLabel('Product', { exact: true }).fill('Portal');
+    await page.getByLabel('Product', { exact: true }).press('Enter');
+    await page.waitForURL(/product=Portal/);
     await page.getByLabel('Tags', { exact: true }).fill('setup, review');
+    await page.getByLabel('Tags', { exact: true }).press('Enter');
+    await page.waitForURL(/tags=/);
     await page.getByRole('combobox', { name: 'Intake channel', exact: true }).selectOption('phone');
-    await page.getByRole('combobox', { name: 'Sort by', exact: true }).selectOption('priority_desc');
-    await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
     await page.waitForURL(/channel=phone/);
+    await page.keyboard.press('Escape');
+    await page.getByRole('combobox', { name: 'Sort by', exact: true }).selectOption('priority_desc');
+    await page.waitForURL(/sort=priority_desc/);
+    await page.getByRole('button', { name: 'Remove filter Channel: Phone', exact: true }).waitFor();
     assert.equal(await page.locator('.ticket-row').count(), 1);
     assert.ok((await page.locator('.ticket-row').getAttribute('href')).endsWith(phone));
-    await page.getByText('My saved views (0)', { exact: true }).click();
-    await page.getByLabel('Save current filters and sorting as', { exact: true }).fill(marker);
     await page.getByRole('button', { name: 'Save view', exact: true }).click();
+    await page.getByLabel('View name', { exact: true }).fill(marker);
+    await page.getByRole('dialog').getByRole('button', { name: 'Save view', exact: true }).click();
     await page.waitForURL(/\?view=/);
     const savedUrl = page.url();
     assert.equal(await page.locator('.ticket-row').count(), 1);
     await page.goto(origin + '/');
-    await page.getByText('My saved views (1)', { exact: true }).click();
-    await page.getByRole('link', { name: marker + ' ↗', exact: true }).click();
+    await page.getByRole('link', { name: marker, exact: true }).click();
     await page.waitForURL(savedUrl);
     await filter();
     await page.getByRole('checkbox', { name: 'Select all tickets on this page', exact: true }).check();
-    await page.getByText('Update selected tickets (2)', { exact: true }).click();
+    await page.getByRole('button', { name: 'Update selected tickets (2)', exact: true }).click();
     await page.getByRole('combobox', { name: 'New priority', exact: true }).selectOption('urgent');
     await page.getByRole('button', { name: 'Apply to 2 tickets', exact: true }).click();
     await page.waitForURL(origin + '/');
@@ -71,12 +79,12 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     await filter({ sort: 'created_asc' });
     assert.equal(await page.locator('.ticket-row').count(), 25);
     const firstPage = await page.locator('.ticket-row').evaluateAll(elements => elements.map(element => element.getAttribute('href')));
-    await page.getByRole('link', { name: 'Next →', exact: true }).click();
+    await page.getByRole('link', { name: 'Next', exact: true }).click();
     await page.waitForURL(/page=2/);
     assert.equal(await page.locator('.ticket-row').count(), 3);
     const secondPage = await page.locator('.ticket-row').evaluateAll(elements => elements.map(element => element.getAttribute('href')));
     assert.ok(secondPage.every(href => !firstPage.includes(href)));
-    await page.getByRole('link', { name: '← Previous', exact: true }).click();
+    await page.getByRole('link', { name: 'Previous', exact: true }).click();
     await page.waitForURL(/page=1/);
     assert.deepEqual(await page.locator('.ticket-row').evaluateAll(elements => elements.map(element => element.getAttribute('href'))), firstPage);
     await login('manager');

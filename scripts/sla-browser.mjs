@@ -75,10 +75,11 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     for (const member of [fixture.users.agent.id, fixture.users.manager.id, extraAgent, inactive]) await database().query('INSERT INTO group_members(tenant_id,group_id,user_id) VALUES($1,$2,$3)', [tenant, group, member]);
     const admin = await login('admin'), customer = await login('customer'), foreign = await login('otherAdmin');
     await admin.goto(origin + '/manage');
-    await admin.getByRole('link', { name: 'SLA policies & scheduled checks', exact: true }).click();
+    await admin.getByRole('link', { name: 'SLA policies', exact: true }).click();
     await admin.getByRole('heading', { name: 'SLA policies', exact: true }).waitFor();
     const newPolicy = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Create SLA policy', exact: true }) });
     const configure = async (name, scopedGroup = '') => {
+      await admin.getByRole('button', { name: 'New policy', exact: true }).click();
       await newPolicy.getByLabel('Policy name', { exact: true }).fill(name);
       await newPolicy.getByLabel('Support tier', { exact: true }).fill(marker);
       await newPolicy.getByRole('combobox', { name: 'Group', exact: true }).selectOption(scopedGroup);
@@ -109,14 +110,15 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     assert.equal(stored.route_group_id, group); assert.equal(stored.escalation_priority, 'urgent');
     const create = async suffix => {
       await customer.goto(origin + '/');
-      await customer.getByRole('link', { name: '＋ New ticket', exact: true }).click();
+      await customer.getByRole('link', { name: 'New ticket', exact: true }).click();
       const subject = customer.getByRole('textbox', { name: 'Subject', exact: true });
       await subject.fill(marker + ' ' + suffix);
       await customer.getByLabel('Tell us more', { exact: true }).fill('Synthetic SLA browser request');
       assert.equal(await subject.inputValue(), marker + ' ' + suffix);
-      await save(customer, 'create-ticket', customer.getByRole('button', { name: 'Create ticket ↗', exact: true }));
+      await save(customer, 'create-ticket', customer.getByRole('button', { name: 'Create ticket', exact: true }));
       const id = new URL(customer.url()).pathname.split('/').pop();
       await admin.goto(origin + '/tickets/' + id);
+      await admin.getByRole('button', { name: 'Edit support tier', exact: true }).click();
       await admin.getByLabel('Tier', { exact: true }).fill(marker);
       await save(admin, 'sla-tier', admin.getByRole('button', { name: 'Save support tier', exact: true }));
       await admin.getByRole('region', { name: 'Service targets' }).getByText(marker + ' · America/New_York', { exact: true }).waitFor();
@@ -142,8 +144,8 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     await save(admin, 'note', admin.getByRole('button', { name: 'Save private note', exact: true }));
     assert.equal((await database().query('SELECT state FROM ticket_sla WHERE ticket_id=$1', [id])).rows[0].state.responseAt, null);
     await admin.getByLabel('Public reply', { exact: true }).fill(marker + ' human reply');
-    await save(admin, 'reply', admin.getByRole('button', { name: 'Send public reply ↗', exact: true }));
-    await targets.getByText('First replied:', { exact: false }).waitFor();
+    await save(admin, 'reply', admin.getByRole('button', { name: 'Send public reply', exact: true }));
+    await targets.getByText('First replied', { exact: false }).waitFor();
     const replied = (await database().query('SELECT state FROM ticket_sla WHERE ticket_id=$1', [id])).rows[0].state;
     assert.ok(replied.responseAt);
     const setStatus = async status => {
@@ -158,15 +160,15 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     await admin.reload();
     assert.equal((await database().query('SELECT state FROM ticket_sla WHERE ticket_id=$1', [id])).rows[0].state.resolutionElapsed, paused.resolutionElapsed);
     await customer.goto(ticketUrl); await customer.getByLabel('Public reply', { exact: true }).fill(marker + ' customer resumes');
-    await save(customer, 'reply', customer.getByRole('button', { name: 'Send public reply ↗', exact: true }));
+    await save(customer, 'reply', customer.getByRole('button', { name: 'Send public reply', exact: true }));
     await admin.goto(ticketUrl); await targets.getByText('Running in business hours', { exact: true }).waitFor();
     await setStatus('resolved'); await targets.getByText('Stopped — completed or merged', { exact: true }).waitFor();
     await setStatus('open');
     const reopened = (await database().query('SELECT state FROM ticket_sla WHERE ticket_id=$1', [id])).rows[0].state;
     assert.equal(reopened.responseAt, replied.responseAt); assert.ok(reopened.resolutionElapsed >= replied.resolutionElapsed); assert.deepEqual(reopened.breaches, replied.breaches);
     await admin.goto(origin + '/manage/sla');
-    const summary = admin.getByText(groupedName + ' · enabled', { exact: true }); await summary.click();
-    const existing = summary.locator('..').locator('form');
+    await admin.getByRole('button', { name: groupedName, exact: true }).click();
+    const existing = admin.getByRole('dialog', { name: groupedName, exact: true }).locator('form');
     assert.equal(await existing.getByLabel('Sunday hours', { exact: true }).inputValue(), '00:00-24:00');
     assert.equal(await existing.getByRole('textbox', { name: 'Holidays (one local YYYY-MM-DD date per line)', exact: true }).inputValue(), '2099-12-25');
     await existing.getByLabel('First human response (business minutes)', { exact: true }).fill('60');
@@ -176,10 +178,12 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     const relaxed = (await database().query('SELECT state FROM ticket_sla WHERE ticket_id=$1', [id])).rows[0].state;
     assert.deepEqual(relaxed.breaches, replied.breaches); assert.equal(relaxed.responseAt, replied.responseAt);
     const assignment = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Save details', exact: true }) });
+    await admin.getByRole('button', { name: 'Edit details', exact: true }).click();
     await assignment.getByRole('combobox', { name: 'Assigned to', exact: true }).selectOption('');
     await assignment.getByRole('combobox', { name: 'Group', exact: true }).selectOption('');
     await assignment.getByRole('combobox', { name: 'Priority', exact: true }).selectOption('low');
     await save(admin, 'assign', assignment.getByRole('button', { name: 'Save details', exact: true }));
+    await admin.getByRole('button', { name: 'Edit details', exact: true }).click();
     assert.equal(await assignment.getByRole('combobox', { name: 'Group', exact: true }).inputValue(), '');
     assert.equal(await assignment.getByRole('combobox', { name: 'Priority', exact: true }).inputValue(), 'low');
     const reassigned = (await database().query('SELECT state FROM ticket_sla WHERE ticket_id=$1', [id])).rows[0].state;

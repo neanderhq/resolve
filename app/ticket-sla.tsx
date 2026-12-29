@@ -1,20 +1,34 @@
+import type { ReactNode } from 'react';
 import Link from 'next/link';
+import { Notice, Properties, SectionHeading } from '@/components/ui/display';
 import type { ticketData } from '../lib/resolve.ts';
+import { DateLabel } from './ui';
 
-export function TicketSla({ state, admin }: { state: Awaited<ReturnType<typeof ticketData>>['sla']; admin: boolean }) {
-  return <section className="panel" aria-label="Service targets"><h2>Service targets</h2>
-    {state?.asOf && <p>Calculated at <time dateTime={state.asOf}>{state.asOf}</time>.</p>}
-    {!state ? <p>Service targets are still being calculated.</p> : state.policy ? <>
-      <p>{state.policy.name && `${state.policy.name} · `}{state.policy.timezone}</p>
-      <p>{state.paused ? 'Paused — waiting for customer' : state.completed ? 'Stopped — completed or merged' : 'Running in business hours'}</p>
-      <p>First human response: {(state.responseElapsed / 60000).toFixed(1)} / {state.policy.response_minutes} business minutes</p>
-      {state.responseAt ? <p>First replied: <time dateTime={state.responseAt}>{state.responseAt}</time></p> : state.responseDue && <p>Response due: <time dateTime={state.responseDue}>{state.responseDue}</time></p>}
-      <p>Resolution: {(state.resolutionElapsed / 60000).toFixed(1)} / {state.policy.resolution_minutes} business minutes</p>
-      {state.resolutionDue && <p>Resolution due: <time dateTime={state.resolutionDue}>{state.resolutionDue}</time></p>}
-      {!state.paused && !state.completed && (!state.resolutionDue || (!state.responseAt && !state.responseDue)) && <p className="notice">A deadline is beyond the ten-year forecast. Elapsed time and breaches still track.</p>}
-      {state.breaches.length ? state.breaches.map(breach => <p className="notice error" key={breach.metric}>{breach.metric === 'response' ? 'Response' : 'Resolution'} breached at <time dateTime={breach.breached_at}>{breach.breached_at}</time>. This record is permanent.</p>) : <p>No recorded breaches.</p>}
-    </> : <p>No matching SLA policy yet.</p>}
-    <p className="muted">Auto-receipts and private notes never count as a response. Times shown in UTC; business hours use the policy time zone.{state && !state.asOf && ' Refresh to update elapsed time.'}</p>
-    {admin && <Link href="/manage/sla">Manage SLA policies</Link>}
+const minutes = (milliseconds: number) => (milliseconds / 60000).toFixed(1);
+function Target({ name, elapsed, limit, breached }: { name: string; elapsed: number; limit: number; breached: boolean }) {
+  return <div className="grid gap-1.5"><p>{`${name}: ${minutes(elapsed)} / ${limit} business minutes`}</p>
+    <div aria-hidden="true" data-progress-track="" className="h-1.5 overflow-hidden rounded-full bg-muted"><div data-progress-fill={breached ? 'critical' : 'neutral'} className="h-full rounded-full" style={{ width: `${Math.min(100, elapsed / 60000 / limit * 100)}%` }} /></div></div>;
+}
+
+export function TicketSla({ state, admin, tier, tierName }: { state: Awaited<ReturnType<typeof ticketData>>['sla']; admin: boolean; tier: ReactNode; tierName?: string }) {
+  const breached = (metric: string) => Boolean(state?.breaches.some(breach => breach.metric === metric));
+  const dates: [string, ReactNode][] = [];
+  if (tierName !== undefined) dates.push(['Support tier', <span key="tier" className="flex justify-between gap-3">{tierName || <span className="text-muted-foreground">Not set</span>}{tier}</span>]);
+  if (state?.policy) {
+    if (state.responseAt) dates.push(['First replied', <DateLabel key="replied" date={new Date(state.responseAt)} />]);
+    else if (state.responseDue) dates.push(['Response due', <DateLabel key="response" date={new Date(state.responseDue)} />]);
+    if (state.resolutionDue) dates.push(['Resolution due', <DateLabel key="resolution" date={new Date(state.resolutionDue)} />]);
+  }
+  return <section className="grid gap-3 px-6 py-5" aria-label="Service targets"><SectionHeading title="Service targets">{admin && <Link data-text-link="" href="/manage/sla">Policies</Link>}</SectionHeading>
+    {!state ? <p className="text-muted-foreground">Service targets are still being calculated.</p> : state.policy ? <>
+      <div><p>{state.policy.name && `${state.policy.name} · `}{state.policy.timezone}</p>
+        <p className="text-xs text-muted-foreground">{state.paused ? 'Paused — waiting for customer' : state.completed ? 'Stopped — completed or merged' : 'Running in business hours'}</p></div>
+      <Target name="First human response" elapsed={state.responseElapsed} limit={state.policy.response_minutes} breached={breached('response')} />
+      <Target name="Resolution" elapsed={state.resolutionElapsed} limit={state.policy.resolution_minutes} breached={breached('resolution')} />
+      {!state.paused && !state.completed && (!state.resolutionDue || (!state.responseAt && !state.responseDue)) && <Notice>A deadline is beyond the ten-year forecast. Elapsed time and breaches still track.</Notice>}
+      {state.breaches.map(breach => <Notice tone="critical" key={breach.metric}>{breach.metric === 'response' ? 'Response' : 'Resolution'} breached at <DateLabel date={new Date(breach.breached_at)} />.</Notice>)}
+    </> : <p className="text-muted-foreground">No matching SLA policy yet.</p>}
+    {dates.length > 0 && <Properties items={dates} />}
+    <p className="text-xs text-muted-foreground">{state?.asOf ? <>Calculated <DateLabel date={new Date(state.asOf)} />. </> : state && 'Refresh to update elapsed time. '}Automatic receipts and private notes never count as a response.</p>
   </section>;
 }

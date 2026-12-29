@@ -2,12 +2,37 @@ import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import "./globals.css";
-import "./style.css";
-import "./family-controls.css";
 import type { ReactNode } from "react";
 import project from '../project.json';
+import { themeScript } from '@/components/house/theme';
+import { transaction } from '../lib/db.ts';
+import { authorized } from '../lib/resolve.ts';
+import { AppFrame } from './app-frame';
 import { ComposerRecoveryCleanup } from './composer-recovery-cleanup';
-export const metadata = { title: project.name };
-export default function Layout({ children }: { children: ReactNode }) {
-  return <html lang="en"><body><ComposerRecoveryCleanup />{children}</body></html>;
+import { sessionToken } from './ui';
+
+export const metadata = {
+  title: project.name,
+  icons: {
+    icon: [{ url: '/icons/icon.svg', type: 'image/svg+xml', sizes: 'any' }, ...[16, 32, 48].map(size => ({ url: `/icons/icon-${size}.png`, type: 'image/png', sizes: `${size}x${size}` }))],
+    apple: [{ url: '/icons/icon-180.png', type: 'image/png', sizes: '180x180' }],
+  },
+};
+
+// The frame around the pages only needs the person's name and role. Every page still checks access itself.
+async function signedIn() {
+  const session = await sessionToken();
+  if (!session) return null;
+  return transaction(client => authorized(client, session)).then(
+    ({ id, name, email, role, business_name, slug }) => ({ id, name, email, role, business: business_name, slug }),
+    () => null,
+  );
+}
+
+export default async function Layout({ children }: { children: ReactNode }) {
+  const user = await signedIn();
+  return <html lang="en" suppressHydrationWarning>
+    <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
+    <body><ComposerRecoveryCleanup /><AppFrame user={user}>{children}</AppFrame></body>
+  </html>;
 }

@@ -1,0 +1,57 @@
+/* Layout that only this app needs. The look itself lives in components/house. */
+
+/* A row whose first link or button opens the record: the whole row answers. */
+tr[data-row] { position: relative; }
+@media (hover: hover) { tr[data-row]:hover { background: var(--sidebar); } }
+[data-row-link] { text-align: start; font-weight: 500; }
+[data-row-link]::after { content: ""; position: absolute; inset: 0; }
+tr[data-row] :is(input, [data-above-row]) { position: relative; z-index: 1; }
+
+[data-text-link] { font-weight: 500; color: #2563eb; }
+.dark [data-text-link] { color: #60a5fa; }
+:is([data-text-link], [data-row-link]):hover { text-decoration: underline; text-underline-offset: 3px; }
+:is([data-panel], [data-page-heading]) p { overflow-wrap: anywhere; }
+
+/* Text people wrote keeps its line breaks. */
+.article-text, article.message > .message-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; }
+
+/* Extra parts of a page open in place and close again. */
+details[data-fold] > summary { display: flex; align-items: center; gap: 8px; list-style: none; border-radius: 8px; font-size: 14px; line-height: 20px; font-weight: 500; }
+details[data-fold] > summary::-webkit-details-marker { display: none; }
+details[data-fold] > summary > [data-chevron] { width: 16px; height: 16px; flex: none; margin-inline-start: auto; color: var(--muted-foreground); }
+details[data-fold][open] > summary > [data-chevron] { transform: rotate(180deg); }
+details[data-fold="inline"] > summary { width: fit-content; color: var(--muted-foreground); }
+details[data-fold="inline"] > summary:hover { color: var(--foreground); }
+details[data-fold] > summary:focus-visible { outline: 2px solid transparent; box-shadow: inset 0 -2px currentColor; }
+
+/* A link to a message keeps it clear of the header. */
+article.message { scroll-margin-top: 72px; }
+article.message.private-note { background: #fffaeb; }
+.dark article.message.private-note { background: #211b0d; }
+article.message:target { box-shadow: inset 2px 0 var(--primary); }
+
+/* The old list stays readable while the next one loads. A quick answer never dims it. */
+[data-refreshing="true"] { opacity: .55; }
+
+@media (prefers-reduced-motion: no-preference) {
+  details[data-fold] { interpolate-size: allow-keywords; }
+  details[data-fold] > summary > [data-chevron] { transition: transform 200ms ease-in-out; }
+  details[data-fold]::details-content { height: 0; overflow: clip; transition: height 200ms ease-in-out, content-visibility 200ms allow-discrete; }
+  /* Opening shows the content at once, so a field inside can take the keyboard right away. */
+  details[data-fold][open]::details-content { height: auto; transition: height 200ms ease-in-out; }
+  [data-refreshing] { transition: opacity 160ms ease-out; }
+  [data-refreshing="true"] { transition-delay: 180ms; }
+  tr[data-row] { transition: background 120ms ease-out; }
+}
+
+/* The account screens use the app's own font, and an empty bar stays visible on a dark card. */
+body [data-auth-page] { font-family: var(--font-body); }
+html.dark [data-progress-track] { background: #383838; }
+
+/* The next page is on its way. A quick answer changes nothing; after a moment the skeleton takes the old page's place. */
+[data-page-stack] { display: grid; grid-template-columns: minmax(0, 1fr); }
+[data-page-stack] > * { grid-area: 1 / 1; min-width: 0; }
+[data-leaving="true"] > :first-child { animation: app-leave 1ms linear 250ms both; }
+[data-page-stack] > [data-page-loader] { animation: app-arrive 160ms ease-out 250ms both; }
+@keyframes app-leave { from { visibility: visible; } to { visibility: hidden; } }
+@keyframes app-arrive { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }

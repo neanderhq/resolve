@@ -1,3 +1,11 @@
-import { ActionForm } from '../forms';
+import { ActionForm, SubmitButton } from '../forms';
 import { AuthFrame } from '../ui';
-export default function Recover() { return <AuthFrame title="A fresh start." description="We’ll email a single-use link to reset your Neander Customer Help Desk password."><ActionForm operation="recover"><label>Business workspace<input name="workspace" autoComplete="organization" maxLength={63} required /></label><label>Email address<input name="email" type="email" autoComplete="email" maxLength={254} required /></label><button className="primary">Send recovery link ↗</button></ActionForm></AuthFrame>; }
+
+export default function Recover() {
+  return <AuthFrame title="Reset your password" description="We’ll email you a link that works once.">
+    <ActionForm operation="recover" layout="account" actions={<SubmitButton pending="Sending…">Send recovery link</SubmitButton>}>
+      <div data-auth-field=""><label htmlFor="workspace">Business workspace</label><input id="workspace" name="workspace" autoComplete="organization" placeholder="e.g. acme-support" maxLength={63} autoCapitalize="none" spellCheck={false} required /></div>
+      <div data-auth-field=""><label htmlFor="email">Email address</label><input id="email" name="email" type="email" autoComplete="email" maxLength={254} required /></div>
+    </ActionForm>
+  </AuthFrame>;
+}

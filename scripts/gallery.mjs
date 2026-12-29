@@ -139,7 +139,7 @@ async function renderGallery(origin, directory) {
         await page.getByRole('status').filter({ hasText: 'No other agents currently viewing.' }).waitFor();
       }
       if (view.file === 'reports.png') {
-        const snapshot = page.locator('.page-heading time');
+        const snapshot = page.locator('[data-page-heading] time');
         assert.equal(await snapshot.getAttribute('datetime'), fixedTime, 'The report uses the fixture database clock');
       }
       await screenshot(view.file);

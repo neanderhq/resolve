@@ -1,5 +1,13 @@
 'use client';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Popover } from 'radix-ui';
+import { AtSign } from 'lucide-react';
+import { PendingLabel } from '@/components/house/motion';
+import { Button } from '@/components/ui/button';
+import { Notice } from '@/components/ui/display';
+import { Field } from '@/components/ui/field';
+import { Checkbox, Select, Textarea } from '@/components/ui/input';
+import { TabCount } from '@/components/ui/page-tabs';
 import { recoverComposer, type ComposerInput } from '../lib/composer-recovery.ts';
 import { browserComposerLogout, composerPredatesLogout, currentComposerRecovery, discardSignedOutComposerRecovery, readComposerLogouts, watchComposerLogout, type ComposerLogoutNotice } from '../lib/composer-logout.ts';
 
@@ -165,19 +173,29 @@ export function TicketComposer({ ticketId, actorId, browser, logoutGeneration, o
   function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); void save(true); }
   if (cleared) return null;
   if (recoveryOnly && (!ready || recoveryState.mode !== 'sending')) return null;
-  return <form onSubmit={submit} aria-busy={pending}><fieldset disabled={pending || !ready}>
-    {recoveryOnly && <p className="notice">Recover an earlier unconfirmed send using its original key. This cannot add a new message to the merged conversation.</p>}
-    {!recoveryOnly && (manageCanned || canned.length > 0) && <>
-      <label>Insert a personal canned reply<select disabled={!canned.length} defaultValue="" onChange={event => { const reply = canned.find(item => item.id === event.target.value); if (reply) { const combined = [body, reply.body].filter(Boolean).join('\n\n'); if (combined.length > 20000) setNotice('This reply would exceed 20000 characters. Nothing was inserted; shorten your draft first.'); else changeBody(combined); } event.target.value = ''; }}><option value="">{canned.length ? 'Choose saved text…' : 'No personal canned replies yet'}</option>{canned.map(reply => <option key={reply.id} value={reply.id}>{reply.title}</option>)}</select></label>
-      {manageCanned && <button type="button" className="text-button" aria-controls="personal-canned-replies" onClick={() => { const manager = document.getElementById('personal-canned-replies'); if (manager instanceof HTMLDetailsElement) { manager.open = true; manager.querySelector<HTMLInputElement>('input[name="title"]')?.focus(); } }}>{canned.length ? 'Manage personal canned replies' : 'Create a personal canned reply'}</button>}
-    </>}
-    <label>{kind === 'reply' ? 'Public reply' : 'Private note'}<textarea id={`composer-${ticketId}-${kind}`} name="body" rows={5} maxLength={20000} required readOnly={recoveryOnly} value={body} onChange={event => changeBody(event.target.value)} /></label>
-    {mentionChoices.length > 0 && <label>Notify staff privately (up to 20)<select multiple value={mentions} onChange={event => changeMentions(Array.from(event.target.selectedOptions, option => option.value))}>{mentionChoices.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>}
-    {mentions.some(id => !mentionChoices.some(person => person.id === id)) && <p className="notice">A recovered mention is no longer available. Review your staff selection before sending.</p>}
-    <button className="primary">{recoveryOnly ? 'Recover previous send result' : kind === 'reply' ? 'Send public reply ↗' : 'Save private note'}</button>{!recoveryOnly && <button type="button" className="secondary" onClick={() => void save(false)}>{kind === 'reply' ? 'Save public draft' : 'Save private draft'}</button>}
-    {recoveryState.mode === 'sending' && <button type="button" className="secondary" onClick={() => { if (!submission.current) return; const originalMentions = JSON.parse(submission.current.mentions ?? '[]'); setBody(submission.current.body); setMentions(originalMentions); persist(submission.current.body, originalMentions); }}>Restore original unconfirmed send</button>}
-    {recoveryState.mode === 'draft' && recoveryState.baseVersion !== version && <button type="button" className="secondary" onClick={review}>I reviewed the current conversation — use this version</button>}
-  </fieldset><p className="muted">Unsent text and original send keys recover in this browser tab across reloads and re-login. Save a draft for durable account storage. Staff notifications never appear in customer replies or email. On shared devices, clear recovery before leaving.</p>
-    {recoveryState.mode === 'draft' && <button type="button" className="text-button" disabled={pending || !ready} onClick={() => { try { window.sessionStorage.removeItem(storageKey); window.location.reload(); } catch { setNotice('Device recovery could not be cleared.'); } }}>Clear tab recovery and reload account draft</button>}
-    {expired && <p><a href={`/login?return_to=${encodeURIComponent(`/tickets/${ticketId}`)}`}>Sign in again and return to this conversation</a></p>}<p role="status" aria-live="polite">{notice}</p></form>;
+  const label = recoveryOnly ? 'Recover previous send result' : kind === 'reply' ? 'Send public reply' : 'Save private note';
+  return <form onSubmit={submit} aria-busy={pending} className="grid gap-4"><fieldset disabled={pending || !ready} className="contents">
+    {recoveryOnly && <Notice tone="warning">Recover an earlier unconfirmed send using its original key. This cannot add a new message to the merged conversation.</Notice>}
+    <Field label={kind === 'reply' ? 'Public reply' : 'Private note'}><Textarea id={`composer-${ticketId}-${kind}`} name="body" rows={5} maxLength={20000} required readOnly={recoveryOnly} value={body} onChange={event => changeBody(event.target.value)} /></Field>
+    {!recoveryOnly && (manageCanned || canned.length > 0) && <div className="flex flex-wrap items-center gap-2">
+      <label className="min-w-0 max-sm:w-full"><span className="sr-only">Insert a personal canned reply</span><Select className="sm:w-64" disabled={!canned.length} defaultValue="" onChange={event => { const reply = canned.find(item => item.id === event.target.value); if (reply) { const combined = [body, reply.body].filter(Boolean).join('\n\n'); if (combined.length > 20000) setNotice('This reply would exceed 20000 characters. Nothing was inserted; shorten your draft first.'); else changeBody(combined); } event.target.value = ''; }}>{canned.length ? <option value="">Choose saved text…</option> : <option value="">No personal canned replies yet</option>}{canned.map(reply => <option key={reply.id} value={reply.id}>{reply.title}</option>)}</Select></label>
+      {manageCanned && <Button type="button" variant="ghost" aria-controls="personal-canned-replies" aria-label={canned.length ? 'Manage personal canned replies' : 'Create a personal canned reply'} onClick={() => { const manager = document.getElementById('personal-canned-replies'); if (manager instanceof HTMLDetailsElement) { manager.open = true; manager.querySelector<HTMLInputElement>('[data-new-reply] input[name="title"]')?.focus(); } }}>{canned.length ? 'Manage' : 'Create one'}</Button>}
+      {mentionChoices.length > 0 && <Popover.Root>
+        <Popover.Trigger asChild><Button type="button" variant="ghost"><AtSign aria-hidden="true" />Notify staff{mentions.length > 0 && <TabCount value={mentions.length} />}</Button></Popover.Trigger>
+        <Popover.Portal><Popover.Content data-motion="popup" align="start" sideOffset={6} collisionPadding={12} aria-label="Notify staff privately" className="z-40 max-h-(--radix-popover-content-available-height) w-72 origin-(--radix-popover-content-transform-origin) overflow-y-auto rounded-xl border border-edge bg-popover p-1.5 text-popover-foreground shadow-lg outline-none">
+          <p className="px-2.5 py-1.5 text-xs text-muted-foreground">They get a private mention, up to 20 people.</p>
+          {mentionChoices.map(person => <label key={person.id} className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors hover:bg-accent max-md:min-h-11"><Checkbox checked={mentions.includes(person.id)} disabled={!mentions.includes(person.id) && mentions.length >= 20} onChange={event => changeMentions(event.target.checked ? [...mentions, person.id] : mentions.filter(id => id !== person.id))} />{person.name}</label>)}
+        </Popover.Content></Popover.Portal>
+      </Popover.Root>}
+    </div>}
+    {mentions.length > 0 && <p className="text-xs text-muted-foreground">Notifies {mentions.map(id => mentionChoices.find(person => person.id === id)?.name ?? 'someone no longer available').join(', ')}.</p>}
+    {mentions.some(id => !mentionChoices.some(person => person.id === id)) && <Notice tone="warning">A recovered mention is no longer available. Review your staff selection before sending. <button type="button" data-text-link="" onClick={() => changeMentions(mentions.filter(id => mentionChoices.some(person => person.id === id)))}>Remove it</button></Notice>}
+    {recoveryState.mode === 'draft' && recoveryState.baseVersion !== version && <Notice tone="warning">This conversation changed since you started writing. <button type="button" data-text-link="" onClick={review}>I reviewed the current conversation — use this version</button></Notice>}
+    <div className="flex flex-wrap items-center gap-2"><Button aria-busy={pending}><PendingLabel busy={pending} label={label} pending="Saving…" /></Button>{!recoveryOnly && <Button type="button" variant="secondary" aria-label={kind === 'reply' ? 'Save public draft' : 'Save private draft'} onClick={() => void save(false)}>Save draft</Button>}
+      {recoveryState.mode === 'sending' && <Button type="button" variant="secondary" onClick={() => { if (!submission.current) return; const originalMentions = JSON.parse(submission.current.mentions ?? '[]'); setBody(submission.current.body); setMentions(originalMentions); persist(submission.current.body, originalMentions); }}>Restore original unconfirmed send</Button>}</div>
+  </fieldset>
+    <p role="status" aria-live="polite" className="empty:hidden">{notice}</p>
+    {expired && <p><a data-text-link="" href={`/login?return_to=${encodeURIComponent(`/tickets/${ticketId}`)}`}>Sign in again and return to this conversation</a></p>}
+    <p className="text-xs text-muted-foreground">Unsent text stays in this browser tab. Save a draft to keep it in your account, and clear the tab before you leave a shared device.{recoveryState.mode === 'draft' && <> <button type="button" data-text-link="" disabled={pending || !ready} onClick={() => { try { window.sessionStorage.removeItem(storageKey); window.location.reload(); } catch { setNotice('Device recovery could not be cleared.'); } }}>Clear tab recovery and reload account draft</button></>}</p>
+  </form>;
 }

@@ -120,7 +120,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     const editor = page.getByRole('textbox', { name: kind === 'note' ? 'Private note' : 'Public reply', exact: true });
     await editor.and(page.locator(':enabled')).waitFor();
     assert.equal(await editor.inputValue(), '');
-    assert.deepEqual(await editor.locator('xpath=ancestor::form').getByRole('listbox').evaluateAll(elements => elements.flatMap(element => Array.from(element.selectedOptions, option => option.value))), []);
+    assert.equal(await editor.locator('xpath=ancestor::form').getByText(/^Notifies /).count(), 0);
     assert.equal((await drafts(ticketId, kind)).rowCount, 0);
     assert.equal(await page.evaluate(key => sessionStorage.getItem(key), recoveryKey(ticketId, kind)), null);
   }
@@ -144,7 +144,9 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     const noteForm = page.locator('form').filter({ has: page.getByRole('textbox', { name: 'Private note', exact: true }) });
     const editor = noteForm.getByRole('textbox', { name: 'Private note', exact: true });
     await noteForm.getByRole('combobox', { name: 'Insert a personal canned reply', exact: true }).selectOption({ label: marker });
-    await noteForm.getByRole('listbox', { name: 'Notify staff privately (up to 20)', exact: true }).selectOption(fixture.users.manager.id);
+    await noteForm.getByRole('button', { name: 'Notify staff', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Notify staff privately', exact: true }).getByRole('checkbox', { name: fixture.users.manager.name, exact: true }).check();
+    await page.keyboard.press('Escape');
     assert.equal(await editor.inputValue(), privateText);
     await page.reload();
     await page.getByText('Add a private note', { exact: true }).click();
@@ -276,7 +278,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await page.getByRole('button', { name: 'Save public draft', exact: true }).click();
     await publicEditor.locator('xpath=ancestor::form').getByRole('status').filter({ hasText: 'Draft saved to your account.' }).waitFor();
     assert.equal((await drafts(primaryId, 'reply')).rows[0].body, publicBody);
-    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.getByRole('button', { name: 'Send public reply ↗', exact: true }).click()]);
+    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.getByRole('button', { name: 'Send public reply', exact: true }).click()]);
     await cleanComposer(primaryId, 'reply');
     await page.goto(origin + source);
     await page.goto(origin + primary);
@@ -327,17 +329,16 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       const legacySignOut = await legacyContext.newPage(), dormant = await legacyContext.newPage();
       await legacyContext.route('**/api/composer-logout', route => route.fulfill({ status: 409, json: {} }));
       await legacySignOut.goto(origin + '/');
-      await legacySignOut.getByRole('button', { name: /Account menu/ }).waitFor();
+      await legacySignOut.getByRole('button', { name: 'Sign out', exact: true }).waitFor();
       await dormant.goto(origin + '/login');
       await dormant.evaluate(entries => {
         for (const [key, record] of entries) sessionStorage.setItem(key, JSON.stringify(record));
       }, [[draftKey, draftRecord], [sendKey, pendingRecord], [unrelatedKey, draftRecord]]);
       await dormant.goto('about:blank');
       await database().query("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token_hash=$1", [digest(legacySession)]);
-      await legacySignOut.getByRole('button', { name: /Account menu/ }).click();
       const [logoutResponse] = await Promise.all([
         legacySignOut.waitForResponse(origin + '/api/actions/logout'),
-        legacySignOut.getByRole('menuitem', { name: 'Sign out' }).click(),
+        legacySignOut.getByRole('button', { name: 'Sign out', exact: true }).click(),
       ]);
       assert.equal(logoutResponse.status(), 200);
       const result = await logoutResponse.json();
@@ -384,14 +385,13 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await open.getByRole('button', { name: 'Restore original unconfirmed send', exact: true }).waitFor();
     const logoutPath = '**/api/actions/logout';
     async function clickSignOut() {
-      await page.getByRole('button', { name: /Account menu/ }).click();
-      await page.getByRole('menuitem', { name: 'Sign out' }).click();
+      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     }
     await page.route(logoutPath, route => route.fulfill({ status: 503, json: { error: 'Synthetic sign-out failure' } }));
     await clickSignOut();
     await page.getByRole('alert').filter({ hasText: 'Synthetic sign-out failure' }).waitFor();
-    await page.keyboard.press('Escape');
-    await page.getByRole('menuitem', { name: 'Sign out' }).waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+    await page.getByRole('alert').filter({ hasText: 'Synthetic sign-out failure' }).waitFor({ state: 'detached' });
     assert.equal(await editor.inputValue(), draftRecord.body + ' edited');
     await page.unroute(logoutPath);
     await open.route('**/api/composer-logout', route => route.fulfill({ status: 503, json: {} }));
@@ -484,10 +484,9 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       await login(newTab, 'manager');
       await newTab.waitForFunction(() => sessionStorage.getItem('resolve:composer-browser'));
       assert.notEqual(await newTab.evaluate(() => sessionStorage.getItem('resolve:composer-browser')), oldRecord.logoutBrowser);
-      await newTab.getByRole('button', { name: /Account menu/ }).click();
       const [reboundLogout] = await Promise.all([
         newTab.waitForResponse(origin + '/api/actions/logout'),
-        newTab.getByRole('menuitem', { name: 'Sign out' }).click(),
+        newTab.getByRole('button', { name: 'Sign out', exact: true }).click(),
       ]);
       assert.equal(reboundLogout.status(), 200);
       await newTab.waitForURL(origin + '/login');

@@ -23,5 +23,6 @@ export function TicketPresence({ ticketId, actorId }: { ticketId: string; actorI
     document.addEventListener('visibilitychange', refresh);
     return () => { stopped = true; controller.abort(); window.clearInterval(interval); document.removeEventListener('visibilitychange', refresh); };
   }, [ticketId, actorId]);
-  return <p className="muted" role="status">{!available ? 'Presence unavailable.' : people.length ? `Also viewing: ${people.map(person => person.name).join(', ')}. Presence expires after one minute.` : 'No other agents currently viewing. Presence expires after one minute.'}</p>;
+  return <p role="status" className="flex items-center gap-2 px-6 py-3 text-xs text-muted-foreground"><span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${available && people.length ? 'bg-[#16a34a]' : 'bg-border'}`} />
+    <span>{!available ? 'Presence unavailable.' : people.length ? `Also viewing: ${people.map(person => person.name).join(', ')}.` : 'No other agents currently viewing.'}</span></p>;
 }

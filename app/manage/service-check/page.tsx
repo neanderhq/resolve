@@ -1,23 +1,22 @@
-import Link from 'next/link';
+import { PageHeading } from '@/components/house/app-shell';
+import { Field } from '@/components/ui/field';
+import { Input, Select } from '@/components/ui/input';
 import { serviceCheckManagement } from '../../../lib/resolve.ts';
-import { ActionForm } from '../../forms';
-import { Shell, handlePageError, sessionToken } from '../../ui';
+import { ActionForm, SubmitButton } from '../../forms';
+import { handlePageError, sessionToken } from '../../ui';
 
 export default async function ServiceCheckSettings() {
-  const { user, groups, settings } = await serviceCheckManagement(await sessionToken()).catch(handlePageError);
-  return <Shell user={user} active="manage">
-    <Link href="/manage">← People &amp; teams</Link>
-    <h1>Staff service check</h1>
-    <section className="panel">
-      <p>When staff first record Failed, Neander Customer Help Desk routes the ticket to the specialist group and adds a private note. Passed leaves the ticket in its current group.</p>
-      <ActionForm operation="service-check-settings">
-        <label>Field label<input name="label" maxLength={80} defaultValue={settings?.label ?? 'Service check'} required /></label>
-        <label>Specialist group<select name="specialist_group_id" defaultValue={settings?.specialist_group_id ?? ''}>
+  const { groups, settings } = await serviceCheckManagement(await sessionToken()).catch(handlePageError);
+  return <div className="mx-auto w-full max-w-3xl">
+    <PageHeading title="Staff service check" description="One question staff answer on a ticket. The first Failed answer sends the ticket to a specialist group and adds a private note. Passed leaves it where it is." />
+    <section data-panel="" className="p-6 max-sm:p-4">
+      <ActionForm operation="service-check-settings" actions={<SubmitButton>Save service check settings</SubmitButton>}>
+        <Field label="Field label"><Input name="label" maxLength={80} defaultValue={settings?.label ?? 'Service check'} required /></Field>
+        <Field label="Specialist group" hint="Without a group, the check does not appear on tickets."><Select name="specialist_group_id" defaultValue={settings?.specialist_group_id ?? ''}>
           <option value="">Disable service check</option>
           {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
-        </select></label>
-        <button className="secondary">Save service check settings</button>
+        </Select></Field>
       </ActionForm>
     </section>
-  </Shell>;
+  </div>;
 }

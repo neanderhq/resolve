@@ -1,15 +1,34 @@
 'use client';
 import { Copy } from 'lucide-react';
-import { useState, useEffect, useId, useRef, type FormEvent, type ReactNode } from 'react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { notifyComposerLogout, storedComposerBrowser } from '../lib/composer-logout.ts';
+import { createContext, useContext, useState, useEffect, useId, useRef, type FormEvent, type ReactNode } from 'react';
+import { AuthMessage, PasswordField } from '@/components/house/auth';
+import { PendingLabel } from '@/components/house/motion';
+import { SecretInput } from '@/components/house/secret-input';
+import { Button, type ButtonProps } from '@/components/ui/button';
+import { WindowBody, WindowFooter } from '@/components/ui/dialog';
+import { Notice } from '@/components/ui/display';
+import { Field } from '@/components/ui/field';
+import { cn } from '../lib/utils.ts';
+import { storedComposerBrowser } from '../lib/composer-logout.ts';
 
-export function ActionForm({ operation, children, className = '', focusFeedback = false }: { operation: string; children: ReactNode; className?: string; focusFeedback?: boolean }) {
+const Pending = createContext(false);
+/** A form's own button. It keeps its width while the form is on its way. */
+export function SubmitButton({ children, pending = 'Saving…', ...props }: Omit<ButtonProps, 'children'> & { children: string; pending?: string }) {
+  const busy = useContext(Pending);
+  return <Button aria-busy={busy} {...props}><PendingLabel busy={busy} label={children} pending={pending} /></Button>;
+}
+
+/** `layout` says where the form stands: on a page, in a window with its own footer, or on an account screen. */
+export function ActionForm({ operation, children, actions, layout = 'page', className, focusFeedback = false }: { operation: string; children?: ReactNode; actions?: ReactNode; layout?: 'page' | 'window' | 'account'; className?: string; focusFeedback?: boolean }) {
   const [pending, setPending] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
   const feedback = useRef<HTMLDivElement>(null);
   useEffect(() => { if (focusFeedback && (error || message)) feedback.current?.focus(); }, [focusFeedback, error, message]);
+  useEffect(() => {
+    // The Back button can bring this page back exactly as it was left.
+    const returned = (event: PageTransitionEvent) => { if (event.persisted) setPending(false); };
+    window.addEventListener('pageshow', returned);
+    return () => window.removeEventListener('pageshow', returned);
+  }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const input = new URLSearchParams();
@@ -18,26 +37,39 @@ export function ActionForm({ operation, children, className = '', focusFeedback 
       const target = new URLSearchParams(window.location.search).get('return_to');
       if (target && /^\/tickets\/[a-f0-9-]{36}$/.test(target)) input.set('return_to', target);
     }
-    if (operation === 'login' || operation === 'logout') {
+    if (operation === 'login') {
       const browser = storedComposerBrowser();
       if (browser && !input.has('composer_browser')) input.set('composer_browser', browser);
     }
     setPending(true); setError(''); setMessage('');
     try {
-      const response = await fetch(`/api/actions/${operation}`, { method: 'POST', body: input });
-      const result = await response.json();
-      if (!response.ok) setError(result.error || 'Something went wrong. Please try again.');
+      const reply = await fetch(`/api/actions/${operation}`, { method: 'POST', body: input });
+      const result = await reply.json();
+      if (!reply.ok) setError(result.error || 'Something went wrong. Please try again.');
       else if (result.redirect) {
-        if (operation === 'logout' && result.signedOutAt) {
-          await notifyComposerLogout({ snapshots: result.composerLogouts, actors: result.legacyActors, signedOutAt: result.signedOutAt });
-        }
-        window.location.assign(result.redirect);
+        const { pathname, search } = window.location;
+        // A save on a page with tabs comes back to the open tab.
+        window.location.assign(result.redirect === pathname && pathname.startsWith('/manage') ? pathname + search : result.redirect);
+        return; // Stay busy until the next page is here.
       }
       else setMessage(result.message);
     } catch { setError('Could not reach Neander Customer Help Desk. Check your connection and try again.'); }
-    finally { setPending(false); }
+    setPending(false);
   }
-  return <form method="post" onSubmit={submit} className={className} aria-busy={pending}><fieldset disabled={pending}>{children}</fieldset><div ref={feedback} tabIndex={focusFeedback ? -1 : undefined} aria-live="polite">{pending && <p className="muted">Saving…</p>}{error && <p className="notice error" role="alert">{error}</p>}{message && <p className="notice success" role={focusFeedback ? "status" : undefined}>{message}</p>}</div></form>;
+  const account = layout === 'account';
+  const response = <div ref={feedback} tabIndex={focusFeedback ? -1 : undefined} aria-live="polite" className="outline-none empty:hidden">
+    {pending && <span className="sr-only">Saving…</span>}
+    {error && (account ? <AuthMessage>{error}</AuthMessage> : <Notice tone="critical" role="alert">{error}</Notice>)}
+    {message && (account ? <AuthMessage kind="notice">{message}</AuthMessage> : <Notice tone="success" role={focusFeedback ? 'status' : undefined}>{message}</Notice>)}
+  </div>;
+  return <Pending.Provider value={pending}>
+    <form method="post" onSubmit={submit} aria-busy={pending} data-auth-form={account ? '' : undefined} className={cn(layout === 'window' && 'flex min-h-0 flex-1 flex-col', layout === 'page' && 'grid gap-4', className)}>
+      <fieldset disabled={pending} className="contents">
+        {layout === 'window' ? <><WindowBody>{children}{response}</WindowBody><WindowFooter>{actions}</WindowFooter></>
+          : <>{children}{response}{account ? actions : actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}</>}
+      </fieldset>
+    </form>
+  </Pending.Provider>;
 }
 export function WorkspaceTitle({ children, afterSetup }: { children: string; afterSetup: boolean }) {
   const title = useRef<HTMLHeadingElement>(null);
@@ -57,14 +89,11 @@ export function ResetForm({ invitation = false }: { invitation?: boolean }) {
     if (secret.current && incoming) secret.current.value = incoming;
     window.history.replaceState(null, '', invitation ? '/accept' : '/reset');
   }, [invitation]);
-  return <ActionForm operation="reset">
+  return <ActionForm operation="reset" layout="account" actions={<SubmitButton>Set new password</SubmitButton>}>
     <input type="hidden" name="token" ref={secret} />
-    <div className="account-field">
-      <Label htmlFor="reset-password">New password</Label>
-      <Input id="reset-password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="password-requirements" required />
-    </div>
-    <p className="muted" id="password-requirements">At least 12 characters. All existing sessions will be signed out.</p>
-    <Button type="submit">Set new password</Button>
+    <PasswordField label="New password" autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="password-requirements">
+      <p data-auth-hint="" id="password-requirements">At least 12 characters. All existing sessions will be signed out.</p>
+    </PasswordField>
   </ActionForm>;
 }
 
@@ -90,17 +119,14 @@ export function InviteForm({ userId }: { userId: string }) {
     catch { setNotice('Copy the setup link from the field. Send it privately to the intended recipient.'); }
   }
 
-  return <section className="foundation-account">
-    <p className="muted">For a person without a password, create a one-use link and share it privately with their workspace ID and email address.</p>
-    <Button type="button" variant="secondary" onClick={issue} disabled={pending}>Create setup link</Button>
-    {link && <>
-      <div className="account-field">
-        <Label htmlFor={linkField}>Private setup link</Label>
-        <Input id={linkField} value={link} readOnly type="password" />
-      </div>
-      <Button type="button" variant="secondary" onClick={copy}><Copy aria-hidden="true" /> Copy setup link</Button>
-    </>}
-    {notice && <p role="status" className="notice success">{notice}</p>}
-    {error && <p role="alert" className="notice error">{error}</p>}
+  return <section aria-label="Setup link" className="grid gap-3 px-6 py-5">
+    <p className="text-muted-foreground">For a person without a password, create a one-use link and share it privately with their workspace ID and email address.</p>
+    {link && <Field label="Private setup link" htmlFor={linkField}><SecretInput id={linkField} value={link} readOnly what="setup link" /></Field>}
+    {notice && <Notice tone="success" role="status">{notice}</Notice>}
+    {error && <Notice tone="critical" role="alert">{error}</Notice>}
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" variant="secondary" onClick={issue} disabled={pending} aria-busy={pending}><PendingLabel busy={pending} label="Create setup link" pending="Creating…" /></Button>
+      {link && <Button type="button" variant="secondary" onClick={copy}><Copy aria-hidden="true" /> Copy setup link</Button>}
+    </div>
   </section>;
 }

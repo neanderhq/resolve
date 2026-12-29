@@ -102,8 +102,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
         await navigate(key, `${origin}/?queue=${queue}`);
         assert.equal(await page.locator(`a[href="/tickets/${ticketId}"]`).count(), 0, `${key} queue ${queue}`);
         assert.ok(!(await page.content()).includes('SYNTHETIC-PRIVATE-STAFF-ONLY'));
-        assert.equal(await page.locator('.stat-card strong').nth(0).innerText(), '0');
-        assert.equal(await page.locator('.stat-card strong').nth(1).innerText(), '0');
+        for (const tab of ['open', fixture.users[key].role === 'customer' ? 'resolved' : 'mine']) assert.equal(await page.locator(`[data-queue="${tab}"] [data-count-badge]`).innerText(), '0');
       }
       for (const operation of ['reply', 'note', 'status', 'assign']) {
         const expected = fixture.users[key].role === 'customer' && ['note', 'assign'].includes(operation) ? 403 : 404;
@@ -140,10 +139,14 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
     }
     const adminPage = roles.admin.page;
     await navigate('admin', origin + '/manage');
+    await adminPage.getByRole('button', { name: 'Add person', exact: true }).click();
     assert.equal(await adminPage.locator('select[name="role"] option[value="manager"]').count(), 1);
     await navigate('admin', ticketUrl);
+    const access = adminPage.locator('summary').filter({ hasText: /^Ticket access/ });
+    await access.click();
     await adminPage.getByRole('combobox', { name: 'Grant organization', exact: true }).selectOption(fixture.orgs.atlas);
     await adminPage.getByRole('button', { name: 'Grant organization access', exact: true }).click();
+    await adminPage.locator('summary').filter({ hasText: 'Ticket access (1)' }).click();
     await adminPage.getByRole('button', { name: 'Revoke Atlas Studio (synthetic)', exact: true }).waitFor();
     await screenshot(adminPage, 'test-results/ticket-explicit-grants.png');
     const colleaguePage = roles.colleague.page;
@@ -159,7 +162,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
       await navigate(key, ticketUrl);
       const content = await roles[key].page.content();
       assert.equal(content.includes('SYNTHETIC-PRIVATE-STAFF-ONLY'), fixture.users[key].role !== 'customer');
-      assert.equal(await roles[key].page.locator('select[name="assignee_id"]').count(), 0);
+      assert.equal(await roles[key].page.getByRole('button', { name: 'Edit details', exact: true }).count(), 0);
       for (const operation of ['reply', 'status']) assert.equal((await post(key, operation, recordInput)).status(), 200);
       assert.equal((await post(key, 'note', recordInput)).status(), fixture.users[key].role === 'customer' ? 403 : 200);
       assert.equal((await post(key, 'assign', recordInput)).status(), fixture.users[key].role === 'customer' ? 403 : 404);
