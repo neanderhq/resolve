@@ -16,16 +16,42 @@ submits them. New managed replies can reuse the same ticket and recipient throug
 a separate inbox alias. Links addressed to a historical provider domain still
 require that domain and route.
 
-An administrator enables scheduled checks in **People & teams → SLA policies &
-local automation**. Each invocation processes a bounded batch of outgoing mail
+An administrator enables scheduled checks in **Settings → SLA policies**. Each invocation processes a bounded batch of outgoing mail
 and one inbox page for that business. The poll saves its cursor transactionally
 even when the page is empty. It starts again when the cursor reaches the end.
 Resolve checks business, sender authentication, recipient and ticket access
 before appending an inbound reply. A bare inbox address creates new requests
 in the only business on a single-business install. On a multi-business install,
 set the optional `RESOLVE_INBOUND_WORKSPACE` to the workspace ID for new inbox
-requests. Ticket-specific reply aliases keep their original business routing. Unknown or unauthenticated senders
-reaching a known route go to staff triage. Duplicate receipts are ignored.
+requests. Ticket-specific reply aliases keep their original business routing.
+
+### Email that becomes a ticket
+
+Apply additive migration `018_open_email_intake.sql`. From then on:
+
+- Any sender opens a ticket. A new sender becomes a customer contact without a
+  sign-in. A message joins an existing ticket only when it uses that person's own
+  reply address, the sender is confirmed and the person can still open the ticket.
+  Everything else opens a ticket of its own, and staff see why.
+- These wait in **Email triage** for an administrator: email from a staff address,
+  from an inactive account, an unconfirmed email that names a customer who has a
+  sign-in, and more than 20 new requests from one sender in an hour.
+- Automatic replies, bounces, bulk email and the app's own addresses are ignored.
+  The same receipt, the same Message-ID, or the same words from one sender within
+  an hour when an email has no Message-ID, make one ticket.
+- A confirmed sender gets "We got your request" with the ticket number and no
+  request text, at most three times in 24 hours. Unconfirmed senders and
+  addresses that belong to machines get none.
+- **Mark as spam** takes a ticket out of lists, reports and automation and keeps
+  later email from that address in the Spam tab. **Not spam** undoes both.
+  Marking an unconfirmed email never affects confirmed email from the address.
+- A new ticket is announced to its group's members, or to administrators when it
+  has no group. People also hear of tickets assigned to them and of customer
+  answers. Everyone can switch each kind off in their profile. Access and the
+  choice are checked again right before sending.
+
+**Settings → SLA policies** shows whether checks really run: On, Starting,
+Problem, Stopped or Off, with the time of the last finished check.
 
 Ticket replies and password-reset requests use an immutable envelope and one
 idempotency key per logical message. Resolve encrypts the retry envelope with the

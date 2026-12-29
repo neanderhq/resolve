@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { database, transaction } from './db.ts';
+import { noticeAssigned } from './mail-notices.ts';
 import { calculateBackgroundSla, persistSla, slaHeadMatches, type PolicyRecord } from './sla.ts';
 
 export async function runAutomation(limit = 100, tenantId: string | null = null) {
@@ -47,6 +48,7 @@ export async function runAutomation(limit = 100, tenantId: string | null = null)
           if (assigned && await record('route', 'route', `Routed to active group member ${assigned.name}.`)) {
             await client.query('UPDATE tickets SET group_id=$1,assignee_id=$2 WHERE tenant_id=$3 AND id=$4', [policy.route_group_id, assigned.id, tenant, ticket.id]);
             await client.query(`INSERT INTO automation_cursors(tenant_id,group_id,last_user_id) VALUES($1,$2,$3) ON CONFLICT(tenant_id,group_id) DO UPDATE SET last_user_id=EXCLUDED.last_user_id`, [tenant, policy.route_group_id, assigned.id]);
+            await noticeAssigned(client, tenant, assigned.id, [ticket.id]);
             return { applied, changed: true };
           }
         }

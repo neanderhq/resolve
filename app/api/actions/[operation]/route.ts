@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from 'next/server.js';
 import { completeFirstSetup, requestFirstSetupLink, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
 import { issueInvitation, mutate, slaPolicyData } from '../../../../lib/resolve.ts';
 import { enableManagedAutomation } from '../../../../lib/managed-automation.ts';
+import { markSchedule } from '../../../../lib/schedule-status.ts';
 import { AppError, cookieOptions, SESSION_COOKIE, validateOrigin } from '../../../../lib/security.ts';
 import { COMPOSER_BROWSER_COOKIE, bindComposerBrowser, composerBrowserMaxAge, composerBrowserToken } from '../../../../lib/composer-logout-server.ts';
 import { transaction } from '../../../../lib/db.ts';
@@ -49,7 +50,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
     else if (operation === 'enable-schedule') {
       const { user } = await slaPolicyData(session);
       await enableManagedAutomation(user.tenant_id);
-      return NextResponse.json({ message: 'Scheduled SLA checks enabled. Neander runs them every five minutes.' }, { headers: { 'Cache-Control': 'no-store' } });
+      await markSchedule(user.tenant_id, 'enabled');
+      redirect = '/settings/sla';
     }
     else if (operation === 'logout') {
       const composerLogout = await signOut(session, browser, input.composer_actor_id ?? null, pageBrowser);

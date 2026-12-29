@@ -258,7 +258,9 @@ test('file and ticket archives preserve bytes, grants, lifecycle, feedback and h
     const signature = createHmac('sha256', Buffer.from(process.env.RESEND_WEBHOOK_SECRET.slice(6), 'base64')).update(`${event}.${timestamp}.${raw}`).digest('base64');
     const headers = new Headers({ 'svix-id': event, 'svix-timestamp': timestamp, 'svix-signature': 'v1,' + signature });
     const mail = { id: provider, from: fixture.users.customer.email, to: [`reply+${route}@archive.example.invalid`], subject: 'Archived reply', text: 'Must not reopen', headers: {}, authentication: { dmarc: 'pass' }, files: [] };
-    assert.equal(await receiveWebhook(raw, headers, async () => mail), 'triage');
+    assert.equal(await receiveWebhook(raw, headers, async () => mail), 'imported');
+    const next = (await database().query('SELECT id FROM tickets WHERE followup_of=$1', [tickets.fresh])).rows;
+    assert.equal(next.length, 1, 'An answer to an archived ticket opens a follow-up');
     assert.equal(await receiveWebhook(raw, headers, async () => assert.fail('Replay must not retrieve mail')), 'duplicate');
   } finally { for (const name of envNames) { if (savedEnv[name] === undefined) delete process.env[name]; else process.env[name] = savedEnv[name]; } }
   for (const key of ['admin', 'agent', 'customer']) await rejected(ticketData(sessions[key], tickets.fresh), 404);

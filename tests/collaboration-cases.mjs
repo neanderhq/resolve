@@ -234,7 +234,7 @@ export async function mergeCases(fixture, sessions) {
     const rejectedSignature = createHmac('sha256', Buffer.from(process.env.RESEND_WEBHOOK_SECRET.slice(6), 'base64')).update(`${revokedEvent}.${timestamp}.${rejectedRaw}`).digest('base64');
     const revokedHeaders = new Headers({ 'svix-id': revokedEvent, 'svix-timestamp': timestamp, 'svix-signature': 'v1,' + rejectedSignature });
     const revokedMail = { ...inbound, id: revokedProvider, from: fixture.users.colleague.email, to: [`reply+${oldCcRoute}@inbound.example.invalid`], text: 'Revoked merged CC must not write', files: [] };
-    assert.equal(await receiveWebhook(rejectedRaw, revokedHeaders, async () => revokedMail), 'triage');
+    assert.equal(await receiveWebhook(rejectedRaw, revokedHeaders, async () => revokedMail), 'imported');
     assert.ok(!(await data(primary)).messages.some(item => item.body === revokedMail.text));
     assert.equal((await data(source)).ticket.version, sourceVersion);
   } finally {

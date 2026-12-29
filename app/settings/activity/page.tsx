@@ -7,8 +7,8 @@ import { Pager, pageCount } from '../../pager';
 import { words } from '../../status';
 import { DateLabel, handlePageError, sessionToken } from '../../ui';
 
-const known: Record<string, string> = { 'ticket-archive': 'Archived a ticket', 'ticket-restore': 'Restored a ticket', 'file-archive': 'Archived a file', 'file-restore': 'Restored a file', 'report-export': 'Downloaded a report', 'csv-import': 'Imported from a file', 'account-deactivate': 'Deactivated an account', 'account-activate': 'Activated an account again', 'staff-departure': 'Handed over and deactivated an account', 'knowledge-save': 'Saved an article', 'knowledge-restore': 'Brought back an earlier version of an article', 'knowledge-category': 'Added an article category', 'template.initialized': 'Added the sample data' };
-const fields: Record<string, string> = { revision: 'Version it was based on', replacement: 'Handed to (ID)', total: 'Rows in all' };
+const known: Record<string, string> = { 'ticket-archive': 'Archived a ticket', 'ticket-restore': 'Restored a ticket', 'ticket-spam': 'Marked a ticket as spam', 'ticket-not-spam': 'Took a ticket out of spam', 'file-archive': 'Archived a file', 'file-restore': 'Restored a file', 'report-export': 'Downloaded a report', 'csv-import': 'Imported from a file', 'account-deactivate': 'Deactivated an account', 'account-activate': 'Activated an account again', 'staff-departure': 'Handed over and deactivated an account', 'knowledge-save': 'Saved an article', 'knowledge-restore': 'Brought back an earlier version of an article', 'knowledge-category': 'Added an article category', 'template.initialized': 'Added the sample data' };
+const fields: Record<string, string> = { revision: 'Version it was based on', replacement: 'Handed to (ID)', total: 'Rows in all', number: 'Ticket number' };
 const named = (kind: string) => known[kind] ?? words(kind.replaceAll('.', ' ').replaceAll('-', ' '));
 export default async function ActivityPage({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
   const { page } = await searchParams, data = await operationsData(await sessionToken(), page).catch(handlePageError);

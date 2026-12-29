@@ -62,3 +62,35 @@ export function ticketReplyMail(subject: string, reply: string, conversation: st
       (htmlFiles ? '<ul style="padding-left:22px;margin:0;">' + htmlFiles + '</ul>' : '')),
   };
 }
+
+/** Goes to people outside the business, so it names no subject, person or text of the ticket. */
+export function requestReceivedMail(business: string, number: string, answerable: boolean) {
+  const subject = 'We got your request (#' + number + ')';
+  const lines = ['Thank you for writing to ' + business + '. Your request has the number #' + number + '. A person will read it and answer by email.',
+    ...(answerable ? ['To add something, reply to this email.'] : []),
+    'Files do not reach us by email yet. If you sent one, please tell us what it shows.'];
+  return {
+    subject,
+    text: lines.join('\n\n'),
+    html: layout('A person will read it and answer by email.', 'We got your request', lines.map(line => '<p style="' + paragraph + wrapping + '">' + escapeText(line) + '</p>').join('')),
+  };
+}
+
+type StaffNotice = 'new' | 'assigned' | 'answered' | 'check';
+/** News for staff. It names the ticket and links to it; the conversation stays behind the sign-in. */
+export function staffNoticeMail(kind: StaffNotice, about: { number: string | null; subject: string | null; requester: string | null; tickets: number }, url: string, settings: string) {
+  const ticket = '#' + about.number + ': ' + about.subject;
+  const [title, line, button] = kind === 'check' ? ['An email waits for your check', 'An email could not be turned into a ticket on its own.', 'Open email triage']
+    : kind === 'assigned' && about.tickets > 1 ? [about.tickets + ' tickets were assigned to you', 'They are in your list now.', 'Open my tickets']
+      : kind === 'assigned' ? ['Assigned to you: ' + ticket, 'The customer is ' + about.requester + '.', 'Open ticket']
+        : kind === 'answered' ? ['Customer answered: ' + ticket, 'There is a new message from the customer.', 'Open ticket']
+          : ['New ticket ' + ticket, 'It is from ' + about.requester + '.', 'Open ticket'];
+  const footer = (kind === 'check' ? '' : 'Answer in the ticket, not to this email. ') + 'You can switch these emails off in your profile';
+  return {
+    subject: title,
+    text: line + '\n\n' + button + ': ' + url + '\n\n' + footer + ': ' + settings,
+    html: layout(line, title, '<p style="' + paragraph + wrapping + '">' + escapeText(line) + '</p>' +
+      '<p style="' + paragraph + '">' + action(button, url) + '</p>' +
+      '<p style="' + paragraph + 'font-size:14px;color:#4e6359;">' + footer + ': <a style="color:' + brand + ';" href="' + escapeText(settings).replace(/"/g, '&quot;') + '">Email settings</a></p>'),
+  };
+}

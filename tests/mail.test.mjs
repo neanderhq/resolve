@@ -109,7 +109,7 @@ test('received-email adapter retrieves trusted auth and bounded files without fo
         location = `${base}?signature=synthetic`;
         const before = downloads, mail = await retrieveReceived(id, request);
         assert.equal(downloads, before + 1);
-        assert.equal(mail.issue, undefined);
+        assert.deepEqual(mail.lost, []);
         assert.equal(mail.authentication.dmarc, 'pass'); assert.equal(mail.headers['auto-submitted'], 'no');
         assert.equal(mail.files.length, 1);
         assert.deepEqual(mail.files[0].content, content);
@@ -138,16 +138,17 @@ test('received-email adapter retrieves trusted auth and bounded files without fo
       await t.test(`${name} rejected before download`, async () => {
         location = invalidLocation;
         const before = downloads, mail = await retrieveReceived(id, request);
-        assert.match(mail.issue, /unsafe attachment/);
+        assert.deepEqual(mail.lost, ['log.txt']);
         assert.equal(mail.files.length, 0);
         assert.equal(downloads, before);
       });
     }
     location = `https://cdn.resend.app/receiving/${id}/attachments/${attachment}?signature=synthetic`;
     input.attachments[0].content_type = 'text/html';
-    assert.match((await retrieveReceived(id, request)).issue, /unsafe attachment/);
-    input.text = null;
-    assert.match((await retrieveReceived(id, request)).issue, /Plain-text body missing/);
+    assert.deepEqual((await retrieveReceived(id, request)).lost, ['log.txt']);
+    input.text = 'x'.repeat(20001);
+    const long = await retrieveReceived(id, request);
+    assert.equal(long.shortened, true); assert.equal(long.text.length, 20000);
   } finally { if (saved === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = saved; }
 });
 
@@ -172,7 +173,7 @@ test('PDF and images require full structural decoding; preserve originals and re
   for (const [filename, type] of [['evil.svg', 'image/svg+xml'], ['image.gif', 'image/gif'], ['archive.zip', 'application/zip']]) await assert.rejects(validateFile({ filename, type, content: png.content }), error => error.status === 415);
 });
 
-test('inbound adapter imports each format exactly and quarantines mismatched, malformed or unsupported files', async () => {
+test('inbound adapter imports each format exactly and names the files it could not keep', async () => {
   const saved = process.env.RESEND_API_KEY; process.env.RESEND_API_KEY = 'synthetic-only';
   try {
     for (const file of attachmentFixtures) {
@@ -181,15 +182,15 @@ test('inbound adapter imports each format exactly and quarantines mismatched, ma
       let bytes = file.content;
       const request = async url => String(url).startsWith('https://cdn.resend.app/') ? new Response(bytes) : Response.json(String(url).endsWith(attachment) ? { download_url: `https://cdn.resend.app/receiving/${id}/attachments/${attachment}` } : { id, from: 'customer@example.invalid', to: ['support@example.invalid'], text: 'A request', attachments: [item] });
       const imported = await retrieveReceived(id, request);
-      assert.equal(imported.issue, undefined); assert.deepEqual(imported.files[0].content, file.content);
+      assert.deepEqual(imported.lost, []); assert.deepEqual(imported.files[0].content, file.content);
       for (const bad of [...(file.type === 'text/plain' ? [] : [Buffer.from('unsupported')]), attachmentFixtures.find(other => other.type !== file.type).content]) {
         bytes = bad; item.size = bytes.length;
-        const mail = await retrieveReceived(id, request); assert.equal(mail.files.length, 0); assert.match(mail.issue, /unsafe attachment/);
+        const mail = await retrieveReceived(id, request); assert.equal(mail.files.length, 0); assert.deepEqual(mail.lost, [file.filename]);
       }
       bytes = file.content; item.size = bytes.length + 1;
-      assert.match((await retrieveReceived(id, request)).issue, /unsafe attachment/);
+      assert.deepEqual((await retrieveReceived(id, request)).lost, [file.filename]);
       item.size = bytes.length; item.content_type = 'image/gif';
-      assert.match((await retrieveReceived(id, request)).issue, /unsafe attachment/);
+      assert.deepEqual((await retrieveReceived(id, request)).lost, [file.filename]);
     }
   } finally { if (saved === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = saved; }
 });

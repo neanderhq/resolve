@@ -12,6 +12,8 @@ import { AppError } from '../../../lib/security.ts';
 import { ActionForm, SubmitButton } from '../../forms';
 import { PageInfo } from '../../app-frame';
 import { TicketState } from '../../ticket-state';
+import { MailNotes } from '../../mail-notes';
+import { SpamButton } from '../../spam-button';
 import { channelLabel, words } from '../../status';
 import { TicketClassification } from '../../ticket-classification';
 import { CannedReplies, MergeTicket } from '../../ticket-collaboration';
@@ -43,7 +45,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
   const browser = composerBrowserToken((await cookies()).get(COMPOSER_BROWSER_COOKIE)?.value);
   const data = await ticketData(session, id, browser ?? null).catch(error => { if (error instanceof AppError && error.status === 401) redirect(`/login?session=ended&return_to=${encodeURIComponent(`/tickets/${id}`)}`); if (error instanceof AppError && [400, 404].includes(error.status)) notFound(); return handlePageError(error); });
   const { user, ticket, composerBrowser, composerGeneration, composerOpenedAt, messages, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices } = data;
-  const writable = !ticket.merged_into;
+  const writable = !ticket.merged_into, mailNotes = new Map(data.mailNotes.map(notes => [notes.message_id, notes]));
   const staff = user.role !== 'customer', people = canAssign ? { groups: user.role === 'admin' ? groups : groups.filter(group => group.id === ticket.group_id), contacts: assignees } : null;
   const fields = <><input type="hidden" name="ticket_id" value={ticket.id} /><input type="hidden" name="actor_id" value={user.id} /><input type="hidden" name="version" value={ticket.version} /></>;
   const completed = ['resolved', 'closed'].includes(ticket.status);
@@ -52,6 +54,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
   return <>
     <PageInfo label={`#${ticket.number}`} composerBrowser={composerBrowser} />
     <PageHeading title={ticket.subject} status={<Status status={ticket.status} />} description={<>#{ticket.number} · {ticket.requester} · {ticket.organization || 'Individual contact'} · Created <DateLabel date={ticket.created_at} /></>}>
+      {people && writable && ticket.channel === 'email' && <SpamButton ticketId={ticket.id} version={ticket.version} sender={recipients.find(person => person.kind === 'To')?.email ?? ticket.requester} />}
       {writable && (completed
         ? <ActionForm operation="status" actions={<SubmitButton variant="secondary" pending="Reopening…">Reopen ticket</SubmitButton>}>{fields}<input type="hidden" name="status" value="open" /></ActionForm>
         : <Modal at="resolve" look="secondary" label="Resolve ticket" title="Resolve this ticket?" description="The requester sees the resolution details.">
@@ -70,6 +73,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
               <div className="min-w-0 flex-1"><p className="flex flex-wrap items-center gap-x-2 gap-y-1"><strong className="font-medium">{message.author}</strong>{message.private && <Chip><Lock aria-hidden="true" />Private note</Chip>}</p>
                 <p className="text-xs text-muted-foreground">{message.private ? 'Staff only' : message.role === 'customer' ? 'Customer' : 'Staff'} · <DateLabel date={message.created_at} time /></p></div></header>
             {message.ticket_id !== ticket.id && <p className="text-xs text-muted-foreground">Preserved from a merged conversation. <Link data-text-link="" href={`/tickets/${message.ticket_id}`}>View original</Link></p>}
+            {mailNotes.has(message.id) && <MailNotes notes={mailNotes.get(message.id)!} />}
             <p className="article-text">{message.body}</p>
             {files.some(file => file.message_id === message.id) && <div className="flex flex-wrap gap-2">{files.filter(file => file.message_id === message.id).map(file => <a key={file.id} href={`/api/files/${file.id}`} className="inline-flex min-h-8 max-w-full items-center gap-2 rounded-lg border border-edge bg-card px-3 py-1 font-medium transition-colors hover:bg-accent"><Download aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /><span className="sr-only">Download </span><span className="truncate">{file.filename}</span></a>)}</div>}
             {writable && message.ticket_id === ticket.id && message.author_id === user.id && ticket.status !== 'closed' && <FileUpload ticket={ticket.id} message={message.id} id={randomUUID()} />}
@@ -120,7 +124,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
           {user.role === 'admin' && writable && <ActionForm operation="participant" className="gap-3" actions={<SubmitButton variant="secondary">Update CC</SubmitButton>}>{fields}
             <Field label="CC contact"><Select name="user_id" required options={[{ value: '', label: 'Choose a customer' }, ...ccChoices.map(person => ({ value: person.id, label: person.name }))]} /></Field>
             <Field label="Action"><Select name="remove" options={[{ value: 'no', label: 'Add' }, { value: 'yes', label: 'Remove' }]} /></Field></ActionForm>}
-          <div className="grid gap-1"><h3 className="font-medium">Sent email</h3>{deliveries.length === 0 ? <p className="text-muted-foreground">No email yet.</p> : deliveries.map((delivery, index) => <p key={index}>{delivery.managed_status ? managedReceiptLabel[delivery.managed_status] : delivery.state === 'accepted' ? managedReceiptLabel.accepted : words(delivery.state)}{delivery.error && `: ${delivery.error}`}</p>)}</div>
+          <div className="grid gap-1"><h3 className="font-medium">Sent email</h3>{data.confirmation && <p>“We got your request”: {managedReceiptLabel[data.confirmation]}</p>}{deliveries.length === 0 && !data.confirmation ? <p className="text-muted-foreground">No email yet.</p> : deliveries.map((delivery, index) => <p key={index}>{delivery.managed_status ? managedReceiptLabel[delivery.managed_status] : delivery.state === 'accepted' ? managedReceiptLabel.accepted : words(delivery.state)}{delivery.error && `: ${delivery.error}`}</p>)}</div>
         </Fold>}
         {grants && writable && <TicketGrants session={session} ticketId={ticket.id} grants={grants} />}
         {staff && writable && <CannedReplies ticketId={ticket.id} actorId={user.id} replies={canned} />}

@@ -19,6 +19,8 @@ export async function saved(page, button) {
 /** Opens the menu at the end of a row and picks what it offers. The answer is on screen afterwards. */
 export async function rowAction(row, name) {
   const page = row.page();
+  // The last menu may still be fading out.
+  await page.getByRole('menu').waitFor({ state: 'detached' });
   await row.getByRole('button', { name: /^Actions for/ }).click();
   return saved(page, page.getByRole('menuitem', { name, exact: true }));
 }

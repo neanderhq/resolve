@@ -55,6 +55,18 @@ async function replyContent(client: PoolClient, item: { tenant_id: string; ticke
   return ticketReplyMail(item.subject, item.body, process.env.APP_ORIGIN + '/tickets/' + item.ticket_id, links);
 }
 
+/** The address that brings one person's answer back to one ticket. */
+export async function replyAddress(client: PoolClient, tenant: string, ticket: string, recipient: string) {
+  const address = process.env.NEANDER_EMAIL_INBOUND_ADDRESS;
+  if (!address) return undefined;
+  const [local,domain] = email(address).split('@');
+  if (local.length + 25 > 64 || local.includes('+')) throw new AppError('Managed inbox address is invalid.',503);
+  const { rows:[route] } = await client.query(`INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id,managed_alias) VALUES($1,$2,$3,$4,$5)
+    ON CONFLICT(tenant_id,ticket_id,recipient_id) DO UPDATE SET managed_alias=COALESCE(mail_reply_routes.managed_alias,EXCLUDED.managed_alias)
+    RETURNING managed_alias`, [randomBytes(24).toString('hex'),tenant,ticket,recipient,randomBytes(12).toString('hex')]);
+  return local+'+'+route.managed_alias+'@'+domain;
+}
+
 export async function dispatchManagedReply(id: string, tenant: string) {
   const key = 'reply:'+id;
   const saved = await transaction(async client => {
@@ -67,16 +79,7 @@ export async function dispatchManagedReply(id: string, tenant: string) {
     }
     const content = await replyContent(client,item);
     const subject = content.subject.replace(/[\r\n]+/g, ' ');
-    const address = process.env.NEANDER_EMAIL_INBOUND_ADDRESS;
-    let reply_to: string | undefined;
-    if (address) {
-      const [local,domain] = email(address).split('@');
-      if (local.length + 25 > 64 || local.includes('+')) throw new AppError('Managed inbox address is invalid.',503);
-      const { rows:[route] } = await client.query(`INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id,managed_alias) VALUES($1,$2,$3,$4,$5)
-        ON CONFLICT(tenant_id,ticket_id,recipient_id) DO UPDATE SET managed_alias=COALESCE(mail_reply_routes.managed_alias,EXCLUDED.managed_alias)
-        RETURNING managed_alias`, [randomBytes(24).toString('hex'),tenant,item.ticket_id,item.recipient_id,randomBytes(12).toString('hex')]);
-      reply_to=local+'+'+route.managed_alias+'@'+domain;
-    }
+    const reply_to = await replyAddress(client,tenant,item.ticket_id,item.recipient_id);
     await saveManagedMail(client,key,tenant,{outbox:id},{to:item.email,...content,subject,...(reply_to ? {reply_to} : {})});
     return true;
   });

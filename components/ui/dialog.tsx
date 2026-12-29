@@ -109,11 +109,13 @@ export function AskToLeave({ open, onOpenChange, onLeave }: { open: boolean; onO
 }
 /** One question before something that cannot simply be undone. */
 export function Confirm({ open, onOpenChange, title, children, cancel = "Cancel", action, onConfirm }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; children: ReactNode; cancel?: string; action: string; onConfirm: () => void }) {
+  // No trigger of its own, so it hands the focus back itself.
+  const before = useRef<HTMLElement | null>(null)
   return (
     <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay data-motion="overlay" className="fixed inset-0 z-[60] bg-black/50" />
-        <AlertDialog.Content data-slot="dialog-content" data-motion="dialog" className="fixed inset-0 z-[60] m-auto grid h-fit w-[calc(100%-2rem)] max-w-md gap-2 border border-edge bg-popover p-6 text-popover-foreground shadow-xl outline-none">
+        <AlertDialog.Content onOpenAutoFocus={() => { before.current = document.activeElement as HTMLElement | null }} onCloseAutoFocus={event => { event.preventDefault(); if (before.current?.isConnected) before.current.focus() }} data-slot="dialog-content" data-motion="dialog" className="fixed inset-0 z-[60] m-auto grid h-fit w-[calc(100%-2rem)] max-w-md gap-2 border border-edge bg-popover p-6 text-popover-foreground shadow-xl outline-none">
           <AlertDialog.Title className="text-base leading-6 font-semibold [overflow-wrap:anywhere]">{title}</AlertDialog.Title>
           <AlertDialog.Description asChild><div className="grid gap-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{children}</div></AlertDialog.Description>
           <div className="mt-4 flex flex-wrap justify-end gap-2">

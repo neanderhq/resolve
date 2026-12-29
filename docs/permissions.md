@@ -10,6 +10,9 @@ IDs, email domains, assignments and related organization fields cannot override 
 | Public reply and resolve/reopen | Business-wide | Same ticket scope | Same ticket scope | Same ticket scope |
 | Private notes | Business-wide | Same ticket scope | Same ticket scope | Never; excluded in SQL and returned payloads |
 | Ungrouped triage | Yes | Explicit person grant only | Explicit person grant only | Own or explicitly granted public flow only |
+| Mark an email ticket as spam | Yes | Same ticket scope | Same ticket scope | No |
+| Undo spam on a ticket | Yes | Only what they marked themselves | Same as manager | No |
+| Email triage and the Spam tab | Yes | No | No | No |
 | Create a ticket for a customer | Any active business customer; group optional | Only a requester already visible in permitted tickets; choose own member group | Same as manager | Self only; group/requester/org input cannot override intake |
 | Assign within an existing group, change priority through assignment | Yes | Only if member of current group; assignee active and in that group | Same as manager | No |
 | Move groups or to/from ungrouped triage | Yes | No, including between two member groups | No | No |

@@ -120,6 +120,13 @@
       "when": 1700000000016,
       "tag": "017_managed_mail_rejection_scope",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1700000000017,
+      "tag": "018_open_email_intake",
+      "breakpoints": true
     }
   ]
 }
