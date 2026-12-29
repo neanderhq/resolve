@@ -58,7 +58,7 @@ export async function knowledgeEditorData(session: string | undefined, id?: stri
     if (id && !article) throw new AppError('Article not found.', 404);
     const categories = (await client.query<{ id: string; name: string }>('SELECT id,name FROM help_categories WHERE tenant_id=$1 ORDER BY name', [user.tenant_id])).rows;
     const owners = (await client.query<{ id: string; name: string }>("SELECT id,name FROM users WHERE tenant_id=$1 AND active AND role IN ('admin','manager','agent') ORDER BY name,id", [user.tenant_id])).rows;
-    const articles = id ? [] : (await client.query<Article>('SELECT id,title,status,visibility,version,updated_at FROM help_articles WHERE tenant_id=$1 ORDER BY updated_at DESC,id LIMIT 100', [user.tenant_id])).rows;
+    const articles = id ? [] : (await client.query<Article>('SELECT id,title,category_id,owner_id,status,visibility,version,updated_at FROM help_articles WHERE tenant_id=$1 ORDER BY updated_at DESC,id LIMIT 100', [user.tenant_id])).rows;
     const revisions = id ? (await client.query<Revision>('SELECT * FROM help_revisions WHERE tenant_id=$1 AND article_id=$2 ORDER BY version DESC', [user.tenant_id, id])).rows : [];
     return { user, article, categories, owners, articles, revisions };
   });

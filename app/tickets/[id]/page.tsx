@@ -12,7 +12,7 @@ import { AppError } from '../../../lib/security.ts';
 import { ActionForm, SubmitButton } from '../../forms';
 import { PageInfo } from '../../app-frame';
 import { TicketState } from '../../ticket-state';
-import { Priority, channelLabel, words } from '../../status';
+import { channelLabel, words } from '../../status';
 import { TicketClassification } from '../../ticket-classification';
 import { CannedReplies, MergeTicket } from '../../ticket-collaboration';
 import { TicketPresence } from '../../ticket-presence';
@@ -23,19 +23,19 @@ import { Download, Lock } from 'lucide-react';
 import { PageHeading, PanelHeading } from '@/components/house/app-shell';
 import { InitialsAvatar } from '@/components/house/initials-avatar';
 import { Modal } from '@/components/ui/dialog';
-import { Badge, Fold, Notice, Properties, SectionHeading } from '@/components/ui/display';
+import { Chip, Fold, Notice, Person, Properties, SectionHeading } from '@/components/ui/display';
 import { Field } from '@/components/ui/field';
 import { Input, Textarea } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 
 const managedReceiptLabel: Record<string, string> = {
-  unconfirmed: 'Awaiting managed receipt',
-  queued: 'Queued for provider submission',
-  accepted: 'Provider accepted — inbox receipt unverified',
-  uncertain: 'Provider submission uncertain',
-  rejected: 'Provider rejected the email',
-  expired: 'Provider send window expired',
-  conflict: 'Email key conflict — staff review required',
+  unconfirmed: 'Waiting for the email service',
+  queued: 'Waiting to be sent',
+  accepted: 'Sent. Whether it reached the inbox is not known',
+  uncertain: 'It is not certain that this was sent',
+  rejected: 'The email service refused it',
+  expired: 'Not sent in time',
+  conflict: 'Not sent: check this ticket and reply again',
 };
 
 export default async function TicketPage({ params }: { params: Promise<{ id: string }> }) {
@@ -66,15 +66,15 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
         <section data-panel="" aria-label="Conversation" className="messages overflow-clip divide-y divide-edge">{messages.map(message => <article id={`message-${message.id}`} key={message.id} className={message.private ? 'message private-note' : 'message'}>
           <div className="grid gap-2 px-6 py-5">
             <header className="flex items-center gap-3"><InitialsAvatar id={message.author_id} name={message.author} />
-              <div className="min-w-0 flex-1"><p className="flex flex-wrap items-center gap-x-2 gap-y-1"><strong className="font-medium">{message.author}</strong>{message.private && <Badge tone="warning"><Lock aria-hidden="true" className="me-1 size-3" />Private note</Badge>}</p>
-                <p className="text-xs text-muted-foreground">{message.private ? 'Staff only' : message.role === 'customer' ? 'Customer' : 'Staff'} · <DateLabel date={message.created_at} /></p></div></header>
+              <div className="min-w-0 flex-1"><p className="flex flex-wrap items-center gap-x-2 gap-y-1"><strong className="font-medium">{message.author}</strong>{message.private && <Chip><Lock aria-hidden="true" />Private note</Chip>}</p>
+                <p className="text-xs text-muted-foreground">{message.private ? 'Staff only' : message.role === 'customer' ? 'Customer' : 'Staff'} · <DateLabel date={message.created_at} time /></p></div></header>
             {message.ticket_id !== ticket.id && <p className="text-xs text-muted-foreground">Preserved from a merged conversation. <Link data-text-link="" href={`/tickets/${message.ticket_id}`}>View original</Link></p>}
             <p className="article-text">{message.body}</p>
             {files.some(file => file.message_id === message.id) && <div className="flex flex-wrap gap-2">{files.filter(file => file.message_id === message.id).map(file => <a key={file.id} href={`/api/files/${file.id}`} className="inline-flex min-h-8 max-w-full items-center gap-2 rounded-lg border border-edge bg-card px-3 py-1 font-medium transition-colors hover:bg-accent"><Download aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /><span className="sr-only">Download </span><span className="truncate">{file.filename}</span></a>)}</div>}
             {writable && message.ticket_id === ticket.id && message.author_id === user.id && ticket.status !== 'closed' && <FileUpload ticket={ticket.id} message={message.id} id={randomUUID()} />}
           </div></article>)}</section>
         {writable && <section data-panel="" aria-labelledby="reply-heading" className="divide-y divide-edge">
-          <div><PanelHeading id="reply-heading" title="Reply" description={staff ? 'With managed email on, staff replies are also queued for email. Files stay here, behind sign-in.' : 'The support team sees your reply in this conversation.'} />
+          <div><PanelHeading id="reply-heading" title="Reply" description={staff ? 'When email is on, the customer also gets your reply by email. Files stay here, behind sign-in.' : 'The support team sees your reply in this conversation.'} />
             <div className="px-6 pb-6"><TicketComposer key={user.id + ticket.id + ':reply'} {...composer} kind="reply" draft={drafts.find(draft => draft.kind === 'reply')} submissionId={randomUUID()} canned={canned} manageCanned={staff} mentionChoices={mentionChoices} /></div></div>
           {staff && ticket.status !== 'closed' && <Fold title={<><Lock aria-hidden="true" className="size-4 text-muted-foreground" /><span>Add a private note</span></>}><TicketComposer key={user.id + ticket.id + ':note'} {...composer} kind="note" draft={drafts.find(draft => draft.kind === 'note')} submissionId={randomUUID()} canned={canned} manageCanned={staff} mentionChoices={mentionChoices} /></Fold>}
         </section>}
@@ -90,10 +90,10 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
             <Field label="Assigned to"><Select name="assignee_id" defaultValue={ticket.assignee_id || ''} options={[{ value: '', label: 'Unassigned' }, ...people.contacts.map(person => ({ value: person.id, label: person.name }))]} /></Field>
             <Field label="Priority"><Select name="priority" defaultValue={ticket.priority} options={[...['low', 'normal', 'high', 'urgent'].map(priority => ({ value: priority, label: words(priority) }))]} /></Field>
           </ActionForm></Modal>}</SectionHeading>
-          <Properties items={[['Priority', <Priority key="priority" priority={ticket.priority} />], ...(staff ? [['Group', ticket.group_name], ['Assignee', ticket.assignee && <span className="flex items-center gap-2"><InitialsAvatar id={ticket.assignee_id} name={ticket.assignee} size="tiny" />{ticket.assignee}</span>]] as [string, ReactNode][] : [])]} /></section>
+          <Properties items={[['Priority', words(ticket.priority)], ...(staff ? [['Group', ticket.group_name], ['Assignee', ticket.assignee && <Person key="assignee" id={ticket.assignee_id} name={ticket.assignee} />]] as [string, ReactNode][] : [])]} /></section>
         <section className={section}><SectionHeading title="Classification">{staff && writable && <Modal look="link" label="Edit" ariaLabel="Edit classification" title="Edit classification">
           <ActionForm operation="classify" layout="window" actions={<SubmitButton>Save classification</SubmitButton>}>{fields}<TicketClassification category={ticket.category} product={ticket.product} tags={ticket.tags} /></ActionForm></Modal>}</SectionHeading>
-          <Properties items={[['Channel', channelLabel(ticket.channel)], ['Category', ticket.category], ['Product', ticket.product], ['Tags', ticket.tags.length > 0 && <span className="flex flex-wrap gap-1">{ticket.tags.map(tag => <Badge key={tag}>{tag}</Badge>)}</span>]]} /></section>
+          <Properties items={[['Channel', channelLabel(ticket.channel)], ['Category', ticket.category], ['Product', ticket.product], ['Tags', ticket.tags.length > 0 && <span className="flex flex-wrap gap-1">{ticket.tags.map(tag => <Chip key={tag}>{tag}</Chip>)}</span>]]} /></section>
         <TicketSla state={data.sla} admin={user.role === 'admin'} tier={user.role === 'admin' && writable && <Modal look="link" label="Edit" ariaLabel="Edit support tier" title="Edit support tier" description="A policy for this tier applies from now on.">
           <ActionForm operation="sla-tier" layout="window" actions={<SubmitButton>Save support tier</SubmitButton>}>{fields}<Field label="Tier"><Input name="support_tier" maxLength={80} defaultValue={ticket.support_tier} /></Field></ActionForm></Modal>} tierName={staff ? ticket.support_tier : undefined} />
         {data.serviceCheck && <section className={section} aria-label="Staff service check">
@@ -112,19 +112,19 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
             <Link className="min-w-0 underline-offset-4 [overflow-wrap:anywhere] hover:underline" href={`/tickets/${prior.id}`}>#{prior.number} {prior.subject}</Link><Status status={prior.status} />
           </li>)}</ul> : <p className="text-muted-foreground">No other conversations.</p>}
         </section>}
-        {staff && data.automation.length > 0 && <section className={section}><SectionHeading title="Automation activity" /><ul className="grid gap-2">{data.automation.map(action => <li key={action.id}><p>{action.detail}</p><p className="text-xs text-muted-foreground"><DateLabel date={action.created_at} /></p></li>)}</ul></section>}
+        {staff && data.automation.length > 0 && <section className={section}><SectionHeading title="Automation activity" /><ul className="grid gap-2">{data.automation.map(action => <li key={action.id}><p>{action.detail}</p><p className="text-xs text-muted-foreground"><DateLabel date={action.created_at} time /></p></li>)}</ul></section>}
         {staff && <Fold title="Email recipients">
           <ul className="grid gap-2">{recipients.map(person => <li key={person.id} className="[overflow-wrap:anywhere]"><span className="text-muted-foreground">{person.kind}:</span> {person.name} ({person.email})</li>)}</ul>
           <p className="text-xs text-muted-foreground">A CC needs its own access to this ticket and an administrator’s approval. Removing a CC stops email, not the access.</p>
           {user.role === 'admin' && writable && <ActionForm operation="participant" className="gap-3" actions={<SubmitButton variant="secondary">Update CC</SubmitButton>}>{fields}
-            <Field label="CC contact"><Select name="user_id" required options={[{ value: '', label: 'Choose a granted contact or existing CC' }, ...ccChoices.map(person => ({ value: person.id, label: person.name }))]} /></Field>
-            <Field label="Action"><Select name="remove" options={[{ value: 'no', label: 'Add explicitly granted contact' }, { value: 'yes', label: 'Remove CC' }]} /></Field></ActionForm>}
-          <div className="grid gap-1"><h3 className="font-medium">Email queue</h3>{deliveries.length === 0 ? <p className="text-muted-foreground">No queued mail.</p> : deliveries.map((delivery, index) => <p key={index}>{delivery.managed_status ? managedReceiptLabel[delivery.managed_status] : delivery.state === 'accepted' ? 'Provider accepted — inbox receipt unverified' : delivery.state}{delivery.error && `: ${delivery.error}`}</p>)}</div>
+            <Field label="CC contact"><Select name="user_id" required options={[{ value: '', label: 'Choose a customer' }, ...ccChoices.map(person => ({ value: person.id, label: person.name }))]} /></Field>
+            <Field label="Action"><Select name="remove" options={[{ value: 'no', label: 'Add' }, { value: 'yes', label: 'Remove' }]} /></Field></ActionForm>}
+          <div className="grid gap-1"><h3 className="font-medium">Sent email</h3>{deliveries.length === 0 ? <p className="text-muted-foreground">No email yet.</p> : deliveries.map((delivery, index) => <p key={index}>{delivery.managed_status ? managedReceiptLabel[delivery.managed_status] : delivery.state === 'accepted' ? managedReceiptLabel.accepted : words(delivery.state)}{delivery.error && `: ${delivery.error}`}</p>)}</div>
         </Fold>}
         {grants && writable && <TicketGrants session={session} ticketId={ticket.id} grants={grants} />}
         {staff && writable && <CannedReplies ticketId={ticket.id} actorId={user.id} replies={canned} />}
         {writable && ['admin', 'manager'].includes(user.role) && <MergeTicket ticketId={ticket.id} actorId={user.id} version={ticket.version} choices={mergeChoices} />}
-        {staff && events.length > 0 && <Fold title={`Ticket change history (${events.length})`}><ol className="grid gap-4">{events.map(event => <li key={event.id} className="grid gap-1"><p><strong className="font-medium">{event.actor}</strong> · {event.kind.replaceAll('-', ' ')}</p><p className="text-xs text-muted-foreground"><DateLabel date={event.created_at} /></p><ul className="grid gap-0.5 text-xs [overflow-wrap:anywhere]">{Object.entries(event.after_data).filter(([key, value]) => key !== 'version' && JSON.stringify(value) !== JSON.stringify(event.before_data[key])).map(([key, value]) => <li key={key}><span className="text-muted-foreground">{words(key)}:</span> {String(event.before_data[key] ?? 'none')} → {String(value ?? 'none')}</li>)}</ul></li>)}</ol></Fold>}
+        {staff && events.length > 0 && <Fold title={`Ticket change history (${events.length})`}><ol className="grid gap-4">{events.map(event => <li key={event.id} className="grid gap-1"><p><strong className="font-medium">{event.actor}</strong> · {event.kind.replaceAll('-', ' ')}</p><p className="text-xs text-muted-foreground"><DateLabel date={event.created_at} time /></p><ul className="grid gap-0.5 text-xs [overflow-wrap:anywhere]">{Object.entries(event.after_data).filter(([key, value]) => key !== 'version' && JSON.stringify(value) !== JSON.stringify(event.before_data[key])).map(([key, value]) => <li key={key}><span className="text-muted-foreground">{words(key)}:</span> {String(event.before_data[key] ?? 'none')} → {String(value ?? 'none')}</li>)}</ul></li>)}</ol></Fold>}
       </aside>
     </div>
   </>;

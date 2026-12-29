@@ -16,6 +16,12 @@ export async function saved(page, button) {
   if (!await document.evaluate(before => before === window.document)) throw new Error('Saving loaded the whole page again.');
   return response;
 }
+/** Opens the menu at the end of a row and picks what it offers. The answer is on screen afterwards. */
+export async function rowAction(row, name) {
+  const page = row.page();
+  await row.getByRole('button', { name: /^Actions for/ }).click();
+  return saved(page, page.getByRole('menuitem', { name, exact: true }));
+}
 /** The labels a list offers. */
 export async function offered(list) {
   const options = list.page().getByRole('option');

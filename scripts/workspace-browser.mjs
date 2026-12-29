@@ -23,7 +23,7 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     await page.goto(origin + '/tickets/new');
     await choose(page.getByRole('combobox', { name: 'Customer', exact: true }), fixture.users.customer.id);
     await choose(page.getByRole('combobox', { name: 'Group', exact: true }), fixture.groups.cedar);
-    await choose(page.getByRole('combobox', { name: 'Intake channel', exact: true }), channel);
+    await choose(page.getByRole('combobox', { name: 'Channel', exact: true }), channel);
     await page.getByLabel('Subject', { exact: true }).fill(marker + ' ' + channel);
     await page.getByLabel('Category', { exact: true }).fill(marker);
     await page.getByLabel('Product', { exact: true }).fill('Portal');
@@ -50,7 +50,7 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     await page.getByLabel('Tags', { exact: true }).fill('setup, review');
     await page.getByLabel('Tags', { exact: true }).press('Enter');
     await page.waitForURL(/tags=/);
-    await choose(page.getByRole('combobox', { name: 'Intake channel', exact: true }), 'phone');
+    await choose(page.getByRole('combobox', { name: 'Channel', exact: true }), 'phone');
     await page.waitForURL(/channel=phone/);
     await page.keyboard.press('Escape');
     await choose(page.getByRole('combobox', { name: 'Sort by', exact: true }), 'priority_desc');

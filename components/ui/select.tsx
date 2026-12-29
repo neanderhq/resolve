@@ -50,7 +50,7 @@ export function Select({ options, name, value, defaultValue, onValueChange, requ
       </List.Root>
       {/* What the form sends, and what the browser checks when a choice is required. */}
       {name && <select ref={field} name={name} value={chosen} required={required} disabled={disabled} onChange={() => {}} onFocus={() => trigger.current?.focus()} aria-hidden="true" tabIndex={-1}
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-px w-full appearance-none opacity-0"><option value="" />{chosen && <option value={chosen} />}</select>}
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-px w-full appearance-none opacity-0">{!options.some(option => !option.value) && <option value="" />}{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>}
     </span>
   )
 }

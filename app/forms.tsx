@@ -21,7 +21,7 @@ export function SubmitButton({ children, pending = 'Saving…', ...props }: Omit
 }
 
 /** `layout` says where the form stands: on a page, in a window with its own footer, or on an account screen. */
-export function ActionForm({ operation, children, actions, layout = 'page', className, focusFeedback = false, follow = false, onSaved }: { operation: string; children?: ReactNode; actions?: ReactNode; layout?: 'page' | 'window' | 'account'; className?: string; focusFeedback?: boolean; /** Go to the answered page even when it is this one without its filters. */ follow?: boolean; onSaved?: () => void }) {
+export function ActionForm({ operation, children, actions, layout = 'page', className, focusFeedback = false, follow = false, stay = false, told = false, onSaved }: { operation: string; children?: ReactNode; actions?: ReactNode; layout?: 'page' | 'window' | 'account'; className?: string; focusFeedback?: boolean; /** Go to the answered page even when it is this one without its filters. */ follow?: boolean; /** Stay on this page whatever the answer says. */ stay?: boolean; /** Say the answer in the corner, not in a box beside the button. */ told?: boolean; onSaved?: () => void }) {
   const [pending, setPending] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
   const feedback = useRef<HTMLDivElement>(null), form = useRef<HTMLFormElement>(null), surrounding = useWindow();
   // A saved form starts again from what is stored now: new values in an edit form, empty fields in a create form.
@@ -54,13 +54,14 @@ export function ActionForm({ operation, children, actions, layout = 'page', clas
         // Signing in changes who the whole app is for, so only that loads it again.
         if (layout === 'account') { window.location.assign(result.redirect); return; }
         const button = form.current?.contains(document.activeElement) || document.activeElement === document.body;
-        settle(result.redirect, () => {
+        settle(stay ? window.location.pathname + window.location.search : result.redirect, () => {
           setPending(false); setRound(value => value + 1); surrounding?.saved(layout === 'window'); onSaved?.();
           say(/^(delete|deactivate)/.test(operation) ? 'Done' : 'Saved');
           if (button && layout === 'page') requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('button:not([type=button])')?.focus({ preventScroll: true }));
         }, follow);
         return; // Stay busy until the new data is here.
       }
+      else if (told) say(result.message);
       else setMessage(result.message);
     } catch { setError('Could not reach Neander Customer Help Desk. Check your connection and try again.'); }
     setPending(false);

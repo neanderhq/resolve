@@ -82,7 +82,7 @@ function formFields(html, names) {
 async function verifyServiceHandoff(path, subject, customerCookie) {
   await action('group', { name: 'Fictional intake group' });
   await action('group', { name: 'Fictional specialist group' });
-  const settingsPage = await (await app('/manage/service-check')).text();
+  const settingsPage = await (await app('/settings/service-check')).text();
   const intake = settingsPage.match(/value="([a-f0-9-]{36})"[^>]*>Fictional intake group<\/option>/)?.[1];
   const specialist = settingsPage.match(/value="([a-f0-9-]{36})"[^>]*>Fictional specialist group<\/option>/)?.[1];
   assert.ok(intake && specialist, 'Staff settings offer both fictional support groups');
@@ -141,7 +141,7 @@ async function verifyRequesterHistory(customerCookie) {
   await action('contact', { name: 'Fictional history agent', email, role: 'agent', password });
   const agentCookie = session(await action('login', login, { anonymous: true }));
   const agentHeaders = { Cookie: agentCookie };
-  const directory = await (await app('/manage')).text();
+  const directory = await (await app('/settings/people')).text();
   const people = [...directory.matchAll(/<tr\b[^>]*data-person="([a-f0-9-]{36})"[^>]*>[\s\S]*?<\/tr>/g)]
     .filter(([row]) => row.includes(email));
   assert.equal(people.length, 1, 'The admin directory contains the newly created fictional agent');

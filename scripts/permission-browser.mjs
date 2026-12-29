@@ -117,7 +117,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
       await hiddenContact(key, '/tickets/new', fixture.users.customer);
       assert.equal(await page.locator(`option[value="${fixture.users.customer.id}"]`).count(), 0);
       if (fixture.users[key].role !== 'customer') {
-        await hiddenContact(key, '/manage', fixture.users.customer, key === 'otherAdmin' ? fixture.users.otherCustomer : undefined);
+        await hiddenContact(key, '/settings/people', fixture.users.customer, key === 'otherAdmin' ? fixture.users.otherCustomer : undefined);
       }
     }
     for (const key of ['agent', 'manager', 'outsideAgent', 'outsideManager', 'customer', 'colleague', 'otherOrg', 'otherAgent', 'otherManager', 'otherCustomer']) {
@@ -130,7 +130,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
       for (const operation of ['reply', 'note', 'status', 'assign']) assert.equal((await post(key, operation, recordInput)).status(), 200, `${key} authorized ${operation}`);
       assert.equal((await post(key, 'assign', { ...recordInput, group_id: fixture.groups.restricted })).status(), 403);
       assert.equal((await post(key, 'assign', { ...recordInput, group_id: '' })).status(), 403);
-      await hiddenContact(key, '/manage', fixture.users.outsideAgent);
+      await hiddenContact(key, '/settings/people', fixture.users.outsideAgent);
       await navigate(key, origin + '/tickets/new');
       assert.equal(await page.locator(`option[value="${fixture.groups.restricted}"]`).count(), 0);
       assert.equal((await post(key, 'create-ticket', { subject: 'No foreign requester', body: 'Denied', requester_id: fixture.users.otherCustomer.id, group_id: fixture.groups.cedar })).status(), 400);
@@ -139,7 +139,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
       assert.equal((await post(key, 'create-ticket', { subject: 'No outside group intake', body: 'Denied', requester_id: fixture.users.customer.id, group_id: fixture.groups.restricted })).status(), 404);
     }
     const adminPage = roles.admin.page;
-    await navigate('admin', origin + '/manage');
+    await navigate('admin', origin + '/settings/people');
     await adminPage.getByRole('button', { name: 'Add person', exact: true }).click();
     assert.equal(await adminPage.locator('select[name="role"] option[value="manager"]').count(), 1);
     await navigate('admin', ticketUrl);
@@ -173,7 +173,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
     for (const key of ['agent', 'manager']) {
       assert.equal((await post('admin', 'membership', { group_id: fixture.groups.cedar, user_id: fixture.users[key].id, remove: 'yes' })).status(), 200);
       await unavailable(key);
-      await hiddenContact(key, '/manage', fixture.users.customer);
+      await hiddenContact(key, '/settings/people', fixture.users.customer);
       assert.equal((await post('admin', 'membership', { group_id: fixture.groups.cedar, user_id: fixture.users[key].id })).status(), 200);
     }
     for (const [kind, target] of [['user', fixture.users.otherCustomer.id], ['organization', fixture.orgs.harbor]]) assert.equal((await post('admin', 'ticket-grant', { ticket_id: ticketId, kind, target_id: target })).status(), 404);
@@ -182,7 +182,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
     try {
       assert.equal((await post('admin', 'deactivate-contact', { id: fixture.users.manager.id })).status(), 200);
       for (const operation of ['reply', 'note', 'status', 'assign', 'ticket-grant', 'contact', 'organization', 'group', 'membership', 'update-contact', 'deactivate-contact', 'create-ticket']) assert.equal((await post('manager', operation, recordInput)).status(), 401);
-      for (const path of ['/', '/manage', '/tickets/new', '/tickets/' + ticketId]) {
+      for (const path of ['/', '/settings/people', '/tickets/new', '/tickets/' + ticketId]) {
         await navigate('manager', origin + path);
         assert.ok(roles.manager.page.url().includes('/login'));
       }

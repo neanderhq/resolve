@@ -97,7 +97,7 @@ export async function workspaceData(session: string | undefined, filter: string 
     const where = `WHERE t.tenant_id=$1 AND ${visibility} AND ($5='all' OR t.merged_into IS NULL)
       AND ($5='all' OR ($5='open' AND t.status IN ('new','open','pending_customer')) OR ($5='resolved' AND t.status IN ('resolved','closed'))
       OR ($5='mine' AND t.assignee_id=$3 AND t.status IN ('new','open','pending_customer')) OR ($5='unassigned' AND t.assignee_id IS NULL AND t.status IN ('new','open','pending_customer')))
-      AND ($6::uuid IS NULL OR t.group_id=$6) AND ($7='' OR t.status=$7) AND ($8='' OR t.priority=$8)
+      AND ($6::uuid IS NULL OR t.group_id=$6) AND ($7='' OR t.status=ANY(string_to_array($7,','))) AND ($8='' OR t.priority=ANY(string_to_array($8,',')))
       AND ($9='' OR ($9='none' AND t.assignee_id IS NULL) OR t.assignee_id::text=$9)
       AND ($10='' OR t.category=$10) AND ($11='' OR t.product=$11) AND t.tags @> $12::text[]
       AND ($13='' OR t.channel=$13) AND ($14='' OR strpos(lower(t.subject),lower($14))>0 OR t.number::text=$14)`;
@@ -359,12 +359,12 @@ export async function mutate(session: string | undefined, operation: string, inp
       await client.query(`INSERT INTO service_check_settings (tenant_id,label,specialist_group_id,revision) VALUES($1,$2,$3,$4)
         ON CONFLICT (tenant_id) DO UPDATE SET label=EXCLUDED.label,specialist_group_id=EXCLUDED.specialist_group_id,revision=EXCLUDED.revision`,
       [tenant, label, group, randomUUID()]);
-      return '/manage/service-check';
+      return '/settings/service-check';
     }
     if (operation === 'sla-policy') {
       admin(user);
       await saveSlaPolicy(client, user.tenant_id, input);
-      return '/manage/sla';
+      return '/settings/sla';
     }
     if (operation === 'sla-tier') {
       admin(user);
@@ -381,15 +381,15 @@ export async function mutate(session: string | undefined, operation: string, inp
       writableTicket(ticket);
       if (input.id) {
         const existing = (await client.query('SELECT version FROM canned_replies WHERE tenant_id=$1 AND user_id=$2 AND id=$3 FOR UPDATE', [user.tenant_id, user.id, uuid(input.id)])).rows[0];
-        if (!existing) throw new AppError('Canned reply not found.', 404);
+        if (!existing) throw new AppError('Saved reply not found.', 404);
         expectedVersion(input.canned_version, existing.version);
         if (operation === 'delete-canned') await client.query('DELETE FROM canned_replies WHERE tenant_id=$1 AND user_id=$2 AND id=$3', [user.tenant_id, user.id, input.id]);
-        else await client.query('UPDATE canned_replies SET title=$1,body=$2,version=version+1 WHERE tenant_id=$3 AND user_id=$4 AND id=$5', [text(input.title, 'Title', 100), text(input.body, 'Canned reply', 20000), user.tenant_id, user.id, input.id]);
+        else await client.query('UPDATE canned_replies SET title=$1,body=$2,version=version+1 WHERE tenant_id=$3 AND user_id=$4 AND id=$5', [text(input.title, 'Title', 100), text(input.body, 'Saved reply', 20000), user.tenant_id, user.id, input.id]);
       } else {
-        if (operation === 'delete-canned') throw new AppError('Choose a canned reply.');
+        if (operation === 'delete-canned') throw new AppError('Choose a saved reply.');
         const count = (await client.query('SELECT count(*)::int count FROM canned_replies WHERE tenant_id=$1 AND user_id=$2', [user.tenant_id, user.id])).rows[0].count;
-        if (count >= 100) throw new AppError('Keep up to 100 personal canned replies.', 409);
-        await client.query('INSERT INTO canned_replies(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,$4,$5)', [randomUUID(), user.tenant_id, user.id, text(input.title, 'Title', 100), text(input.body, 'Canned reply', 20000)]);
+        if (count >= 100) throw new AppError('Keep up to 100 personal saved replies.', 409);
+        await client.query('INSERT INTO canned_replies(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,$4,$5)', [randomUUID(), user.tenant_id, user.id, text(input.title, 'Title', 100), text(input.body, 'Saved reply', 20000)]);
       }
       return `/tickets/${ticket.id}`;
     }
@@ -631,7 +631,7 @@ export async function mutate(session: string | undefined, operation: string, inp
       if (target === user.id) throw new AppError('You cannot deactivate your own account.');
       const ownsWork = await client.query(`SELECT 1 FROM users u WHERE u.tenant_id=$1 AND u.id=$2 AND u.role<>'customer' AND
         (EXISTS(SELECT 1 FROM tickets WHERE tenant_id=$1 AND assignee_id=$2) OR EXISTS(SELECT 1 FROM help_articles WHERE tenant_id=$1 AND owner_id=$2))`, [user.tenant_id, target]);
-      if (ownsWork.rowCount) throw new AppError('Use Operations & audit → Departing staff to reassign owned work before deactivating this account.', 409);
+      if (ownsWork.rowCount) throw new AppError('Hand over this person’s tickets and articles first, in Settings → Departing staff, before deactivating this account.', 409);
       const updated = await client.query('UPDATE users SET active=false WHERE tenant_id=$1 AND id=$2', [user.tenant_id, target]);
       if (!updated.rowCount) throw new AppError('Contact not found.', 404);
       await client.query('UPDATE sessions SET revoked_at=now() WHERE tenant_id=$1 AND user_id=$2', [user.tenant_id, target]);
@@ -647,6 +647,6 @@ export async function mutate(session: string | undefined, operation: string, inp
         await client.query('UPDATE tickets SET assignee_id=NULL WHERE tenant_id=$1 AND group_id=$2 AND assignee_id=$3', [user.tenant_id, group, input.user_id]);
       } else await client.query('INSERT INTO group_members(tenant_id,group_id,user_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [user.tenant_id, group, input.user_id]);
     } else throw new AppError('Unknown action.', 404);
-    return '/manage';
+    return operation === 'organization' ? '/settings/organizations' : ['group', 'membership'].includes(operation) ? '/settings/groups' : '/settings/people';
   });
 }

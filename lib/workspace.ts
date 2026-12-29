@@ -12,12 +12,18 @@ export function ticketTags(value: unknown) {
   if (tags.length > 20 || tags.some(tag => tag.length > 60)) throw new AppError('Use up to 20 tags, each at most 60 characters.');
   return tags.sort();
 }
+/** One or more choices, written with commas and always in the same order. */
+function several(value: unknown, allowed: readonly string[]) {
+  if (!value) return '';
+  const chosen = String(value).split(',').map(item => choice(item, allowed));
+  return allowed.filter(item => chosen.includes(item)).join(',');
+}
 export function workspaceFilters(input: Record<string, unknown> = {}) {
   return {
     queue: choice(input.queue || 'open', ['open', 'mine', 'unassigned', 'resolved', 'all']),
     group: input.group ? uuid(input.group) : '',
-    status: input.status ? choice(input.status, ticketStatuses) : '',
-    priority: input.priority ? choice(input.priority, priorities) : '',
+    status: several(input.status, ticketStatuses),
+    priority: several(input.priority, priorities),
     assignee: input.assignee === 'none' ? 'none' : input.assignee ? uuid(input.assignee) : '',
     category: text(input.category ?? '', 'Category', 80, 0),
     product: text(input.product ?? '', 'Product', 80, 0),

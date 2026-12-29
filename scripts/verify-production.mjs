@@ -229,8 +229,8 @@ try {
     assert.equal(assignedInput.get('group_id'),fixture.groups.cedar);
     assert.equal(assignedInput.get('assignee_id'),fixture.users.agent.id);
     await page.getByRole('button',{name:'Edit details',exact:true}).click();
-    assert.equal(await page.getByRole('dialog').getByRole('combobox',{name:'Group',exact:true}).inputValue(),fixture.groups.cedar);
-    assert.equal(await page.getByRole('dialog').getByRole('combobox',{name:'Assigned to',exact:true}).inputValue(),fixture.users.agent.id);
+    assert.equal(await page.locator('select[name="group_id"]').inputValue(),fixture.groups.cedar);
+    assert.equal(await page.locator('select[name="assignee_id"]').inputValue(),fixture.users.agent.id);
     const assignment=(await database().query('SELECT group_id,assignee_id FROM tickets WHERE id=$1',[new URL(ticketUrl).pathname.split('/').pop()])).rows[0];
     assert.deepEqual(assignment,{group_id:fixture.groups.cedar,assignee_id:fixture.users.agent.id});
     if(process.argv.includes('--ticket-assignment-only')) {
@@ -258,7 +258,7 @@ try {
       await page.setViewportSize({width:390,height:844});
       await page.screenshot({path:'test-results/inbox-mobile.png',fullPage:true});
       await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:'test-results/inbox-desktop.png',fullPage:true});
-      await login('admin');await page.goto(origin+'/manage');await page.getByRole('heading',{name:'People & teams'}).waitFor();
+      await login('admin');await page.goto(origin+'/manage');await page.waitForURL(origin+'/settings/people');await page.getByRole('heading',{name:'People',exact:true}).waitFor();
       await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:'test-results/people-mobile.png',fullPage:true});
       await login('customer');const directoryDenied=await page.goto(origin+'/manage');assert.equal(directoryDenied.status(),404);await page.goto(ticketUrl);
       assert.equal(await page.getByText('SYNTHETIC-PRIVATE-STAFF-ONLY',{exact:true}).count(),0);
@@ -286,7 +286,7 @@ try {
       await browserOperations({ browser, fixture, origin });
       await browserAttachments({ browser, fixture, origin });
       await login('admin');
-      await page.goto(origin+'/manage');
+      await page.goto(origin+'/settings/people');
       await page.getByRole('button',{name:'Add person',exact:true}).click();
       const invites=page.locator('form').filter({has:page.getByLabel('Initial password (optional)',{exact:true})});
       const inviteEmail='invitation-browser@example.invalid';

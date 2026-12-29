@@ -88,6 +88,8 @@
   [data-auth-card] [data-action="primary"]:hover:not(:disabled) { background: #1d4ed8; }
   [data-auth-card] [data-action="secondary"]:hover:not(:disabled) { background: var(--auth-canvas); }
 }
+[data-auth-card] [data-action="primary"]:focus-visible { background: #1d4ed8; }
+[data-auth-card] [data-action="secondary"]:focus-visible { background: var(--auth-canvas); }
 [data-auth-page] [data-auth-card] [data-action]:focus-visible { outline: 2px solid rgb(37 99 235 / 45%); outline-offset: 2px; box-shadow: none; }
 [data-auth-card] [data-action]:disabled { opacity: .6; cursor: default; }
 

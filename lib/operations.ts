@@ -77,7 +77,7 @@ export async function mutateOperations(client: PoolClient, user: Actor, operatio
   else if (operation === 'ops-depart') await depart(client, user, input);
   else if (operation === 'ops-archive') await archive(client, user, input);
   else throw new AppError('Unknown operation.', 404);
-  return '/manage/operations';
+  return '/settings/activity';
 }
 export async function operationsData(session: string | undefined, pageInput = '1') {
   if (!/^[1-9]\d{0,4}$/.test(pageInput)) throw new AppError('Invalid page.');
@@ -87,7 +87,7 @@ export async function operationsData(session: string | undefined, pageInput = '1
     const people = (await client.query<{ id: string; name: string; role: string }>("SELECT id,name,role FROM users WHERE tenant_id=$1 AND active AND role<>'customer' ORDER BY name,id", [user.tenant_id])).rows;
     const tickets = (await client.query<{ id: string; subject: string; number: string; status: string; version: number; archived_at: Date | null }>('SELECT id,subject,number,status,version,archived_at FROM tickets WHERE tenant_id=$1 AND merged_into IS NULL ORDER BY number DESC LIMIT 25 OFFSET $2', [user.tenant_id, offset])).rows;
     const files = (await client.query<{ id: string; filename: string; archived_at: Date | null; archive_version: number }>('SELECT id,filename,archived_at,archive_version FROM attachments WHERE tenant_id=$1 ORDER BY created_at DESC,id LIMIT 25 OFFSET $2', [user.tenant_id, offset])).rows;
-    const events = (await client.query<{ id: string; kind: string; name: string; resource_id: string | null; detail: Record<string, unknown>; created_at: Date }>('SELECT e.*,u.name FROM operation_events e JOIN users u ON u.tenant_id=e.tenant_id AND u.id=e.actor_id WHERE e.tenant_id=$1 ORDER BY e.id DESC LIMIT 25 OFFSET $2', [user.tenant_id, offset])).rows;
+    const events = (await client.query<{ id: string; kind: string; actor_id: string; name: string; resource_id: string | null; detail: Record<string, unknown>; created_at: Date }>('SELECT e.*,u.name FROM operation_events e JOIN users u ON u.tenant_id=e.tenant_id AND u.id=e.actor_id WHERE e.tenant_id=$1 ORDER BY e.id DESC LIMIT 25 OFFSET $2', [user.tenant_id, offset])).rows;
     const totals = (await client.query<{ tickets: number; files: number; events: number }>(`SELECT (SELECT count(*)::int FROM tickets WHERE tenant_id=$1 AND merged_into IS NULL) tickets,(SELECT count(*)::int FROM attachments WHERE tenant_id=$1) files,(SELECT count(*)::int FROM operation_events WHERE tenant_id=$1) events`, [user.tenant_id])).rows[0];
     return { user, people, tickets, files, events, totals, page, pages: Math.max(1, Math.ceil(Math.max(totals.tickets, totals.files, totals.events) / 25)) };
   });

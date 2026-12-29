@@ -26,7 +26,7 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     return response.json();
   }
   async function saveEditor(status) {
-    if (status) await choose(admin.getByRole('combobox', { name: 'Publication state', exact: true }), status);
+    if (status) await choose(admin.getByRole('combobox', { name: 'Status', exact: true }), status);
     await saved(admin, admin.getByRole('button', { name: 'Save article', exact: true }));
   }
   async function absent(page, path, secrets) {
@@ -62,8 +62,8 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     await anonymous.goto(origin + '/help');
     await anonymous.getByRole('textbox', { name: 'Business workspace', exact: true }).fill('synthetic-cedar');
     await Promise.all([anonymous.waitForURL(origin + root), anonymous.getByRole('button', { name: 'Open help centre', exact: true }).click()]);
-    await anonymous.getByRole('textbox', { name: 'Search help', exact: true }).fill(marker);
-    await Promise.all([anonymous.waitForURL(/[?&]q=/), anonymous.getByRole('button', { name: 'Search articles', exact: true }).click()]);
+    await anonymous.getByRole('searchbox', { name: 'Search help', exact: true }).fill(marker);
+    await anonymous.waitForURL(/[?&]q=/);
     await anonymous.getByRole('link', { name: marker + ' original', exact: true }).click();
     await anonymous.locator('.help-article').getByText(unsafe, { exact: true }).waitFor();
     assert.equal(await anonymous.locator('.help-article script').count(), 0);
@@ -93,14 +93,14 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     assert.equal((await anonymous.request.get(origin + '/help/synthetic-harbor/' + id)).status(), 404);
     await action(customer, 'customer', 'knowledge-restore', { id, version: '3', revision: '1' }, 403);
     await action(admin, 'admin', 'knowledge-save', { ...base, id, version: '3', title: marker + ' concurrent', body: unsafe });
-    await admin.locator('summary').filter({ hasText: /^Revision 1 ·/ }).click();
-    await admin.getByRole('button', { name: 'Restore revision 1 as draft', exact: true }).click();
+    await admin.locator('summary').filter({ hasText: /^Version 1 ·/ }).click();
+    await admin.getByRole('button', { name: 'Restore version 1 as draft', exact: true }).click();
     await admin.getByRole('alert').getByText('This article changed. Reload before saving.', { exact: true }).waitFor();
     await admin.reload();
-    await admin.locator('summary').filter({ hasText: /^Revision 1 ·/ }).click();
-    await saved(admin, admin.getByRole('button', { name: 'Restore revision 1 as draft', exact: true }));
+    await admin.locator('summary').filter({ hasText: /^Version 1 ·/ }).click();
+    await saved(admin, admin.getByRole('button', { name: 'Restore version 1 as draft', exact: true }));
     assert.equal(await admin.getByRole('textbox', { name: 'Article title', exact: true }).inputValue(), marker + ' original');
-    assert.equal(await chosen(admin.getByRole('combobox', { name: 'Publication state', exact: true })), 'draft');
+    assert.equal(await chosen(admin.getByRole('combobox', { name: 'Status', exact: true })), 'draft');
     assert.equal((await anonymous.request.get(origin + root + '/' + id)).status(), 404);
     await saveEditor('archived');
     assert.equal((await customer.request.get(origin + root + '/' + id)).status(), 404);
@@ -148,6 +148,13 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     await customer.setViewportSize({ width: 390, height: 844 });
     await customer.goto(origin + root);
     assert.ok(await customer.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Responsive help has no horizontal overflow');
+    await admin.goto(origin + '/manage/knowledge'); await admin.locator('tbody a').first().click(); await admin.waitForURL(/knowledge\/[a-f0-9-]{36}/);
+    // Text that is not saved is never lost without a question.
+    const text = admin.getByRole('textbox', { name: 'Article text', exact: true }), kept = await text.inputValue(), address = admin.url();
+    await text.fill('Not saved yet'); await admin.getByRole('link', { name: 'Reports', exact: true }).click();
+    await admin.getByRole('button', { name: 'Keep editing', exact: true }).click(); assert.equal(await text.inputValue(), 'Not saved yet'); assert.equal(admin.url(), address);
+    await admin.getByRole('link', { name: 'Reports', exact: true }).click(); await admin.getByRole('button', { name: 'Leave', exact: true }).click(); await admin.waitForURL(origin + '/reports');
+    await admin.goto(address); assert.equal(await text.inputValue(), kept);
     assert.deepEqual(errors, []);
     console.log('PASS: knowledge Chromium covers anonymous/customer/staff/business HTML/RSC isolation, plain-text safety, categories/owners, draft/review/publish/archive, immutable restore/conflicts and requester-only satisfaction cycles/replay/privacy without queued mail.');
   } finally { await Promise.all(contexts.map(context => context.close())); }

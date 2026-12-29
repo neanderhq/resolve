@@ -5,8 +5,8 @@ import { handlePageError, sessionToken } from '../../ui';
 
 export default async function NewTicket() {
   const session = await sessionToken(), { user, groups } = await workspaceData(session).catch(handlePageError);
-  return <div className="mx-auto w-full max-w-3xl">
+  return <>
     <PageHeading title="New ticket" description={user.role === 'customer' ? 'Tell us what happened. We answer in the same conversation.' : 'Record a request for a customer.'} />
     <section data-panel="" className="p-6 max-sm:p-4"><NewTicketForm session={session} role={user.role} groups={groups} page /></section>
-  </div>;
+  </>;
 }

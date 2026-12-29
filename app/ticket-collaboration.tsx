@@ -10,13 +10,13 @@ import { ActionForm, SubmitButton } from './forms';
 type Canned = { id: string; title: string; body: string; version: number };
 export function CannedReplies({ ticketId, actorId, replies }: { ticketId: string; actorId: string; replies: Canned[] }) {
   const fields = <><input type="hidden" name="ticket_id" value={ticketId} /><input type="hidden" name="actor_id" value={actorId} /></>;
-  return <Fold id="personal-canned-replies" title={<span>Your personal canned replies ({replies.length})</span>}>
+  return <Fold id="personal-canned-replies" title={<span>Your personal saved replies ({replies.length})</span>}>
     <p className="text-xs text-muted-foreground">Saved text belongs only to you. Inserting it never sends it.</p>
     {replies.map(reply => <Fold inline key={reply.id} title={reply.title}><div className="grid gap-3">
-      <ActionForm operation="save-canned" className="gap-3" actions={<SubmitButton variant="secondary">Update canned reply</SubmitButton>}>{fields}<input type="hidden" name="id" value={reply.id} /><input type="hidden" name="canned_version" value={reply.version} /><Field label="Reply title"><Input name="title" maxLength={100} defaultValue={reply.title} required /></Field><Field label="Reply text"><Textarea name="body" maxLength={20000} defaultValue={reply.body} required /></Field></ActionForm>
+      <ActionForm operation="save-canned" className="gap-3" actions={<SubmitButton variant="secondary">Update saved reply</SubmitButton>}>{fields}<input type="hidden" name="id" value={reply.id} /><input type="hidden" name="canned_version" value={reply.version} /><Field label="Reply title"><Input name="title" maxLength={100} defaultValue={reply.title} required /></Field><Field label="Reply text"><Textarea name="body" maxLength={20000} defaultValue={reply.body} required /></Field></ActionForm>
       <ActionForm operation="delete-canned" actions={<SubmitButton variant="ghost" pending="Deleting…" className="max-w-full text-destructive">{`Delete ${reply.title}`}</SubmitButton>}>{fields}<input type="hidden" name="id" value={reply.id} /><input type="hidden" name="canned_version" value={reply.version} /></ActionForm>
     </div></Fold>)}
-    <div data-new-reply=""><ActionForm operation="save-canned" className="gap-3" actions={<><SubmitButton variant="secondary">Save canned reply</SubmitButton><Button type="button" variant="ghost" onClick={() => document.getElementById(`composer-${ticketId}-reply`)?.focus()}>Return to public reply</Button></>}>{fields}
+    <div data-new-reply=""><ActionForm operation="save-canned" className="gap-3" actions={<><SubmitButton variant="secondary">Save reply</SubmitButton><Button type="button" variant="ghost" onClick={() => document.getElementById(`composer-${ticketId}-reply`)?.focus()}>Return to public reply</Button></>}>{fields}
       <Field label="New reply title"><Input name="title" maxLength={100} required /></Field><Field label="New reply text"><Textarea name="body" maxLength={20000} required /></Field></ActionForm></div>
   </Fold>;
 }

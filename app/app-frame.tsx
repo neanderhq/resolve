@@ -2,13 +2,15 @@
 import { startTransition, useEffect, useLayoutEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type SyntheticEvent } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Activity, AtSign, BarChart3, BookOpen, Inbox, LifeBuoy, MailWarning, ShieldCheck, Timer, Users, X } from 'lucide-react';
+import { AtSign, BarChart3, BookOpen, Inbox, LifeBuoy, MailWarning, Settings, X } from 'lucide-react';
 import { AppShell, type Destination } from '@/components/house/app-shell';
 import { PageEnter, PageSkeleton, Shimmer } from '@/components/house/motion';
 import { ProductIcon, productName } from '@/components/house/shell';
 import { Button } from '@/components/ui/button';
 import { notifyComposerLogout, storedComposerBrowser } from '../lib/composer-logout.ts';
 import { forgetPages, held } from './held.ts';
+import { SettingsFrame } from './settings-frame';
+import { settingsMenu } from './settings-menu.ts';
 import { roleLabel } from './status';
 import { Toast } from './toast';
 
@@ -26,18 +28,15 @@ export function PageInfo({ label, composerBrowser }: Info) {
   return null;
 }
 
-function destinations(user: FrameUser): { groups: { caption: string; items: Destination[] }[]; manage: Destination[] } {
+function destinations(user: FrameUser): { caption: string; items: Destination[] }[] {
   const staff = user.role !== 'customer', admin = user.role === 'admin';
   const help = { href: `/help/${user.slug}`, label: 'Help centre', icon: LifeBuoy }, tickets = { href: '/', label: 'Tickets', icon: Inbox };
-  return {
-    groups: [{ caption: 'Workspace', items: staff ? [tickets, { href: '/notifications', label: 'Mentions', icon: AtSign }, help, { href: '/manage/knowledge', label: 'Knowledge base', icon: BookOpen }, { href: '/reports', label: 'Reports', icon: BarChart3 }] : [tickets, help] }],
-    manage: staff ? [{ href: '/manage', label: 'People & teams', icon: Users }, ...(admin ? [
-      { href: '/manage/sla', label: 'SLA policies', icon: Timer }, { href: '/manage/service-check', label: 'Service check', icon: Activity },
-      { href: '/intake', label: 'Email triage', icon: MailWarning }, { href: '/manage/operations', label: 'Operations & audit', icon: ShieldCheck },
-    ] : [])] : [],
-  };
+  return [{ caption: 'Workspace', items: staff ? [tickets, { href: '/notifications', label: 'Mentions', icon: AtSign }, ...(admin ? [{ href: '/intake', label: 'Email triage', icon: MailWarning }] : []),
+    help, { href: '/manage/knowledge', label: 'Knowledge base', icon: BookOpen }, { href: '/reports', label: 'Reports', icon: BarChart3 }] : [tickets, help] }];
 }
-const inside = (path: string, href: string) => path === href || (href === '/' ? path.startsWith('/tickets/') : href !== '/manage' && path.startsWith(href + '/'));
+const manage: Destination[] = [{ href: '/settings/profile', label: 'Settings', icon: Settings }];
+const inSettings = (path: string) => path.startsWith('/settings');
+const inside = (path: string, href: string) => path === href || (href === '/' ? path.startsWith('/tickets/') : href === '/settings/profile' ? inSettings(path) : path.startsWith(href + '/'));
 
 const appPage = (link: HTMLAnchorElement) => {
   const url = new URL(link.href);
@@ -74,8 +73,10 @@ function useHeldPages(path: string) {
 }
 
 /** The coming page's title, and a shimmer in the shape of what follows. */
-function Loading({ title, path }: { title?: string; path: string }) {
+function Loading({ title, path, role }: { title?: string; path: string; role: string }) {
   const record = /^\/(tickets|manage\/knowledge)\/./.test(path), bar = (width: string, key: number) => <Shimmer key={key} className={`h-5 rounded-md ${width}`} />;
+  // Inside Settings the title and the menu are already right; only the part beside them is still coming.
+  if (inSettings(path)) return <PageSkeleton label="Loading page"><SettingsFrame role={role} target={path}><Shimmer className="mb-2 h-6 w-40 rounded-md" /><Shimmer className="mb-5 h-5 w-80 max-w-full rounded-md" /><div data-panel="" className="divide-y divide-edge">{['w-2/5', 'w-3/5', 'w-1/2', 'w-2/3'].map((width, key) => <div key={key} className="px-6 py-5">{bar(width, key)}</div>)}</div></SettingsFrame></PageSkeleton>;
   return <PageSkeleton label="Loading page">
     {title && !record ? <h1 className="mb-7 text-2xl leading-8 font-semibold tracking-tight">{title}</h1> : <Shimmer className="mb-7 h-8 w-72 max-w-full rounded-lg" />}
     {record ? <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]"><div data-panel="" className="grid gap-5 p-6">{['w-1/3', 'w-4/5', 'w-3/5', 'w-1/3', 'w-2/3'].map(bar)}</div><div data-panel="" className="grid content-start gap-5 p-6">{['w-1/2', 'w-3/4', 'w-2/3', 'w-3/5'].map(bar)}</div></div>
@@ -124,16 +125,18 @@ export function AppFrame({ user, children }: { user: FrameUser | null; children:
     }
   }
 
-  const { groups, manage } = destinations(user), all = [...groups.flatMap(group => group.items), ...manage];
-  const at = all.find(item => inside(path, item.href)), going = target && all.find(item => inside(target, item.href));
-  const crumbs = going ? [{ label: going.label, ...(going.href === target ? {} : { href: going.href }) }] : !at ? [{ label: 'Page not found' }] : at.href === path ? [{ label: at.label }]
-    : [{ label: at.label, href: at.href }, { label: page.label ?? (path === '/tickets/new' ? 'New ticket' : path.startsWith('/tickets/') ? 'Ticket' : 'Article') }];
+  const groups = destinations(user), all = [...groups[0].items, ...manage];
+  const at = all.find(item => inside(path, item.href)), going = target ? all.find(item => inside(target, item.href)) : undefined;
+  // Group / Page / Record. While the next page is on its way, the path already names it.
+  const here = target ?? path, shownPage = going ?? at, part = inSettings(here) ? settingsMenu(user.role).flatMap(group => group.items).find(item => item.href === here) : undefined;
+  const crumbs = !shownPage ? [{ label: 'Page not found' }] : inSettings(here) ? [{ label: 'Settings', href: '/settings/profile' }, { label: part?.label ?? 'Page not found' }]
+    : [{ label: groups[0].caption }, { label: shownPage.label, href: shownPage.href }, ...(shownPage.href === here || going ? [] : [{ label: page.label ?? (path === '/tickets/new' ? 'New ticket' : path.startsWith('/tickets/') ? 'Ticket' : 'Article') }])];
   return <div className="contents" onPointerOver={near} onFocus={near}><AppShell link={Link} brand={{ name: productName, href: '/', mark: <ProductIcon /> }} workspace={{ name: user.business }} groups={groups} manage={manage}
     account={{ id: user.id, name: user.name, role: roleLabel(user.role), email: user.email, signOut, signingOut }}
-    current={(going || at)?.href ?? ''} crumbs={crumbs} onNavigate={(_, href) => go(href)}>
+    current={shownPage?.href ?? ''} crumbs={crumbs} onNavigate={(_, href) => go(href)}>
     <div data-page-stack="" data-leaving={Boolean(target)}>
-      <div onClick={followed}><PageEnter page={path}>{children}</PageEnter></div>
-      {target && <Loading title={going ? going.label : undefined} path={target} />}
+      <div onClick={followed}><PageEnter page={inSettings(path) ? '/settings' : path}>{children}</PageEnter></div>
+      {target && <Loading title={going?.label} path={target} role={user.role} />}
     </div>
     {error && <div role="alert" data-content-enter="" className="fixed right-4 bottom-4 z-50 flex max-w-sm items-start gap-2 rounded-xl border border-edge bg-popover p-3 ps-4 shadow-lg"><p className="py-2">{error}</p><Button type="button" variant="ghost" size="icon" aria-label="Dismiss" onClick={() => setError('')}><X aria-hidden="true" /></Button></div>}
     <Toast />

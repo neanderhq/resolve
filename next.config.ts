@@ -7,6 +7,15 @@ const config: NextConfig = {
   serverExternalPackages: ["@aws-sdk/client-scheduler"],
   // Worker imports run outside the Next bundle; include their parser assets.
   outputFileTracingIncludes: { '/api/files': ['./lib/file-validator.mjs', './node_modules/pdfjs-dist/**/*', './node_modules/sharp/**/*', './node_modules/@img/**/*', './node_modules/@napi-rs/**/*', './node_modules/.pnpm/@napi-rs+canvas*/node_modules/@napi-rs/**/*'], '/api/mail/resend': ['./lib/file-validator.mjs', './node_modules/pdfjs-dist/**/*', './node_modules/sharp/**/*', './node_modules/@img/**/*', './node_modules/@napi-rs/**/*', './node_modules/.pnpm/@napi-rs+canvas*/node_modules/@napi-rs/**/*'] },
+  // Set-up pages live in Settings. Old links and bookmarks lead there.
+  async redirects() {
+    const moved = (source: string, destination: string, tab?: string) => ({ source, destination, permanent: false, ...(tab ? { has: [{ type: 'query' as const, key: 'tab', value: tab }] } : {}) });
+    return [
+      moved('/manage', '/settings/organizations', 'organizations'), moved('/manage', '/settings/groups', 'groups'), moved('/manage', '/settings/people'),
+      moved('/manage/sla', '/settings/sla'), moved('/manage/service-check', '/settings/service-check'),
+      moved('/manage/operations', '/settings/departing', 'staff'), moved('/manage/operations', '/settings/archive', '(?:tickets|files)'), moved('/manage/operations', '/settings/activity', 'audit'), moved('/manage/operations', '/settings/people'),
+    ];
+  },
   async headers() {
     return [{ source: '/:path*', headers: [
       { key: 'X-Content-Type-Options', value: 'nosniff' },

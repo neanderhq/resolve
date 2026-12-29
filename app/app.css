@@ -59,3 +59,15 @@ html.dark [data-progress-track] { background: #383838; }
 @media (forced-colors: none) {
   body :is([role="menuitem"], [role="option"], [role="menuitemradio"], [role="menuitemcheckbox"])[data-highlighted] { background: var(--accent); }
 }
+
+/* A long title wraps in its own space, so the buttons keep their place at the right. */
+@media (min-width: 640px) {
+  [data-page-heading] { flex-wrap: nowrap; align-items: flex-start; }
+  [data-page-heading] > [data-heading-actions] { flex-shrink: 0; min-height: 56px; }
+}
+
+/* On a phone the settings menu is one line that scrolls sideways, to the edge of the screen. */
+@media (max-width: 767px) {
+  nav[data-settings-menu] { align-self: stretch; margin-inline: -16px; padding-inline: 16px; overflow-x: auto; scrollbar-width: none; }
+  nav[data-settings-menu]::-webkit-scrollbar { display: none; }
+}

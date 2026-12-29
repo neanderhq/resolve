@@ -74,7 +74,7 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     for (const member of [fixture.users.agent.id, fixture.users.manager.id, extraAgent, inactive]) await database().query('INSERT INTO group_members(tenant_id,group_id,user_id) VALUES($1,$2,$3)', [tenant, group, member]);
     const admin = await login('admin'), customer = await login('customer'), foreign = await login('otherAdmin');
     await admin.goto(origin + '/manage');
-    await admin.getByRole('link', { name: 'SLA policies', exact: true }).click();
+    await admin.getByRole('navigation', { name: 'Settings', exact: true }).getByRole('link', { name: 'SLA policies', exact: true }).click();
     await admin.getByRole('heading', { name: 'SLA policies', exact: true }).waitFor();
     const newPolicy = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Create SLA policy', exact: true }) });
     const configure = async (name, scopedGroup = '') => {
@@ -84,21 +84,21 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
       await choose(newPolicy.getByRole('combobox', { name: 'Group', exact: true }), scopedGroup);
       await newPolicy.getByLabel('First human response (business minutes)', { exact: true }).fill('1');
       await newPolicy.getByLabel('Resolution (business minutes)', { exact: true }).fill('2');
-      await newPolicy.getByLabel('IANA time zone', { exact: true }).fill('America/New_York');
+      await newPolicy.getByLabel('Time zone', { exact: true }).fill('America/New_York');
       for (const day of ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']) await newPolicy.getByLabel(day + ' hours', { exact: true }).fill('00:00-24:00');
-      await newPolicy.getByRole('textbox', { name: 'Holidays (one local YYYY-MM-DD date per line)', exact: true }).fill('2099-12-25');
-      await choose(newPolicy.getByRole('combobox', { name: 'Route unassigned tickets to group (round robin)', exact: true }), group);
-      await choose(newPolicy.getByRole('combobox', { name: 'Escalation priority after breach', exact: true }), 'urgent');
-      await newPolicy.getByLabel('Pending-customer follow-up delay (wall minutes)', { exact: true }).fill('1');
-      await newPolicy.getByLabel('Resolved closure-review delay (wall minutes)', { exact: true }).fill('1');
+      await newPolicy.getByRole('textbox', { name: 'Holidays', exact: true }).fill('2099-12-25');
+      await choose(newPolicy.getByRole('combobox', { name: 'Hand unassigned tickets to a group, in turn', exact: true }), group);
+      await choose(newPolicy.getByRole('combobox', { name: 'Priority after a missed target', exact: true }), 'urgent');
+      await newPolicy.getByLabel('Remind staff when a customer is silent (minutes)', { exact: true }).fill('1');
+      await newPolicy.getByLabel('Remind staff to close a resolved ticket (minutes)', { exact: true }).fill('1');
     };
     await configure(marker);
-    await newPolicy.getByLabel('IANA time zone', { exact: true }).fill('Not/AZone');
+    await newPolicy.getByLabel('Time zone', { exact: true }).fill('Not/AZone');
     const [invalid] = await Promise.all([admin.waitForResponse(response => new URL(response.url()).pathname === '/api/actions/sla-policy'), newPolicy.getByRole('button', { name: 'Create SLA policy', exact: true }).click()]);
     assert.equal(invalid.status(), 400);
     await newPolicy.getByRole('alert').waitFor();
-    assert.equal(await newPolicy.getByRole('alert').textContent(), 'Choose a valid IANA time zone.');
-    await newPolicy.getByLabel('IANA time zone', { exact: true }).fill('America/New_York');
+    assert.equal(await newPolicy.getByRole('alert').textContent(), 'Enter a valid time zone, for example Europe/Paris.');
+    await newPolicy.getByLabel('Time zone', { exact: true }).fill('America/New_York');
     await save(admin, 'sla-policy', newPolicy.getByRole('button', { name: 'Create SLA policy', exact: true }));
     const groupedName = 'Grouped ' + marker;
     await configure(groupedName, group);
@@ -134,8 +134,8 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     await admin.goto(ticketUrl);
     const targets = admin.getByRole('region', { name: 'Service targets' });
     await targets.getByText(groupedName + ' · America/New_York', { exact: true }).waitFor();
-    await targets.getByText('Response breached at', { exact: false }).waitFor();
-    await targets.getByText('Resolution breached at', { exact: false }).waitFor();
+    await targets.getByText('Response target missed on', { exact: false }).waitFor();
+    await targets.getByText('Resolution target missed on', { exact: false }).waitFor();
     await admin.getByRole('heading', { name: 'Automation activity', exact: true }).waitFor();
     await admin.getByText('SLA breach raised priority to urgent.', { exact: false }).waitFor();
     await unfold(admin.getByText('Add a private note', { exact: true }));
@@ -148,10 +148,10 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     const replied = (await database().query('SELECT state FROM ticket_sla WHERE ticket_id=$1', [id])).rows[0].state;
     assert.ok(replied.responseAt);
     const setStatus = async status => {
-      const form = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Update state', exact: true }) });
-      await choose(form.getByRole('combobox', { name: 'Lifecycle state', exact: true }), status);
+      const form = admin.locator('form').filter({ has: admin.getByRole('button', { name: 'Update status', exact: true }) });
+      await choose(form.getByRole('combobox', { name: 'Status', exact: true }), status);
       if (status === 'resolved') await form.getByLabel('Resolution details', { exact: true }).fill('Synthetic SLA browser resolution.');
-      await save(admin, 'status', form.getByRole('button', { name: 'Update state', exact: true }));
+      await save(admin, 'status', form.getByRole('button', { name: 'Update status', exact: true }));
     };
     await setStatus('pending_customer');
     await targets.getByText('Paused — waiting for customer', { exact: true }).waitFor();
@@ -165,11 +165,11 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
     await setStatus('open');
     const reopened = (await database().query('SELECT state FROM ticket_sla WHERE ticket_id=$1', [id])).rows[0].state;
     assert.equal(reopened.responseAt, replied.responseAt); assert.ok(reopened.resolutionElapsed >= replied.resolutionElapsed); assert.deepEqual(reopened.breaches, replied.breaches);
-    await admin.goto(origin + '/manage/sla');
+    await admin.goto(origin + '/settings/sla');
     await admin.getByRole('button', { name: groupedName, exact: true }).click();
     const existing = admin.getByRole('dialog', { name: groupedName, exact: true }).locator('form');
     assert.equal(await existing.getByLabel('Sunday hours', { exact: true }).inputValue(), '00:00-24:00');
-    assert.equal(await existing.getByRole('textbox', { name: 'Holidays (one local YYYY-MM-DD date per line)', exact: true }).inputValue(), '2099-12-25');
+    assert.equal(await existing.getByRole('textbox', { name: 'Holidays', exact: true }).inputValue(), '2099-12-25');
     await existing.getByLabel('First human response (business minutes)', { exact: true }).fill('60');
     await existing.getByLabel('Resolution (business minutes)', { exact: true }).fill('120');
     await save(admin, 'sla-policy', existing.getByRole('button', { name: 'Save SLA policy', exact: true }));
@@ -201,11 +201,11 @@ export async function browserSla({ browser, fixture, origin, runJob, restartWeb 
       assert.ok(!(await customer.content()).includes(reminder));
     }
     await customer.goto(ticketUrl); assert.ok(!(await customer.content()).includes(marker + ' private note'));
-    assert.equal((await customer.goto(origin + '/manage/sla')).status(), 404);
+    assert.equal((await customer.goto(origin + '/settings/sla')).status(), 404);
     assert.equal((await customer.request.post(origin + '/api/actions/sla-policy', { headers: { origin }, form: { name: 'Denied policy' } })).status(), 403);
-    await foreign.goto(origin + '/manage/sla'); assert.ok(!(await foreign.content()).includes(marker));
+    await foreign.goto(origin + '/settings/sla'); assert.ok(!(await foreign.content()).includes(marker));
     assert.equal((await foreign.goto(ticketUrl)).status(), 404);
-    await admin.goto(origin + '/manage/sla'); await admin.setViewportSize({ width: 390, height: 844 });
+    await admin.goto(origin + '/settings/sla'); await admin.setViewportSize({ width: 390, height: 844 });
     assert.ok(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await admin.screenshot({ path: 'test-results/sla-policy-mobile.png', fullPage: true });
     await admin.setViewportSize({ width: 1440, height: 1000 }); await admin.goto(ticketUrl);

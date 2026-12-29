@@ -4,24 +4,28 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Popover } from 'radix-ui';
 import { Bookmark, ChevronLeft, ChevronRight, Inbox, ListFilter, Plus, Search, SearchX, Trash2, X } from 'lucide-react';
-import { InitialsAvatar } from '@/components/house/initials-avatar';
 import { PanelEnter, SlideMark } from '@/components/house/motion';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
-import { Empty, TableFrame } from '@/components/ui/display';
+import { Empty, Person, TableFrame } from '@/components/ui/display';
 import { Field, FieldRow } from '@/components/ui/field';
 import { Checkbox, Input, Textarea } from '@/components/ui/input';
+import { MultiSelect } from '@/components/ui/multi-select';
 import { Select } from '@/components/ui/select';
 import { TabCount, tabItem, tabMark, tabTrack } from '@/components/ui/page-tabs';
 import { inboxDefaults, inboxLink, type InboxFilters } from '../lib/inbox-link.ts';
 import type { Named, Ticket } from '../lib/resolve.ts';
 import { priorities, ticketStatuses } from '../lib/ticket-options.ts';
 import { ActionForm, SubmitButton, WorkspaceTitle } from './forms';
-import { DateLabel, Priority, Status, channelLabel, words } from './status';
+import { DateLabel, Status, channelLabel, words } from './status';
 
 const sorts = { updated_desc: 'Recently updated', created_desc: 'Newest first', created_asc: 'Oldest first', priority_desc: 'Highest priority', number_desc: 'Ticket number' };
 const channels = ['portal', 'phone', 'walk_up', 'email'];
 const queues = { staff: [['open', 'All open'], ['mine', 'Assigned to you'], ['unassigned', 'Unassigned'], ['resolved', 'Resolved'], ['all', 'All tickets']], customer: [['open', 'Open'], ['resolved', 'Resolved'], ['all', 'All tickets']] };
+
+// A status that this list can never hold is not offered.
+const held = (queue: string) => ticketStatuses.filter(status => queue === 'all' || ['resolved', 'closed'].includes(status) === (queue === 'resolved'));
+const listed = (value: string) => value ? value.split(',') : [];
 
 type Props = {
   actorId: string; staff: boolean; afterSetup: boolean; tickets: Ticket[]; counts: Record<string, number>; groups: Named[]; assignees: Named[];
@@ -35,6 +39,9 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
   const order = openView ? tabs.length + views.findIndex(view => view.id === openView) : tabs.findIndex(([key]) => key === filters.queue);
   const go = (href: string, next = tab, replace = false) => start(() => { showTab(next); router[replace ? 'replace' : 'push'](href, { scroll: false }); });
   const change = (part: Partial<InboxFilters>) => go(inboxLink({ ...filters, ...part }), filters.queue);
+  // Ticks show at once and add up, also while the list is still loading.
+  const [statuses, tickStatuses] = useOptimistic(listed(filters.status)), [ranks, tickRanks] = useOptimistic(listed(filters.priority));
+  const tick = (key: 'status' | 'priority', next: string[]) => start(() => { (key === 'status' ? tickStatuses : tickRanks)(next); router.push(inboxLink({ ...filters, status: statuses.join(','), priority: ranks.join(','), [key]: next.join(',') }), { scroll: false }); });
 
   // The search answers while typing. An answer that arrives late never overwrites newer text.
   const [text, setText] = useState(filters.search), [sent, setSent] = useState(filters.search), [seen, setSeen] = useState(filters.search);
@@ -49,11 +56,9 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
   const chips: [keyof InboxFilters, string][] = [];
   if (filters.group) chips.push(['group', `Group: ${named(groups, filters.group)}`]);
   if (filters.assignee) chips.push(['assignee', `Assignee: ${filters.assignee === 'none' ? 'Unassigned' : named(assignees, filters.assignee)}`]);
-  if (filters.status) chips.push(['status', `Status: ${words(filters.status)}`]);
-  if (filters.priority) chips.push(['priority', `Priority: ${words(filters.priority)}`]);
   if (filters.channel) chips.push(['channel', `Channel: ${channelLabel(filters.channel)}`]);
   for (const key of ['category', 'product', 'tags'] as const) if (filters[key]) chips.push([key, `${words(key)}: ${filters[key]}`]);
-  const narrowed = chips.length > 0 || filters.search !== '', cleared = { ...inboxDefaults, queue: filters.queue, sort: filters.sort, page_size: filters.page_size };
+  const narrowed = chips.length > 0 || Boolean(filters.search || filters.status || filters.priority), cleared = { ...inboxDefaults, queue: filters.queue, sort: filters.sort, page_size: filters.page_size };
   const view = views.find(item => item.id === openView);
   const [selected, setSelected] = useState<string[]>([]);
   const chosen = tickets.filter(ticket => selected.includes(ticket.id)), selectable = tickets.filter(ticket => !ticket.merged_into);
@@ -62,20 +67,22 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
   const filter = (key: keyof InboxFilters, label: string, any: string, options: [string, string][]) => <Field label={label}><Select value={filters[key]} onValueChange={value => change({ [key]: value })} options={[{ value: '', label: any }, ...options.map(([value, name]) => ({ value: value, label: name }))]} /></Field>;
 
   return <>
-    <div data-page-heading=""><div><WorkspaceTitle afterSetup={afterSetup}>Tickets</WorkspaceTitle>{!staff && <p>Your requests and the conversations shared with you.</p>}</div>
+    <div data-page-heading=""><div><WorkspaceTitle afterSetup={afterSetup}>Tickets</WorkspaceTitle><p>{staff ? 'Requests from your customers, and who answers them.' : 'Your requests and the conversations shared with you.'}</p></div>
       <div data-heading-actions=""><Modal drawer at="ticket" look="default" label="New ticket" icon={<Plus aria-hidden="true" />} title="New ticket" description={staff ? 'Record a request for a customer.' : 'Tell us what happened. We answer in the same conversation.'}>{newTicket}</Modal></div></div>
 
     <div>
       <div className="mb-4 max-w-full overflow-x-auto [scrollbar-width:none]"><nav aria-label="Ticket queues" data-slide-track="" className={tabTrack}>
         <SlideMark className={tabMark} />
-        {tabs.map(([key, label]) => tabLink(key, label, inboxLink({ ...(view ? inboxDefaults : filters), queue: key }), counts[key]))}
+        {tabs.map(([key, label]) => tabLink(key, label, inboxLink({ ...(view ? inboxDefaults : filters), queue: key, ...(view ? {} : { status: listed(filters.status).filter(status => (held(key) as string[]).includes(status)).join(',') }) }), counts[key]))}
         {views.map(item => tabLink(item.id, item.name, `/?view=${item.id}`))}
       </nav></div>
 
       <div className="mb-3 flex flex-wrap items-center gap-2" role="search">
-        <label className="relative min-w-0 flex-1 basis-56 sm:max-w-80"><span className="sr-only">Search tickets</span>
+        <label className="relative min-w-0 flex-1 basis-64 max-sm:basis-full"><span className="sr-only">Search tickets</span>
           <Search aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-3 my-auto size-4 text-muted-foreground" />
           <Input type="search" name="search" value={text} maxLength={200} placeholder="Search subject or number" className="ps-9" onChange={event => setText(event.target.value)} /></label>
+        <MultiSelect label="Status" any="All statuses" noun="statuses" className="w-40 max-sm:w-auto max-sm:flex-1" options={held(filters.queue).map(value => ({ value, label: words(value) }))} value={statuses} onChange={next => tick('status', next)} />
+        <MultiSelect label="Priority" any="All priorities" noun="priorities" className="w-36 max-sm:w-auto max-sm:flex-1" options={priorities.map(value => ({ value, label: words(value) }))} value={ranks} onChange={next => tick('priority', next)} />
         <Popover.Root>
           <Popover.Trigger asChild><Button type="button" variant="secondary" className="max-md:h-11"><ListFilter aria-hidden="true" />Filters{chips.length > 0 && <TabCount value={chips.length} />}</Button></Popover.Trigger>
           <Popover.Portal><Popover.Content data-motion="popup" align="start" sideOffset={6} collisionPadding={12} aria-label="Filters"
@@ -83,9 +90,7 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
             <FieldRow>
               {staff && filter('group', 'Group queue', 'All groups', groups.map(item => [item.id, item.name]))}
               {staff && filter('assignee', 'Assignee', 'Anyone', [['none', 'Unassigned'], ...assignees.map((item): [string, string] => [item.id, item.name])])}
-              {filter('status', 'Status', 'Any status', ticketStatuses.map(value => [value, words(value)]))}
-              {filter('priority', 'Priority', 'Any priority', priorities.map(value => [value, words(value)]))}
-              {filter('channel', 'Intake channel', 'Any channel', channels.map(value => [value, channelLabel(value)]))}
+              {filter('channel', 'Channel', 'Any channel', channels.map(value => [value, channelLabel(value)]))}
               <TextFilter label="Category" value={filters.category} apply={category => change({ category })} />
               <TextFilter label="Product" value={filters.product} apply={product => change({ product })} />
               <TextFilter label="Tags" value={filters.tags} maxLength={2000} placeholder="sample-import, setup" apply={tags => change({ tags })} />
@@ -93,7 +98,6 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
             <p className="text-xs text-muted-foreground">Category, product and tags match exactly. Separate tags with commas; a ticket must have all of them.</p>
           </Popover.Content></Popover.Portal>
         </Popover.Root>
-        <label className="ms-auto max-sm:ms-0 max-sm:flex-1"><span className="sr-only">Sort by</span><Select name="sort" value={filters.sort} className="sm:w-44" onValueChange={value => change({ sort: value })} options={[...Object.entries(sorts).map(([value, name]) => ({ value: value, label: name }))]} /></label>
         {!view && (narrowed || filters.sort !== inboxDefaults.sort) && <Modal label="Save view" icon={<Bookmark aria-hidden="true" />} className="max-md:h-11" title="Save view" description="Keep these filters and this order as a tab. Only you see it.">
           <ActionForm operation="save-view" layout="window" actions={<SubmitButton>Save view</SubmitButton>}>
             <input type="hidden" name="actor_id" value={actorId} />{Object.entries(filters).map(([key, value]) => <input key={key} type="hidden" name={key} value={value} />)}
@@ -109,24 +113,23 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
 
       <div data-refreshing={waiting} aria-busy={waiting}><PanelEnter order={order}>
         <div className="mb-3 flex min-h-9 items-center justify-between gap-3 text-muted-foreground"><p role="status">{chosen.length ? `${chosen.length} selected` : `${total} ${total === 1 ? 'ticket' : 'tickets'}`}</p>
-          {chosen.length > 0 && <BulkUpdate done={() => setSelected([])} actorId={actorId} chosen={chosen} assignees={assignees} />}</div>
+          {chosen.length > 0 ? <BulkUpdate done={() => setSelected([])} actorId={actorId} chosen={chosen} assignees={assignees} />
+            : tickets.length > 0 && <label><span className="sr-only">Sort by</span><Select name="sort" value={filters.sort} className="w-44" onValueChange={value => change({ sort: value })} options={Object.entries(sorts).map(([value, name]) => ({ value, label: name }))} /></label>}</div>
         <TableFrame label="Tickets" after={!tickets.length && (narrowed
           ? <Empty icon={SearchX} title="No matching tickets" action={<Button type="button" variant="secondary" onClick={() => { setText(''); setSent(''); go(inboxLink(cleared), filters.queue); }}>Clear filters</Button>}>{filters.tags ? 'Tags must match exactly: “sample import” does not find “sample-import”. Check spaces and hyphens.' : 'Try another search or clear your filters.'}</Empty>
-          : <Empty icon={Inbox} title="No tickets here">{filters.queue === 'open' ? 'New requests appear here.' : 'No ticket is in this list right now.'}</Empty>)}>
+          : <Empty icon={Inbox} title={filters.queue === 'open' ? 'No open tickets' : 'No tickets here'}>{filters.queue === 'open' ? 'New requests appear here.' : 'No ticket is in this list right now.'}</Empty>)}>
           <thead><tr>
             {staff && <th className="w-10"><Checkbox aria-label="Select all tickets on this page" className="block" disabled={!selectable.length} checked={selectable.length > 0 && chosen.length === selectable.length} onChange={event => setSelected(event.target.checked ? selectable.map(ticket => ticket.id) : [])} /></th>}
-            <th>Ticket</th><th className="max-sm:hidden">Status</th><th className="max-md:hidden">Priority</th><th className="max-lg:hidden">Assignee</th><th className="max-md:hidden">Updated</th>
+            <th>Ticket</th><th className="max-sm:hidden">Status</th><th className="max-md:hidden">Priority</th><th className="max-lg:hidden">Assignee</th><th className="max-md:hidden">Updated</th><th className="w-12"><span className="sr-only">Open</span></th>
           </tr></thead>
           <tbody>{tickets.map(ticket => <tr key={ticket.id} data-row="">
             {staff && <td className="align-top sm:align-middle"><Checkbox aria-label={`Select ticket #${ticket.number}`} className="block" disabled={Boolean(ticket.merged_into)} checked={selected.includes(ticket.id)} onChange={event => setSelected(event.target.checked ? [...selected, ticket.id] : selected.filter(id => id !== ticket.id))} /></td>}
-            <td className="w-full max-w-0 min-w-48"><div className="flex min-w-0 items-center gap-3">
-              <span className="max-sm:hidden"><InitialsAvatar id={ticket.requester_id} name={ticket.requester} size="small" /></span>
-              <div className="min-w-0"><Link href={`/tickets/${ticket.id}`} data-row-link="" title={ticket.subject} className="ticket-row block truncate max-sm:line-clamp-2 max-sm:whitespace-normal">{ticket.subject}</Link>
-                <p className="truncate text-xs text-muted-foreground">{[`#${ticket.number}`, ticket.requester, ticket.organization, ticket.group_name, ticket.merged_into && 'Merged'].filter(Boolean).join(' · ')}</p>
-                <div className="mt-2 flex flex-wrap items-center gap-2 sm:hidden"><Status status={ticket.status} /><Priority priority={ticket.priority} /></div></div></div></td>
-            <td className="max-sm:hidden"><Status status={ticket.status} /></td><td className="max-md:hidden"><Priority priority={ticket.priority} /></td>
-            <td className="whitespace-nowrap max-lg:hidden">{ticket.assignee ? <span className="flex items-center gap-2"><InitialsAvatar id={ticket.assignee_id} name={ticket.assignee} size="tiny" />{ticket.assignee}</span> : <span className="text-muted-foreground">Unassigned</span>}</td>
-            <td className="text-muted-foreground max-md:hidden"><DateLabel date={ticket.updated_at} /></td>
+            <td className="w-full max-w-0 min-w-48"><Link href={`/tickets/${ticket.id}`} data-row-link="" title={ticket.subject} className="ticket-row block truncate max-sm:line-clamp-2 max-sm:whitespace-normal">{ticket.subject}</Link>
+              <p className="truncate text-xs text-muted-foreground">{[`#${ticket.number}`, ticket.requester, ticket.organization, ticket.group_name, ticket.merged_into && 'Merged'].filter(Boolean).join(' · ')}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground sm:hidden"><Status status={ticket.status} />{words(ticket.priority)}<span aria-hidden="true">·</span><DateLabel date={ticket.updated_at} /></div></td>
+            <td className="max-sm:hidden"><Status status={ticket.status} /></td><td className="max-md:hidden">{words(ticket.priority)}</td>
+            <td className="max-w-44 whitespace-nowrap max-lg:hidden">{ticket.assignee ? <Person id={ticket.assignee_id} name={ticket.assignee} /> : <span className="text-muted-foreground">Unassigned</span>}</td>
+            <td className="text-muted-foreground max-md:hidden"><DateLabel date={ticket.updated_at} /></td><td><ChevronRight aria-hidden="true" className="ms-auto size-4 text-muted-foreground" /></td>
           </tr>)}</tbody>
         </TableFrame>
         {total > 25 && <nav aria-label="Ticket pages" className="mt-4 flex flex-wrap items-center justify-between gap-3 text-muted-foreground">

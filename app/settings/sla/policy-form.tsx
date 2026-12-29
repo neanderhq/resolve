@@ -22,11 +22,11 @@ export function PolicyForm({ policy, groups }: { policy?: PolicyRecord; groups: 
   const [hours, setHours] = useState(days.map((day, index) => policy ? policy.weekly[index].map(([start, end]) => `${clock(start)}-${clock(end)}`).join(', ') : index > 0 && index < 6 ? '09:00-17:00' : ''));
   const [holidays, setHolidays] = useState(policy?.holidays.join('\n') ?? '');
   const heading = 'border-t border-edge pt-4 text-base leading-6 font-semibold';
-  return <ActionForm operation="sla-policy" layout="window" actions={<SubmitButton>{policy ? 'Save SLA policy' : 'Create SLA policy'}</SubmitButton>}>
+  return <ActionForm operation="sla-policy" stay layout="window" actions={<SubmitButton>{policy ? 'Save SLA policy' : 'Create SLA policy'}</SubmitButton>}>
     {policy && <><input type="hidden" name="id" value={policy.id} /><input type="hidden" name="version" value={policy.version} /></>}
     <Field label="Policy name"><Input name="name" defaultValue={policy?.name} maxLength={100} required /></Field>
     <FieldRow>
-      <Field label="Policy status"><Select name="enabled" defaultValue={policy?.enabled === false ? 'no' : 'yes'} options={[{ value: 'yes', label: 'Enabled' }, { value: 'no', label: 'Disabled for new matches' }]} /></Field>
+      <Field label="Policy status"><Select name="enabled" defaultValue={policy?.enabled === false ? 'no' : 'yes'} options={[{ value: 'yes', label: 'On' }, { value: 'no', label: 'Off for new tickets' }]} /></Field>
       <Field label="Priority"><Select name="priority" defaultValue={policy?.priority ?? '*'} options={[...['*', 'low', 'normal', 'high', 'urgent'].map(priority => ({ value: priority, label: priority === '*' ? 'Any priority' : words(priority) }))]} /></Field>
       <Field label="Support tier"><Input name="tier" defaultValue={policy?.tier} maxLength={80} placeholder="Blank matches any tier" /></Field>
       <Field label="Group"><Select name="group_id" defaultValue={policy?.group_id ?? ''} options={[{ value: '', label: 'Any group' }, ...groups.map(group => ({ value: group.id, label: group.name }))]} /></Field>
@@ -36,19 +36,19 @@ export function PolicyForm({ policy, groups }: { policy?: PolicyRecord; groups: 
       <Field label="Resolution (business minutes)"><Input name="resolution_minutes" type="number" min={1} max={525600} defaultValue={policy?.resolution_minutes} required /></Field>
     </FieldRow>
     <h3 className={heading}>Business hours</h3>
-    <Field label="IANA time zone"><Input name="timezone" defaultValue={policy?.timezone ?? 'UTC'} placeholder="e.g. Asia/Dubai" maxLength={100} required /></Field>
+    <Field label="Time zone" hint="For example Asia/Dubai or Europe/Berlin."><Input name="timezone" defaultValue={policy?.timezone ?? 'UTC'} maxLength={100} required /></Field>
     <p className="text-xs text-muted-foreground">Use 24-hour times, such as 09:00-12:00, 13:00-17:00. Leave closed days blank. Split overnight hours at midnight.</p>
     <FieldRow>{days.map((day, index) => <Field key={day} label={`${day} hours`}><Input value={hours[index]} onChange={event => setHours(hours.map((value, position) => position === index ? event.target.value : value))} maxLength={200} placeholder="Closed" /></Field>)}</FieldRow>
     <input type="hidden" name="weekly" value={JSON.stringify(hours.map(parseHours))} />
-    <Field label="Holidays (one local YYYY-MM-DD date per line)"><Textarea value={holidays} onChange={event => setHolidays(event.target.value)} maxLength={5000} /></Field>
+    <Field label="Holidays" hint="One date on each line, such as 2026-12-25."><Textarea value={holidays} onChange={event => setHolidays(event.target.value)} maxLength={5000} /></Field>
     <input type="hidden" name="holidays" value={JSON.stringify(holidays.split('\n').map(day => day.trim()).filter(Boolean))} />
     <h3 className={heading}>Automation</h3>
-    <p className="text-xs text-muted-foreground">Off until you choose something, and it needs scheduled checks. Follow-ups and closure reminders go to staff only, never to customers.</p>
+    <p className="text-xs text-muted-foreground">Nothing happens until you choose it here and turn on scheduled checks. Reminders go to staff only, never to customers.</p>
     <FieldRow long>
-      <Field label="Route unassigned tickets to group (round robin)"><Select name="route_group_id" defaultValue={policy?.route_group_id ?? ''} options={[{ value: '', label: 'No automatic routing' }, ...groups.map(group => ({ value: group.id, label: group.name }))]} /></Field>
-      <Field label="Escalation priority after breach"><Select name="escalation_priority" defaultValue={policy?.escalation_priority ?? ''} options={[{ value: '', label: 'No automatic escalation' }, ...['low', 'normal', 'high', 'urgent'].map(priority => ({ value: priority, label: words(priority) }))]} /></Field>
-      <Field label="Pending-customer follow-up delay (wall minutes)"><Input name="followup_minutes" type="number" min={1} max={525600} defaultValue={policy?.followup_minutes ?? ''} /></Field>
-      <Field label="Resolved closure-review delay (wall minutes)"><Input name="closure_reminder_minutes" type="number" min={1} max={525600} defaultValue={policy?.closure_reminder_minutes ?? ''} /></Field>
+      <Field label="Hand unassigned tickets to a group, in turn"><Select name="route_group_id" defaultValue={policy?.route_group_id ?? ''} options={[{ value: '', label: 'Do not hand over' }, ...groups.map(group => ({ value: group.id, label: group.name }))]} /></Field>
+      <Field label="Priority after a missed target"><Select name="escalation_priority" defaultValue={policy?.escalation_priority ?? ''} options={[{ value: '', label: 'Keep the priority' }, ...['low', 'normal', 'high', 'urgent'].map(priority => ({ value: priority, label: words(priority) }))]} /></Field>
+      <Field label="Remind staff when a customer is silent (minutes)"><Input name="followup_minutes" type="number" min={1} max={525600} defaultValue={policy?.followup_minutes ?? ''} /></Field>
+      <Field label="Remind staff to close a resolved ticket (minutes)"><Input name="closure_reminder_minutes" type="number" min={1} max={525600} defaultValue={policy?.closure_reminder_minutes ?? ''} /></Field>
     </FieldRow>
   </ActionForm>;
 }
