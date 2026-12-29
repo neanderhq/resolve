@@ -14,7 +14,7 @@ import { settingsMenu } from './settings-menu.ts';
 import { roleLabel } from './status';
 import { Toast } from './toast';
 
-type FrameUser = { id: string; name: string; email: string; role: string; business: string; slug: string };
+type FrameUser = { id: string; name: string; email: string; role: string; business: string; slug: string; logo: string | null };
 
 // What one page tells the frame around it: the record's name, and the browser its composer belongs to.
 type Info = { label?: string; composerBrowser?: string };
@@ -131,7 +131,7 @@ export function AppFrame({ user, children }: { user: FrameUser | null; children:
   const here = target ?? path, shownPage = going ?? at, part = inSettings(here) ? settingsMenu(user.role).flatMap(group => group.items).find(item => item.href === here) : undefined;
   const crumbs = !shownPage ? [{ label: 'Page not found' }] : inSettings(here) ? [{ label: 'Settings', href: '/settings/profile' }, { label: part?.label ?? 'Page not found' }]
     : [{ label: groups[0].caption }, { label: shownPage.label, href: shownPage.href }, ...(shownPage.href === here || going ? [] : [{ label: page.label ?? (path === '/tickets/new' ? 'New ticket' : path.startsWith('/tickets/') ? 'Ticket' : 'Article') }])];
-  return <div className="contents" onPointerOver={near} onFocus={near}><AppShell link={Link} brand={{ name: productName, href: '/', mark: <ProductIcon /> }} workspace={{ name: user.business }} groups={groups} manage={manage}
+  return <div className="contents" onPointerOver={near} onFocus={near}><AppShell link={Link} brand={{ name: productName, href: '/', mark: <ProductIcon /> }} workspace={{ name: user.business, logo: user.logo }} groups={groups} manage={manage}
     account={{ id: user.id, name: user.name, role: roleLabel(user.role), email: user.email, signOut, signingOut }}
     current={shownPage?.href ?? ''} crumbs={crumbs} onNavigate={(_, href) => go(href)}>
     <div data-page-stack="" data-leaving={Boolean(target)}>

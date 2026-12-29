@@ -71,6 +71,18 @@ copies. Dashboard indicators carry no guarantee of inbox delivery. Recovery
 links still expire after 30 minutes and remain single use. Recovery requests use
 a generic acknowledgement for matching and nonmatching accounts.
 
+Invitations go out the same way, from **Settings → People**. They are valid for
+seven days and work once; a new one ends the earlier ones, and accepting signs the
+person in. An administrator can also create a link and pass it on. The list shows
+whether an invitation is waiting, sent, refused or over.
+
+The company name and logo from **Settings → Company** stand in every email. The logo
+is public under an address that changes with each picture; mail programs may block
+pictures, so the name is always there as text. The sender name itself comes from the
+email binding. A requester who has never set a password gets answers without links
+into the app. When one sender opens more than three tickets by email in 24 hours,
+administrators get one summary for the rest.
+
 The published inbox supplies plain text and limited headers. The managed email
 API has no inbound attachment bytes or attachment inventory, and no application
 feed for delivered, delayed, bounced or complained events. Its receipts expire

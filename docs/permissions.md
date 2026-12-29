@@ -15,16 +15,26 @@ IDs, email domains, assignments and related organization fields cannot override 
 | Email triage and the Spam tab | Yes | No | No | No |
 | Create a ticket for a customer | Any active business customer; group optional | Only a requester already visible in permitted tickets; choose own member group | Same as manager | Self only; group/requester/org input cannot override intake |
 | Assign within an existing group, change priority through assignment | Yes | Only if member of current group; assignee active and in that group | Same as manager | No |
-| Move groups or to/from ungrouped triage | Yes | No, including between two member groups | No | No |
+| Pass a ticket to another group | Yes | From a group they are in, to any group of the business. When that ends their own access, the request must confirm it, and the assignee is cleared | Same as manager | No |
+| Move to/from ungrouped triage | Yes | No | No | No |
+| Names of all groups | Yes | Only on a ticket they may assign | Same as manager | No |
 | Directory and intake lookups | Business-wide | Self, member-group colleagues, permitted-ticket requesters; only member groups and permitted-ticket organizations | Same as manager | No directory or staff lookup |
-| Assignee lookup | Active staff in current group (all business staff for ungrouped) | Only current group when assignment authorized | Same as manager | None |
+| Assignee lookup | Active staff of every group (all business staff for ungrouped) | Members of their own groups when assignment authorized | Same as manager | None |
 | Create/edit people, organizations, groups; membership and account revocation | Yes | No | No | No |
+| Change the role of a member of staff; invite; company name and logo | Yes | No | No | No |
+| Change the own name and password | Yes | Yes | Yes | Yes |
 | Grant/revoke a person or organization on a ticket | Yes | No | No | No |
 
 Managers are genuine authenticated accounts, selectable at creation and displayed
 as Support manager. They deliberately have no business-wide or permission-management
-privileges. Their core-ticket permissions currently match an agent's. Knowledge publishing and other operational actions enforce their own manager/admin roles. Existing roles
-are not promoted or converted. Role conversion remains out of scope.
+privileges. Their core-ticket permissions currently match an agent's. Knowledge publishing and other operational actions enforce their own manager/admin roles. 
+
+An administrator can change a role between agent, manager and administrator. The
+request names the role it started from, so an old page cannot overwrite a newer
+change. At least one other active administrator with a password must remain; the
+business write lock holds this also when two people act at once. Somebody who stops
+being an administrator is taken off ungrouped tickets they can no longer open.
+Every change is recorded in Activity. Customers cannot become staff or the reverse.
 
 ## Explicit sharing
 

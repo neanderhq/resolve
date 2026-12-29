@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { actor, admin, staff, rateLimit, INVITATION_TOKEN_PREFIX, type Actor } from './auth.ts';
+import { actor, admin, staff, rateLimit, type Actor } from './auth.ts';
 import { transaction } from './db.ts';
-import { AppError, choice, digest, email, hashPassword, password, text, token, uuid } from './security.ts';
+import { AppError, choice, digest, email, hashPassword, password, text, uuid } from './security.ts';
 import { canReopen, expectedVersion, lifecycleRules, ticketStatuses } from './lifecycle.ts';
+import { mutateCompany, readLogo } from './company.ts';
+import { canEmailInvites, changeRole, invite, inviteState, type InviteRow } from './people.ts';
+import { dispatchManagedRecovery } from './managed-mail-jobs.ts';
 import { enqueueReply } from './mail-outbox.ts';
 import { noticeAssigned, noticeStaff } from './mail-notices.ts';
 import { chooseNotice, markSpam, reviewMail, unmarkSpam } from './mail-review.ts';
@@ -19,7 +22,7 @@ import { bindComposerBrowser, composerLogoutSnapshot, composerRecoveryTime } fro
 
 export type Ticket = { id: string; number: string; subject: string; status: string; priority: string; requester_id: string; organization_id: string | null; group_id: string | null; assignee_id: string | null; requester: string; organization: string | null; group_name: string | null; assignee: string | null; updated_at: Date; created_at: Date; version: number; resolution_details: string; resolved_at: Date | null; closed_at: Date | null; followup_of: string | null; category: string; product: string; tags: string[]; channel: string; merged_into: string | null; support_tier: string };
 export type Message = { id: string; ticket_id: string; author_id: string; body: string; private: boolean; author: string; role: string; created_at: Date };
-export type Contact = { id: string; name: string; email: string; role: string; organization_id: string | null; organization: string | null; active: boolean; can_invite: boolean };
+export type Contact = { id: string; name: string; email: string; role: string; organization_id: string | null; organization: string | null; active: boolean; can_invite: boolean; invite: ReturnType<typeof inviteState>; invite_expires: Date | null };
 export type Named = { id: string; name: string };
 type ServiceCheckSettings = { label: string; specialist_group_id: string | null; revision: string };
 export const visibility = ticketVisibility('$2::text', '$3', '$4');
@@ -47,14 +50,19 @@ async function permittedGroup(client: PoolClient, user: Actor, id: unknown) {
   if (user.role !== 'admin' && (!group || !(await permittedGroups(client, user)).some(item => item.id === group))) throw new AppError('Group not found or unavailable to your account.', 404);
   return group;
 }
-async function visibleContacts(client: PoolClient, user: Actor) {
-  return (await client.query<Contact>(`SELECT u.id,u.name,u.email,u.role,u.active,u.organization_id,o.name organization,
-    ($2::text='admin' AND u.active AND u.password_hash IS NULL) can_invite FROM users u
-    LEFT JOIN organizations o ON o.id=u.organization_id AND o.tenant_id=u.tenant_id WHERE u.tenant_id=$1
+async function visibleContacts(client: PoolClient, user: Actor): Promise<Contact[]> {
+  const { rows } = await client.query<Omit<Contact, 'invite'> & InviteRow>(`SELECT u.id,u.name,u.email,u.role,u.active,u.organization_id,o.name organization,
+    ($2::text='admin' AND u.active AND u.password_hash IS NULL) can_invite,i.* FROM users u
+    LEFT JOIN organizations o ON o.id=u.organization_id AND o.tenant_id=u.tenant_id
+    LEFT JOIN LATERAL (SELECT r.expires_at invite_expires,(r.used_at IS NOT NULL) invite_used,CASE WHEN j.error_code='request_conflict' THEN 'conflict' ELSE j.status END invite_mail FROM recovery_tokens r
+      LEFT JOIN managed_mail_jobs j ON j.recovery_hash=r.token_hash WHERE r.tenant_id=u.tenant_id AND r.user_id=u.id AND starts_with(r.token_hash,'invitation:')
+      ORDER BY r.expires_at DESC LIMIT 1) i ON $2::text='admin' AND u.active AND u.password_hash IS NULL
+    WHERE u.tenant_id=$1
     AND (u.password_hash IS NOT NULL OR u.role<>'customer' OR NOT EXISTS(SELECT 1 FROM mail_blocked_senders s WHERE s.tenant_id=u.tenant_id AND s.email=u.email)) AND
     ($2::text='admin' OR u.id=$3 OR EXISTS(SELECT 1 FROM tickets t WHERE t.tenant_id=$1 AND t.requester_id=u.id AND ${visibility})
     OR EXISTS(SELECT 1 FROM group_members mine JOIN group_members theirs ON theirs.tenant_id=mine.tenant_id AND theirs.group_id=mine.group_id
-      WHERE mine.tenant_id=$1 AND mine.user_id=$3 AND theirs.user_id=u.id)) ORDER BY u.name`, scope(user))).rows;
+      WHERE mine.tenant_id=$1 AND mine.user_id=$3 AND theirs.user_id=u.id)) ORDER BY u.name`, scope(user));
+  return rows.map(({ invite_used, invite_mail, ...person }) => ({ ...person, invite: inviteState({ invite_expires: person.invite_expires, invite_used, invite_mail }) }));
 }
 
 export async function accessibleTicket(client: PoolClient, user: Actor, id: string, lock = false): Promise<Ticket> {
@@ -127,11 +135,11 @@ export async function workspaceData(session: string | undefined, filter: string 
     return { user, used: { ...used, tags }, tickets: visibleTickets, counts: counts.rows[0] as Record<string, number>, groups, filters, views, total, page, pages, pageSize, assignees };
   });
 }
-/** What each person of the staff still holds: tickets given to them and articles they own. */
+/** What each person of the staff still holds: tickets given to them, how many of those have no group, and articles they own. */
 export async function workOf(client: PoolClient, tenant: string) {
-  const { rows } = await client.query<{ id: string; tickets: number; articles: number }>(`SELECT u.id,(SELECT count(*)::int FROM tickets t WHERE t.tenant_id=u.tenant_id AND t.assignee_id=u.id) tickets,
+  const { rows } = await client.query<{ id: string; tickets: number; loose: number; articles: number }>(`SELECT u.id,(SELECT count(*)::int FROM tickets t WHERE t.tenant_id=u.tenant_id AND t.assignee_id=u.id AND t.group_id IS NULL) loose,(SELECT count(*)::int FROM tickets t WHERE t.tenant_id=u.tenant_id AND t.assignee_id=u.id) tickets,
     (SELECT count(*)::int FROM help_articles a WHERE a.tenant_id=u.tenant_id AND a.owner_id=u.id) articles FROM users u WHERE u.tenant_id=$1 AND u.role<>'customer'`, [tenant]);
-  return Object.fromEntries(rows.map(({ id, tickets, articles }) => [id, { tickets, articles }]));
+  return Object.fromEntries(rows.map(({ id, ...work }) => [id, work]));
 }
 export async function directory(session: string | undefined) {
   return transaction(async client => {
@@ -141,7 +149,7 @@ export async function directory(session: string | undefined) {
       ($2::text='admin' OR EXISTS(SELECT 1 FROM tickets t WHERE t.tenant_id=$1 AND t.organization_id=o.id AND ${visibility})) ORDER BY o.name`, scope(user));
     const groups = await permittedGroups(client, user);
     const members = await client.query<{ group_id: string; user_id: string }>('SELECT group_id,user_id FROM group_members WHERE tenant_id=$1 AND group_id=ANY($2::uuid[])', [user.tenant_id, groups.map(group => group.id)]);
-    return { user, contacts, organizations: organizations.rows, groups, members: members.rows, work: user.role === 'admin' ? await workOf(client, user.tenant_id) : {} };
+    return { user, contacts, organizations: organizations.rows, groups, members: members.rows, work: user.role === 'admin' ? await workOf(client, user.tenant_id) : {}, emailInvites: canEmailInvites() };
   });
 }
 export async function slaPolicyData(session: string | undefined) {
@@ -198,8 +206,12 @@ export async function ticketData(session: string | undefined, id: string, compos
         if (revision || rows[0]) serviceCheck = { label: settings.label, outcome: rows[0]?.outcome ?? null, revision };
       }
     }
-    const assignees = !canAssign || user.role === 'customer' ? [] : (await client.query<Named>(`SELECT u.id,u.name FROM users u WHERE u.tenant_id=$1 AND u.active AND u.role IN ('admin','manager','agent')
-      AND (($2::uuid IS NULL AND $3::text='admin') OR EXISTS(SELECT 1 FROM group_members gm WHERE gm.tenant_id=u.tenant_id AND gm.group_id=$2 AND gm.user_id=u.id)) ORDER BY u.name`, [user.tenant_id, ticket.group_id, user.role])).rows;
+    // Passing a ticket on needs the names of the other groups, and nothing else about them.
+    const allGroups = !canAssign || user.role === 'customer' ? [] : (await client.query<Named>('SELECT id,name FROM groups WHERE tenant_id=$1 ORDER BY name', [user.tenant_id])).rows;
+    const teams = !canAssign || user.role === 'customer' ? [] : (await client.query<Named & { group_id: string | null }>(`SELECT gm.group_id,u.id,u.name FROM group_members gm JOIN users u ON u.tenant_id=gm.tenant_id AND u.id=gm.user_id
+      WHERE gm.tenant_id=$1 AND gm.group_id=ANY($2::uuid[]) AND u.active AND u.role IN ('admin','manager','agent')
+      UNION ALL SELECT NULL,u.id,u.name FROM users u WHERE $3::text='admin' AND u.tenant_id=$1 AND u.active AND u.role IN ('admin','manager','agent') ORDER BY name`, [user.tenant_id, groups.map(group => group.id), user.role])).rows;
+    const keepsAccess = user.role === 'admin' || Boolean((await client.query('SELECT 1 FROM ticket_user_grants WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3', [user.tenant_id, ticket.id, user.id])).rowCount);
     const grants = user.role === 'admin' ? {
       users: (await client.query<{ id: string; name: string }>(`SELECT u.id,u.name FROM ticket_user_grants p JOIN users u ON u.tenant_id=p.tenant_id AND u.id=p.user_id WHERE p.tenant_id=$1 AND p.ticket_id=$2`, [user.tenant_id, ticket.id])).rows,
       organizations: (await client.query<Named>(`SELECT o.id,o.name FROM ticket_organization_grants p JOIN organizations o ON o.tenant_id=p.tenant_id AND o.id=p.organization_id WHERE p.tenant_id=$1 AND p.ticket_id=$2`, [user.tenant_id, ticket.id])).rows,
@@ -212,14 +224,15 @@ export async function ticketData(session: string | undefined, id: string, compos
       FROM tickets t JOIN users u ON u.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.id=$2 AND u.active AND u.role='customer'
       AND (u.id=t.requester_id OR (EXISTS(SELECT 1 FROM ticket_cc cc WHERE cc.tenant_id=t.tenant_id AND cc.ticket_id=t.id AND cc.user_id=u.id)
         AND EXISTS(SELECT 1 FROM ticket_user_grants p WHERE p.tenant_id=t.tenant_id AND p.ticket_id=t.id AND p.user_id=u.id))) ORDER BY kind DESC,u.name`, [user.tenant_id, ticket.id])).rows;
-    const deliveries = user.role === 'customer' ? [] : (await client.query<{ state: string; error: string | null; managed_status: string | null }>(`SELECT o.state,o.error,CASE WHEN j.error_code='request_conflict' THEN 'conflict' ELSE j.status END AS managed_status FROM mail_outbox o
+    const deliveries = user.role === 'customer' ? [] : (await client.query<{ message_id: string; state: string; error: string | null; managed_status: string | null }>(`SELECT o.message_id,o.state,o.error,CASE WHEN j.error_code='request_conflict' THEN 'conflict' ELSE j.status END AS managed_status FROM mail_outbox o
       LEFT JOIN managed_mail_jobs j ON j.outbox_id=o.id AND j.tenant_id=o.tenant_id
-      WHERE o.tenant_id=$1 AND o.ticket_id=$2 ORDER BY o.created_at DESC LIMIT 20`, [user.tenant_id, ticket.id])).rows;
+      WHERE o.tenant_id=$1 AND o.ticket_id=ANY($2::uuid[]) ORDER BY o.created_at DESC`, [user.tenant_id, sources])).rows;
     const ccChoices = user.role !== 'admin' ? [] : (await client.query<Named>(`SELECT u.id,u.name FROM users u WHERE u.tenant_id=$1 AND u.role='customer' AND u.id<>$3
       AND (EXISTS(SELECT 1 FROM ticket_user_grants p WHERE p.tenant_id=u.tenant_id AND p.ticket_id=$2 AND p.user_id=u.id)
         OR EXISTS(SELECT 1 FROM ticket_cc cc WHERE cc.tenant_id=u.tenant_id AND cc.ticket_id=$2 AND cc.user_id=u.id)) ORDER BY u.name`, [user.tenant_id, ticket.id, ticket.requester_id])).rows;
     const events = user.role === 'customer' ? [] : (await client.query<{ id: string; kind: string; actor: string; created_at: Date; before_data: Record<string, unknown>; after_data: Record<string, unknown> }>(`SELECT e.id,e.kind,u.name actor,e.created_at,e.before_data,e.after_data FROM ticket_events e
       JOIN users u ON u.tenant_id=e.tenant_id AND u.id=e.actor_id WHERE e.tenant_id=$1 AND e.ticket_id=ANY($2::uuid[]) ORDER BY e.created_at,e.id`, [user.tenant_id, sources])).rows;
+    await nameEvents(client, user.tenant_id, events);
     const canned = user.role === 'customer' ? [] : (await client.query<{ id: string; title: string; body: string; version: number }>('SELECT id,title,body,version FROM canned_replies WHERE tenant_id=$1 AND user_id=$2 ORDER BY title,id', [user.tenant_id, user.id])).rows;
     const mentionChoices = user.role === 'customer' ? [] : await ticketStaff(client, user, ticket.id);
     const mergeChoices = !['admin', 'manager'].includes(user.role) || ticket.merged_into ? [] : (await client.query<{ id: string; number: string; subject: string; version: number }>(`SELECT t.id,t.number,t.subject,t.version FROM tickets t WHERE t.tenant_id=$1 AND ${visibility}
@@ -239,8 +252,17 @@ export async function ticketData(session: string | undefined, id: string, compos
     } : sla;
     const automation = user.role === 'customer' ? [] : (await client.query<{ id: string; kind: string; detail: string; created_at: Date }>('SELECT id,kind,detail,created_at FROM automation_actions WHERE tenant_id=$1 AND ticket_id=$2 ORDER BY created_at,id', [user.tenant_id, ticket.id])).rows;
     const satisfaction = await ticketSatisfaction(client, user, ticket);
-    return { user, ticket: user.role === 'customer' ? customerTicket(ticket) : ticket, requesterHistory, sla: visibleSla, automation, satisfaction, serviceCheck, messages: messages.rows, mailNotes, confirmation, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices, composerBrowser: boundBrowser, composerGeneration: composerLogout?.generations[user.id] ?? 0, composerOpenedAt };
+    return { user, ticket: user.role === 'customer' ? customerTicket(ticket) : ticket, requesterHistory, sla: visibleSla, automation, satisfaction, serviceCheck, messages: messages.rows, mailNotes, confirmation, groups, allGroups, teams, keepsAccess, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices, composerBrowser: boundBrowser, composerGeneration: composerLogout?.generations[user.id] ?? 0, composerOpenedAt };
   });
+}
+/** The history names groups and people instead of showing their IDs. */
+async function nameEvents(client: PoolClient, tenant: string, events: { before_data: Record<string, unknown>; after_data: Record<string, unknown> }[]) {
+  const sides = events.flatMap(event => [event.before_data, event.after_data]);
+  for (const [key, table] of [['group_id', 'groups'], ['assignee_id', 'users']] as const) {
+    const ids = [...new Set(sides.map(side => side[key]).filter((id): id is string => typeof id === 'string'))];
+    const names = new Map((ids.length ? (await client.query<Named>(`SELECT id,name FROM ${table} WHERE tenant_id=$1 AND id=ANY($2::uuid[])`, [tenant, ids])).rows : []).map(item => [item.id, item.name]));
+    for (const side of sides) if (key in side) { side[key.slice(0, -3)] = side[key] === null ? null : names.get(String(side[key])) ?? 'Removed'; delete side[key]; }
+  }
 }
 async function customer(client: PoolClient, tenant: string, id: unknown, active = true) {
   const result = await client.query(`SELECT id,organization_id FROM users WHERE tenant_id=$1 AND id=$2 AND role='customer' AND (NOT $3::boolean OR active) FOR SHARE`, [tenant, uuid(id), active]);
@@ -271,10 +293,15 @@ async function setStatus(client: PoolClient, user: Actor, ticket: Ticket, input:
   await inviteSatisfaction(client, user.tenant_id, ticket, status);
 }
 async function setAssignment(client: PoolClient, user: Actor, ticket: Ticket, input: Record<string, unknown>) {
-  const group = await reference(client, 'groups', user.tenant_id, input.group_id);
+  const group = await reference(client, 'groups', user.tenant_id, input.group_id), moved = group !== ticket.group_id;
   if (user.role !== 'admin') {
     await permittedGroup(client, user, ticket.group_id);
-    if (group !== ticket.group_id) throw new AppError('Only administrators can move tickets between groups or triage.', 403);
+    if (moved && !group) throw new AppError('Only administrators can take a ticket out of its group.', 403);
+    if (moved && !(await permittedGroups(client, user)).some(item => item.id === group)) {
+      if (input.assignee_id) throw new AppError('The new group decides who takes this ticket. Leave “Assigned to” empty.', 403);
+      const kept = await client.query('SELECT 1 FROM ticket_user_grants WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3', [user.tenant_id, ticket.id, user.id]);
+      if (!kept.rowCount && input.leaving !== 'yes') throw new AppError('You are not in that group, so you can no longer open this ticket afterwards. Reload the page and confirm that.', 409);
+    }
   }
   const assignee = input.assignee_id ? uuid(input.assignee_id) : null;
   if (assignee) {
@@ -283,8 +310,10 @@ async function setAssignment(client: PoolClient, user: Actor, ticket: Ticket, in
     if (!valid.rowCount) throw new AppError('Choose active staff in the selected group, or leave the assignee empty.');
   }
   await client.query('UPDATE tickets SET group_id=$1,assignee_id=$2,priority=$3 WHERE tenant_id=$4 AND id=$5', [group, assignee, choice(input.priority, priorities), user.tenant_id, ticket.id]);
+  // Merged conversations are part of this ticket, so its new group reads them too.
+  if (moved) await client.query('UPDATE tickets SET group_id=$1 WHERE tenant_id=$2 AND merged_into=$3', [group, user.tenant_id, ticket.id]);
   // A ticket that reaches a group without an assignee is new for that group.
-  if (group && group !== ticket.group_id && !assignee) await noticeStaff(client, user.tenant_id, 'new', ticket.id, ticket.id, user.id);
+  if (group && moved && !assignee) await noticeStaff(client, user.tenant_id, 'new', ticket.id, randomUUID(), user.id);
   return assignee !== ticket.assignee_id;
 }
 async function recordServiceCheck(client: PoolClient, user: Actor, input: Record<string, unknown>) {
@@ -346,34 +375,31 @@ async function recordEvent(client: PoolClient, user: Actor, ticket: Ticket, kind
   await client.query('INSERT INTO ticket_events(id,tenant_id,ticket_id,actor_id,kind,before_data,after_data) VALUES($1,$2,$3,$4,$5,$6,$7)', [randomUUID(), user.tenant_id, ticket.id, user.id, kind, previous, current]);
   await refreshSla(client, user.tenant_id, ticket.id);
 }
+/** A link to pass on, or nothing when the invitation went out by email. */
 export async function issueInvitation(session: string | undefined, input: Record<string, unknown>) {
-  return transaction(async client => {
+  const authenticated = await transaction(client => actor(client, session));
+  admin(authenticated);
+  await rateLimit(`invite:${authenticated.tenant_id}:${uuid(input.user_id)}`, 10);
+  const { tenant, path, job } = await transaction(async client => {
     const user = await authorized(client, session, true);
-    admin(user);
-    const target = uuid(input.user_id);
-    const pending = await client.query(
-      'SELECT id FROM users WHERE tenant_id=$1 AND id=$2 AND active AND password_hash IS NULL FOR UPDATE',
-      [user.tenant_id, target],
-    );
-    if (!pending.rowCount) throw new AppError('Choose an active person who has not set a password.', 404);
-    const secret = token();
-    // Older invitations have a bare digest. Keep recovery links identifiable by their managed delivery job.
-    await client.query(`UPDATE recovery_tokens AS link SET used_at=now()
-      WHERE link.tenant_id=$1 AND link.user_id=$2 AND link.used_at IS NULL
-        AND (starts_with(link.token_hash,$3) OR (link.token_hash ~ '^[0-9a-f]{64}$' AND NOT EXISTS (
-          SELECT 1 FROM managed_mail_jobs job WHERE job.tenant_id=link.tenant_id AND job.recovery_hash=link.token_hash
-        )))`, [user.tenant_id, target, INVITATION_TOKEN_PREFIX]);
-    await client.query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at)
-      VALUES($1,$2,$3,now()+interval '30 minutes')`, [INVITATION_TOKEN_PREFIX + digest(secret), user.tenant_id, target]);
-    return `/accept#token=${secret}`;
+    return { tenant: user.tenant_id, ...await invite(client, user, uuid(input.user_id), input.by === 'email') };
   });
+  if (job) await dispatchManagedRecovery(job, tenant);
+  return path;
 }
 
 export async function mutate(session: string | undefined, operation: string, input: Record<string, unknown>) {
   const authenticated = await transaction(client => actor(client, session));
   await rateLimit(`${operation === 'presence' ? 'presence' : 'write'}:${authenticated.tenant_id}:${authenticated.id}`, 120);
-  return transaction(async client => {
+  let logo: Buffer | null = null, invited: string | null = null;
+  if (operation === 'company-logo') { admin(authenticated); logo = await readLogo(input.image); }
+  const redirect = await transaction(async client => {
     const user = await authorized(client, session, true);
+    if (operation.startsWith('company-')) return mutateCompany(client, user, operation, input, logo);
+    if (operation === 'own-name') {
+      await client.query('UPDATE users SET name=$3 WHERE tenant_id=$1 AND id=$2', [user.tenant_id, user.id, text(input.name, 'Name')]);
+      return '/settings/profile';
+    }
     if (operation.startsWith('ops-')) return mutateOperations(client, user, operation, input);
     if (operation.startsWith('knowledge-')) return mutateKnowledge(client, user, operation, input);
     if (operation === 'satisfaction-answer') return answerSatisfaction(client, user, input);
@@ -624,6 +650,8 @@ export async function mutate(session: string | undefined, operation: string, inp
       }
       await client.query('UPDATE tickets SET updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2', [user.tenant_id, ticket.id]);
       if (['classify', 'status', 'assign'].includes(operation)) await recordEvent(client, user, ticket, operation);
+      // Whoever passed it on to a group they are not in cannot open it any more.
+      if (operation === 'assign' && !(await client.query(`SELECT 1 FROM tickets t WHERE t.tenant_id=$1 AND ${visibility} AND t.id=$5`, [...scope(user), ticket.id])).rowCount) return '/';
       return redirect;
     }
     admin(user);
@@ -654,7 +682,11 @@ export async function mutate(session: string | undefined, operation: string, inp
       if (role !== 'customer' || input.password) admin(user);
       const organization = role === 'customer' ? await reference(client, 'organizations', user.tenant_id, input.organization_id) : null;
       const hashed = input.password ? await hashPassword(password(input.password), false) : null;
-      await client.query(`INSERT INTO users(id,tenant_id,name,email,role,organization_id,password_hash) VALUES($1,$2,$3,$4,$5,$6,$7)`, [randomUUID(), user.tenant_id, text(input.name, 'Name'), email(input.email), role, organization, hashed]);
+      const id = randomUUID();
+      await client.query(`INSERT INTO users(id,tenant_id,name,email,role,organization_id,password_hash) VALUES($1,$2,$3,$4,$5,$6,$7)`, [id, user.tenant_id, text(input.name, 'Name'), email(input.email), role, organization, hashed]);
+      if (input.invite === 'yes' && !hashed) invited = (await invite(client, user, id, true)).job;
+    } else if (operation === 'change-role') {
+      await changeRole(client, user, input);
     } else if (operation === 'update-contact') {
       const target = await client.query('SELECT role FROM users WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [user.tenant_id, uuid(input.id)]);
       if (!target.rowCount) throw new AppError('Contact not found.', 404);
@@ -693,4 +725,6 @@ export async function mutate(session: string | undefined, operation: string, inp
     } else throw new AppError('Unknown action.', 404);
     return operation === 'organization' ? '/settings/organizations' : ['group', 'membership'].includes(operation) ? '/settings/groups' : '/settings/people';
   });
+  if (invited) await dispatchManagedRecovery(invited, authenticated.tenant_id);
+  return redirect;
 }

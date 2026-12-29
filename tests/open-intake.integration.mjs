@@ -62,9 +62,9 @@ test('a stranger opens a ticket, hears back, the right people are told, and one 
   assert.deepEqual(await arrive({ from: address, subject: 'Secret plan 42', text: 'My private words' }), ['imported']);
   const [ticket, ...more] = await ticketsOf(address);
   assert.equal(more.length, 0); assert.equal(ticket.channel, 'email'); assert.equal(ticket.group_id, null);
-  const [confirmation, ...others] = to(address);
+  const [confirmation, ...others] = to(address), [{ name: business }] = await query('SELECT name FROM businesses WHERE id=$1', [tenant]);
   assert.equal(others.length, 0);
-  assert.equal(confirmation.subject, `We got your request (#${ticket.number})`);
+  assert.equal(confirmation.subject, `${business}: We got your request (#${ticket.number})`);
   assert.match(confirmation.reply_to, /\+[a-f0-9]{24}@/);
   // It could reach the wrong person one day, so nothing of the request is in it.
   assert.ok(!/Secret plan|private words|Jane|tickets\//.test(JSON.stringify(confirmation)));

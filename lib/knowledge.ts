@@ -65,7 +65,7 @@ export async function knowledgeEditorData(session: string | undefined, id?: stri
 }
 export async function helpData(session: string | undefined, slug: string, options: { id?: string; query?: string; category?: string; page?: string } = {}) {
   return transaction(async client => {
-    const business = (await client.query<{ id: string; name: string; slug: string }>('SELECT id,name,slug FROM businesses WHERE slug=$1', [workspace(slug)])).rows[0];
+    const business = (await client.query<{ id: string; name: string; slug: string; logo: string | null }>('SELECT b.id,b.name,b.slug,l.version logo FROM businesses b LEFT JOIN business_logos l ON l.tenant_id=b.id WHERE b.slug=$1', [workspace(slug)])).rows[0];
     if (!business) throw new AppError('Help centre not found.', 404);
     let user: Actor | undefined;
     if (session) {

@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from 'next/server.js';
-import { completeFirstSetup, requestFirstSetupLink, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
+import { completeFirstSetup, requestFirstSetupLink, changePassword, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
 import { issueInvitation, mutate, slaPolicyData } from '../../../../lib/resolve.ts';
 import { enableManagedAutomation } from '../../../../lib/managed-automation.ts';
 import { markSchedule } from '../../../../lib/schedule-status.ts';
@@ -45,7 +45,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
     }
     else if (operation === 'invite') {
       const invitation = await issueInvitation(session, input);
-      return NextResponse.json({ invitation }, { headers: { 'Cache-Control': 'no-store' } });
+      return NextResponse.json(invitation ? { invitation } : { sent: true }, { headers: { 'Cache-Control': 'no-store' } });
     }
     else if (operation === 'enable-schedule') {
       const { user } = await slaPolicyData(session);
@@ -65,7 +65,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       return response;
     }
     else if (operation === 'recover') { await requestRecovery(input); return NextResponse.json({ message: 'If an active account matches, a recovery email has been requested. Check your inbox; delivery depends on your mail provider.' }, { headers: { 'Cache-Control': 'no-store' } }); }
-    else if (operation === 'reset') { await resetPassword(input); redirect = '/login?reset=done'; }
+    else if (operation === 'reset') { newSession = await resetPassword(input); redirect = newSession ? '/' : '/login?reset=done'; }
+    else if (operation === 'own-password') { await changePassword(session, input); redirect = '/settings/profile'; }
     else {
       redirect = await mutate(session, operation, input);
       if (operation === 'save-draft') return NextResponse.json({ message: 'Draft saved to your account.', version: Number(input.draft_version) + 1 }, { headers: { 'Cache-Control': 'no-store' } });
@@ -78,7 +79,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       response.cookies.set(SESSION_COOKIE, issuedSession, options);
       if (boundBrowser) response.cookies.set(COMPOSER_BROWSER_COOKIE, boundBrowser, { ...options, maxAge: composerBrowserMaxAge });
     }
-    if (operation === 'reset') response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });
+    if (operation === 'reset' && !newSession) response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });
     return response;
   } catch (error) {
     const duplicate = typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';

@@ -14,7 +14,7 @@ export async function permissionCases(fixture, sessions) {
     await rejected(ticketData(sessions[key], triage), 404);
     await mutate(sessions.admin, 'ticket-grant', { ticket_id: triage, kind: 'user', target_id: fixture.users[key].id });
     assert.equal((await ticketData(sessions[key], triage)).ticket.id, triage);
-    assert.deepEqual((await ticketData(sessions[key], triage)).assignees, []);
+    assert.deepEqual((await ticketData(sessions[key], triage)).teams, []);
     for (const operation of ['reply', 'note', 'status']) await mutate(sessions[key], operation, { ticket_id: triage, body: 'Explicit triage grant', status: 'resolved' });
     await rejected(mutate(sessions[key], 'assign', { ticket_id: triage, group_id: fixture.groups.cedar, priority: 'normal' }), 404);
     await mutate(sessions.admin, 'ticket-grant', { ticket_id: triage, kind: 'user', target_id: fixture.users[key].id, remove: 'yes' });
@@ -67,7 +67,7 @@ export async function permissionCases(fixture, sessions) {
   for (const key of ['outsideAgent', 'outsideManager']) {
     assert.equal((await ticketData(sessions[key], restricted)).ticket.id, restricted);
     const lookup = await ticketData(sessions[key], restricted);
-    assert.ok(lookup.assignees.every(person => ['outsideAgent', 'outsideManager'].some(key => fixture.users[key].id === person.id)));
+    assert.ok(lookup.teams.every(person => ['outsideAgent', 'outsideManager'].some(key => fixture.users[key].id === person.id)));
     assert.equal(lookup.grants, null);
     for (const operation of ['reply', 'note', 'status']) await mutate(sessions[key], operation, recordInput);
     await mutate(sessions[key], 'assign', { ...recordInput, group_id: fixture.groups.restricted, assignee_id: fixture.users[key].id });
@@ -84,7 +84,7 @@ export async function permissionCases(fixture, sessions) {
   await mutate(sessions.admin, 'ticket-grant', { ticket_id: restricted, kind: 'user', target_id: fixture.users.colleague.id });
   const publicOnly = await ticketData(sessions.colleague, restricted);
   assert.ok(!JSON.stringify(publicOnly).includes('RESTRICTED-PRIVATE-NOTE'));
-  assert.equal(publicOnly.grants, null); assert.deepEqual(publicOnly.assignees, []); assert.deepEqual(publicOnly.groups, []);
+  assert.equal(publicOnly.grants, null); assert.deepEqual(publicOnly.teams, []); assert.deepEqual(publicOnly.allGroups, []); assert.deepEqual(publicOnly.groups, []);
   for (const operation of ['reply', 'status']) await mutate(sessions.colleague, operation, recordInput);
   for (const operation of ['note', 'assign']) await rejected(mutate(sessions.colleague, operation, recordInput), 403);
   await mutate(sessions.admin, 'ticket-grant', { ticket_id: restricted, kind: 'user', target_id: fixture.users.colleague.id, remove: 'yes' });

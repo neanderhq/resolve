@@ -68,7 +68,7 @@ html.dark [data-progress-track] { background: #383838; }
 
 /* On a phone the settings menu is one line that scrolls sideways, to the edge of the screen. */
 @media (max-width: 767px) {
-  nav[data-settings-menu] { align-self: stretch; margin-inline: -16px; padding-inline: 16px; overflow-x: auto; scrollbar-width: none; }
+  nav[data-settings-menu] { align-self: stretch; margin-inline: -16px; overflow-x: auto; scrollbar-width: none; }
   nav[data-settings-menu]::-webkit-scrollbar { display: none; }
 }
 

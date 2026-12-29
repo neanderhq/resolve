@@ -5,7 +5,7 @@ import { type SafeFile, fileLimit, storeFile, validateFile } from './files.ts';
 import { boundedBody } from './http.ts';
 import { canReopen } from './lifecycle.ts';
 import { reconcileDelivery } from './mail-events.ts';
-import { confirmRequest, noticeCheck, noticeStaff } from './mail-notices.ts';
+import { confirmRequest, noticeCheck, noticeEmailed, noticeStaff } from './mail-notices.ts';
 import { AppError, digest, email, uuid } from './security.ts';
 import { refreshSla } from './sla.ts';
 
@@ -245,7 +245,7 @@ async function importReceived(client: PoolClient, tenant: string, provider: stri
     if (!route && !addressedToIntake) return record('rejected-recipient');
     const sender = email(received.from), subject = String(received.subject).trim().slice(0, 200), body = String(received.text);
     const blocked = (received.headers['auto-submitted'] && received.headers['auto-submitted'].toLowerCase() !== 'no') || /bulk|junk|list/i.test(received.headers.precedence || '') || received.headers['x-resolve-loop'] || received.headers['x-auto-response-suppress'] || received.headers['return-path'] === '<>' || /multipart\/report/i.test(received.headers['content-type'] || '') || /^(mailer-daemon|postmaster)@/i.test(sender)
-      || ownAddress(sender, managed) || (!route && /^We got your request \(#\d+\)$/.test(subject));
+      || ownAddress(sender, managed) || (!route && /(^|: )We got your request \(#\d+\)$/.test(subject));
     if (blocked) return record('suppressed-automatic');
 
     const verified = received.authentication?.dmarc === 'pass';
@@ -293,6 +293,6 @@ async function importReceived(client: PoolClient, tenant: string, provider: stri
     await storeEmail(client, tenant, ticket, requester.id, body, received.files, { ...notes, separate: Boolean(route && !joined) });
     await refreshSla(client, tenant, ticket);
     if (verified && !machine(sender, subject)) await confirmRequest(client, tenant, ticket, requester.id);
-    await noticeStaff(client, tenant, 'new', ticket, ticket);
+    await noticeEmailed(client, tenant, ticket, requester.id);
     return record('imported');
 }

@@ -15,6 +15,8 @@ import { recoverComposer, type ComposerInput } from '../lib/composer-recovery.ts
 import { browserComposerLogout, composerPredatesLogout, currentComposerRecovery, discardSignedOutComposerRecovery, readComposerLogouts, watchComposerLogout, type ComposerLogoutNotice } from '../lib/composer-logout.ts';
 
 class RequestError extends Error {}
+/** Somebody else wrote or changed something first. Nothing was sent. */
+class Overtaken extends RequestError {}
 type Draft = { body: string; version: number; base_version: number; mentions: string[] };
 type CannedReply = { id: string; title: string; body: string };
 
@@ -31,6 +33,9 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
   const draftVersion = useRef(draft?.version ?? 0), baseVersion = useRef(draft?.base_version ?? version);
   const submission = useRef<ComposerInput | null>(null), saveAttempt = useRef<ComposerInput | null>(null), sendKey = useRef(submissionId);
   const locked = useRef(false);
+  // Ahead of the refresh's own effect, so what runs after a refresh sees the newest draft and conversation.
+  const latest = useRef({ draft: draft?.version ?? 0, version });
+  useEffect(() => { latest.current = { draft: draft?.version ?? 0, version }; }, [draft?.version, version]);
   const redirecting = useRef(false), [, settle] = useSettle();
   const browserAtOpen = useRef(browser);
   const generationAtOpen = useRef(logoutGeneration);
@@ -135,6 +140,7 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
         if (operation === 'save-draft') saveAttempt.current = null;
         else { submission.current = null; sendKey.current = crypto.randomUUID(); }
         persist();
+        if (String(result.error).startsWith('This conversation changed.')) throw new Overtaken(result.error);
       }
       throw new RequestError(result.error || 'Could not save. Your saved draft is retained.');
     }
@@ -169,7 +175,18 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
         redirecting.current = true;
         settle(result.redirect, () => { say(kind === 'reply' ? 'Reply sent' : 'Note saved'); again(); });
       }
-    } catch (error) { setNotice(error instanceof RequestError ? error.message : submission.current ? 'Send not confirmed. Retry with the original text to recover the result safely. Sign in again if your session expired; recovery stays in this browser tab across reloads.' : 'Could not reach Neander Customer Help Desk. Recovery stays in this browser tab. Retry saving before leaving.'); }
+    } catch (error) {
+      if (error instanceof Overtaken) {
+        // Bring in what is new. The text stays, and the note below says what to do.
+        redirecting.current = true;
+        settle(window.location.pathname + window.location.search, () => { redirecting.current = false; locked.current = false; setPending(false);
+          const other = latest.current.draft !== draftVersion.current;
+          draftVersion.current = latest.current.draft; persist();
+          setNotice(other ? 'This draft was also saved in another window. Saving or sending now uses the text you see here.' : '');
+        });
+        return;
+      }
+      setNotice(error instanceof RequestError ? error.message : submission.current ? 'Send not confirmed. Retry with the original text to recover the result safely. Sign in again if your session expired; recovery stays in this browser tab across reloads.' : 'Could not reach Neander Customer Help Desk. Recovery stays in this browser tab. Retry saving before leaving.'); }
     finally { if (!redirecting.current) { locked.current = false; setPending(false); } }
   }
   // While nothing is written, the conversation on screen is the one to answer.
@@ -184,12 +201,13 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
   function review() {
     if (submission.current || saveAttempt.current) return;
     baseVersion.current = version; sendKey.current = crypto.randomUUID(); persist();
-    setNotice('Using the conversation version shown on this page. Review all messages and your draft before sending. New concurrent edits still cause a conflict.');
   }
-  function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); void save(true); }
+  // Sending again says: I have seen what is new. Anything newer still stops it.
+  const stale = !recoveryOnly && recoveryState.mode === 'draft' && recoveryState.baseVersion !== version;
+  function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (stale) review(); void save(true); }
   if (cleared) return null;
   if (recoveryOnly && (!ready || recoveryState.mode !== 'sending')) return null;
-  const label = recoveryOnly ? 'Recover previous send result' : kind === 'reply' ? 'Send public reply' : 'Save private note';
+  const label = recoveryOnly ? 'Recover previous send result' : stale ? (kind === 'reply' ? 'I have read it, send reply' : 'I have read it, save note') : kind === 'reply' ? 'Send public reply' : 'Save private note';
   return <form onSubmit={submit} aria-busy={pending} className="grid gap-4"><fieldset disabled={pending || !ready} className="contents">
     {recoveryOnly && <Notice tone="warning">Recover an earlier unconfirmed send using its original key. This cannot add a new message to the merged conversation.</Notice>}
     <Field label={kind === 'reply' ? 'Public reply' : 'Private note'}><Textarea id={`composer-${ticketId}-${kind}`} name="body" rows={5} maxLength={20000} required readOnly={recoveryOnly} value={body} onChange={event => changeBody(event.target.value)} /></Field>
@@ -206,7 +224,7 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
     </div>}
     {mentions.length > 0 && <p className="text-xs text-muted-foreground">Notifies {mentions.map(id => mentionChoices.find(person => person.id === id)?.name ?? 'someone no longer available').join(', ')}.</p>}
     {mentions.some(id => !mentionChoices.some(person => person.id === id)) && <Notice tone="warning">A recovered mention is no longer available. Review your staff selection before sending. <button type="button" data-text-link="" onClick={() => changeMentions(mentions.filter(id => mentionChoices.some(person => person.id === id)))}>Remove it</button></Notice>}
-    {recoveryState.mode === 'draft' && recoveryState.baseVersion !== version && <Notice tone="warning">This conversation changed since you started writing. <button type="button" data-text-link="" onClick={review}>I reviewed the current conversation — use this version</button></Notice>}
+    {stale && <Notice tone="warning" role="alert">This ticket changed while you were writing. Your text is still here. Read what is new above, then send.</Notice>}
     <div className="flex flex-wrap items-center gap-2"><Button aria-busy={pending}><PendingLabel busy={pending} label={label} pending="Saving…" /></Button>{!recoveryOnly && <Button type="button" variant="secondary" aria-label={kind === 'reply' ? 'Save draft of the public reply' : 'Save draft of the private note'} onClick={() => void save(false)}>Save draft</Button>}
       {recoveryState.mode === 'sending' && <Button type="button" variant="secondary" onClick={() => { if (!submission.current) return; const originalMentions = JSON.parse(submission.current.mentions ?? '[]'); setBody(submission.current.body); setMentions(originalMentions); persist(submission.current.body, originalMentions); }}>Restore original unconfirmed send</Button>}</div>
   </fieldset>

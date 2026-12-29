@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { database, transaction } from './db.ts';
 import { AppError, digest, email, hashPassword, password, text, token, verifyPassword, workspace } from './security.ts';
+import { companyBrand } from './company.ts';
 import { sendProviderMail } from './mail-provider.ts';
 import { passwordResetMail } from './mail-template.ts';
 import { managedMailAvailable } from './managed-email-api.ts';
@@ -9,7 +10,7 @@ import { dispatchManagedRecovery, saveManagedMail } from './managed-mail-jobs.ts
 import { sendPublisherLink, verifyPublisher } from './publisher.ts';
 import { bindComposerBrowser, composerRecoveryTime } from './composer-logout-server.ts';
 
-export type Actor = { id: string; tenant_id: string; organization_id: string | null; name: string; email: string; role: 'admin' | 'manager' | 'agent' | 'customer'; business_name: string; slug: string };
+export type Actor = { id: string; tenant_id: string; organization_id: string | null; name: string; email: string; role: 'admin' | 'manager' | 'agent' | 'customer'; business_name: string; slug: string; /** Version of the company's logo. */ logo: string | null };
 export const INVITATION_TOKEN_PREFIX = 'invitation:';
 export const RECOVERY_TOKEN_PREFIX = 'recovery:';
 export async function rateLimit(key: string, limit: number, minutes = 15) {
@@ -23,8 +24,8 @@ export async function rateLimit(key: string, limit: number, minutes = 15) {
 }
 export async function actor(client: PoolClient, session: string | undefined): Promise<Actor> {
   if (!session || !/^[a-f0-9]{64}$/.test(session)) throw new AppError('Please sign in to continue.', 401);
-  const result = await client.query(`SELECT u.id,u.tenant_id,u.organization_id,u.name,u.email,u.role,b.name business_name,b.slug
-    FROM sessions s JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id JOIN businesses b ON b.id=u.tenant_id
+  const result = await client.query(`SELECT u.id,u.tenant_id,u.organization_id,u.name,u.email,u.role,b.name business_name,b.slug,l.version logo
+    FROM sessions s JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id JOIN businesses b ON b.id=u.tenant_id LEFT JOIN business_logos l ON l.tenant_id=b.id
     WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.active FOR SHARE OF u`, [digest(session)]);
   if (!result.rowCount) throw new AppError('Your session has ended. Please sign in again.', 401);
   const activeSession = await client.query(`SELECT token_hash FROM sessions
@@ -110,7 +111,6 @@ export async function requestRecovery(input: Record<string, unknown>) {
   if (!mailConfigured()) throw new AppError('Password recovery email is unavailable. Ask your administrator to configure the mail provider.', 503);
   const secret = token();
   const key = 'recovery-'+digest(secret);
-  const body = passwordResetMail(slug, `${process.env.APP_ORIGIN}/reset#token=${secret}`);
   const managed = managedMailAvailable();
   const hash = managed ? digest(secret) : RECOVERY_TOKEN_PREFIX + digest(secret);
   const recipient = await transaction(async client => {
@@ -118,8 +118,10 @@ export async function requestRecovery(input: Record<string, unknown>) {
     if (!result.rowCount) return null;
     const user = result.rows[0];
     await client.query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+interval '30 minutes')`, [hash, user.tenant_id, user.id]);
-    if (managed) await saveManagedMail(client,key,user.tenant_id,{recovery:hash},{to:address,...body});
-    return user;
+    const body = passwordResetMail(await companyBrand(client, user.tenant_id), slug, `${process.env.APP_ORIGIN}/reset#token=${secret}`);
+    const subject = body.subject.replace(/[\r\n]+/g, ' ');
+    if (managed) await saveManagedMail(client,key,user.tenant_id,{recovery:hash},{to:address,...body,subject});
+    return { tenant_id: user.tenant_id as string, body: { ...body, subject } };
   });
   if (!recipient) return;
   if (managed) {
@@ -127,18 +129,19 @@ export async function requestRecovery(input: Record<string, unknown>) {
     return;
   }
   try {
-    await sendProviderMail({ to: address, ...body, idempotencyKey: key, signal: AbortSignal.timeout(10000) });
+    await sendProviderMail({ to: address, ...recipient.body, idempotencyKey: key, signal: AbortSignal.timeout(10000) });
   } catch {
     await transaction(client => client.query('UPDATE recovery_tokens SET used_at=now() WHERE token_hash=$1', [hash]));
     throw new AppError('The email provider did not accept the recovery email. Please contact your administrator.', 503);
   }
 }
+/** Saves the new password. Somebody who came with an invitation is signed in at once. */
 export async function resetPassword(input: Record<string, unknown>) {
   const secret = text(input.token, 'Recovery token', 64, 64);
   await rateLimit('reset:global', 100);
   await rateLimit(`reset:${digest(secret)}`, 5);
   const hashed = await hashPassword(password(input.password));
-  await transaction(async client => {
+  return transaction(async client => {
     const hash = digest(secret);
     const found = await client.query('SELECT token_hash,tenant_id,user_id FROM recovery_tokens WHERE token_hash IN ($1,$2,$3)', [hash, INVITATION_TOKEN_PREFIX + hash, RECOVERY_TOKEN_PREFIX + hash]);
     if (!found.rowCount) throw new AppError('This recovery link is invalid or has expired. Request a new one.');
@@ -150,6 +153,25 @@ export async function resetPassword(input: Record<string, unknown>) {
     await client.query('UPDATE users SET password_hash=$1 WHERE tenant_id=$2 AND id=$3', [hashed, tenant, user]);
     await client.query('UPDATE sessions SET revoked_at=now() WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL', [tenant, user]);
     await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [tenant, user]);
+    return tokenHash.startsWith(INVITATION_TOKEN_PREFIX) ? startSession(client, tenant, user) : undefined;
+  });
+}
+/** Somebody's own new password. This device stays signed in, every other one is signed out. */
+export async function changePassword(session: string | undefined, input: Record<string, unknown>) {
+  const user = await transaction(client => actor(client, session));
+  await rateLimit(`password:${user.id}`, 8);
+  const next = password(input.password), current = typeof input.current === 'string' && input.current.length <= 128 ? input.current : '';
+  const stored = (await database().query<{ password_hash: string }>('SELECT password_hash FROM users WHERE id=$1', [user.id])).rows[0]?.password_hash ?? null;
+  // A wrong password here is a mistake in the form, not an ended session.
+  if (!await verifyPassword(current, stored)) throw new AppError('Your current password is not right.', 403);
+  if (next === current) throw new AppError('Choose a password that is different from the current one.');
+  const hashed = await hashPassword(next);
+  await transaction(async client => {
+    await actor(client, session);
+    const saved = await client.query('UPDATE users SET password_hash=$3 WHERE tenant_id=$1 AND id=$2 AND password_hash=$4', [user.tenant_id, user.id, hashed, stored]);
+    if (!saved.rowCount) throw new AppError('Your password was changed somewhere else in the meantime. Reload the page.', 409);
+    await client.query('UPDATE sessions SET revoked_at=now() WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL AND token_hash<>$3', [user.tenant_id, user.id, digest(session!)]);
+    await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [user.tenant_id, user.id]);
   });
 }
 const bootstrapClosed = () => new AppError('Bootstrap is disabled because this database already contains a business. Existing accounts are preserved.', 409);

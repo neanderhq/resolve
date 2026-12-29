@@ -27,7 +27,7 @@ async function verifyNativeCredentialForms(browser, origin) {
   const journeys = [
     { path: '/login', button: 'Sign in', fields: { workspace: 'synthetic-cedar', email: 'native-form@example.invalid', password } },
     { path: '/reset', button: 'Set new password', fields: { password } },
-    { path: '/accept', button: 'Set new password', fields: { password } },
+    { path: '/accept', button: 'Join', fields: { password } },
   ];
   const context = await browser.newContext({ javaScriptEnabled: false });
   try {
@@ -290,7 +290,7 @@ try {
       await login('admin');
       await page.goto(origin+'/settings/people');
       await page.getByRole('button',{name:'Add person',exact:true}).click();
-      const invites=page.locator('form').filter({has:page.getByLabel('Initial password (optional)',{exact:true})});
+      const invites=page.locator('form').filter({has:page.getByLabel('Full name',{exact:true})});
       const inviteEmail='invitation-browser@example.invalid';
       await invites.getByLabel('Full name',{exact:true}).fill('Invited browser customer');
       await invites.getByLabel('Email',{exact:true}).fill(inviteEmail);
@@ -313,18 +313,18 @@ try {
       assert.equal((await post('reset',{token:legacyInvitation,password:fixture.password})).status,400);
       const invitePage=await browser.newPage({viewport:{width:375,height:812}});
       await invitePage.goto(await setupLink.inputValue());
-      await invitePage.getByRole('heading',{name:'Accept your Neander Customer Help Desk invitation',exact:true}).waitFor();
-      const newPassword=invitePage.getByLabel('New password',{exact:true});
+      await invitePage.getByRole('heading',{name:'Welcome',exact:true}).waitFor();
+      const newPassword=invitePage.getByLabel('Password',{exact:true});
       assert.ok(await invitePage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await invitePage.screenshot({path:'test-results/invitation-mobile.png',fullPage:true});
       await newPassword.fill(fixture.password);
       await newPassword.press('Tab');
       await invitePage.keyboard.press('Tab');
-      const setPassword=invitePage.getByRole('button',{name:'Set new password',exact:true});
+      const setPassword=invitePage.getByRole('button',{name:'Join',exact:true});
       assert.equal(await setPassword.getAttribute('data-slot'),'button');
       assert.ok(await setPassword.evaluate(button=>button===document.activeElement && button.matches(':focus-visible')));
       await invitePage.keyboard.press('Enter');
-      await invitePage.waitForURL(origin+'/login?reset=done');
+      await invitePage.waitForURL(origin+'/');
       await invitePage.close();
       console.log('PASS: built-image shared setup and invitation controls, 375px layout, keyboard focus, masked invite link and invite redemption.');
       assert.deepEqual(errors,[]);

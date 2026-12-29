@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
+import { companyBrand } from './company.ts';
 import { ticketVisibility } from './collaboration.ts';
 import { transaction } from './db.ts';
 import { AppError, email, uuid, validateOrigin } from './security.ts';
@@ -24,7 +25,7 @@ async function lockedItem(client: PoolClient, id: string) {
     const tenant = await client.query('SELECT tenant_id FROM mail_outbox WHERE id=$1', [uuid(id)]);
     if (!tenant.rowCount) throw new AppError('Mail item not found.', 404);
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,74283201))', [tenant.rows[0].tenant_id]);
-    const result = await client.query(`SELECT o.*,u.email,u.active,u.role,t.subject,t.requester_id,m.body,m.private,
+    const result = await client.query(`SELECT o.*,u.email,u.active,u.role,(u.password_hash IS NOT NULL) signed_up,t.subject,t.requester_id,m.body,m.private,
       (${ticketVisibility('u.role', 'u.id', 'u.organization_id')}) ticket_visible,
       EXISTS(SELECT 1 FROM ticket_cc cc JOIN ticket_user_grants p USING(tenant_id,ticket_id,user_id)
         WHERE cc.tenant_id=o.tenant_id AND cc.ticket_id=o.ticket_id AND cc.user_id=o.recipient_id) cc_allowed,
@@ -46,13 +47,13 @@ function allowed(item: Record<string, unknown>) {
   return item.ticket_visible === true && item.primary_mail_allowed === true && !item.private && item.active === true && item.role === 'customer'
     && (item.requester_id === item.recipient_id || item.cc_allowed === true);
 }
-async function replyContent(client: PoolClient, item: { tenant_id: string; ticket_id: string; message_id: string; subject: string; body: string }) {
+async function replyContent(client: PoolClient, item: { tenant_id: string; ticket_id: string; message_id: string; subject: string; body: string; signed_up: boolean }, answerable: boolean) {
   validateOrigin(process.env.APP_ORIGIN || null);
   const files = await client.query(`SELECT a.id,a.filename FROM attachments a JOIN messages m
     ON m.tenant_id=a.tenant_id AND m.ticket_id=a.ticket_id AND m.id=a.message_id
     WHERE a.tenant_id=$1 AND a.ticket_id=$2 AND a.message_id=$3 AND a.archived_at IS NULL AND NOT m.private ORDER BY a.id`, [item.tenant_id, item.ticket_id, item.message_id]);
   const links = files.rows.map(file => ({ name: file.filename, url: process.env.APP_ORIGIN + '/api/files/' + file.id }));
-  return ticketReplyMail(item.subject, item.body, process.env.APP_ORIGIN + '/tickets/' + item.ticket_id, links);
+  return ticketReplyMail(await companyBrand(client, item.tenant_id), item.subject, item.body, process.env.APP_ORIGIN + '/tickets/' + item.ticket_id, links, item.signed_up, answerable);
 }
 
 /** The address that brings one person's answer back to one ticket. */
@@ -77,9 +78,9 @@ export async function dispatchManagedReply(id: string, tenant: string) {
       await client.query("UPDATE mail_outbox SET state='suppressed',error='Recipient access or address changed.' WHERE id=$1",[id]);
       return false;
     }
-    const content = await replyContent(client,item);
-    const subject = content.subject.replace(/[\r\n]+/g, ' ');
     const reply_to = await replyAddress(client,tenant,item.ticket_id,item.recipient_id);
+    const content = await replyContent(client,item,Boolean(reply_to));
+    const subject = content.subject.replace(/[\r\n]+/g, ' ');
     await saveManagedMail(client,key,tenant,{outbox:id},{to:item.email,...content,subject,...(reply_to ? {reply_to} : {})});
     return true;
   });
@@ -107,9 +108,9 @@ export async function dispatchMail(id: string, transport: MailTransport = sendPr
     }
     let payload = item.payload;
     if (!payload) {
-      const content = await replyContent(client,item);
       const domain = process.env.RESEND_RECEIVING_DOMAIN;
       if (domain && !/^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) throw new AppError('Receiving domain is invalid.', 503);
+      const content = await replyContent(client,item,Boolean(domain));
       const route = await client.query(`INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id) VALUES($1,$2,$3,$4)
         ON CONFLICT(tenant_id,ticket_id,recipient_id) DO UPDATE SET ticket_id=EXCLUDED.ticket_id RETURNING token`, [randomBytes(24).toString('hex'), item.tenant_id, item.ticket_id, item.recipient_id]);
       payload = { to: item.email, ...content, ...(process.env.EMAIL_FROM ? { from: configuredSender() } : {}),

@@ -127,6 +127,13 @@
       "when": 1700000000017,
       "tag": "018_open_email_intake",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1700000000018,
+      "tag": "019_team_and_company",
+      "breakpoints": true
     }
   ]
 }

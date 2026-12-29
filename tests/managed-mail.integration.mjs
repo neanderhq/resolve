@@ -112,7 +112,9 @@ before(async () => {
   for (const key of ['admin', 'agent', 'customer', 'colleague', 'otherCustomer']) {
     uses[key] = await signIn({ ...people.users[key], password: people.password });
   }
-  legacyTicket = await createTicket('Legacy conversation');
+  // The tables are still old here, so this ticket is written the way they were.
+  legacyTicket = randomUUID();
+  await db.query('INSERT INTO tickets(id,tenant_id,requester_id,group_id,subject) VALUES($1,$2,$3,$4,$5)', [legacyTicket, tenant, people.users.customer.id, people.groups.cedar, 'Legacy conversation']);
   legacyRoute = 'f'.repeat(48);
   await db.query('INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id) VALUES($1,$2,$3,$4)',
     [legacyRoute, tenant, legacyTicket, people.users.customer.id]);
@@ -199,7 +201,7 @@ test('outbound persists the same signed request across a killed worker, competin
   const route = (await database().query('SELECT token,managed_alias FROM mail_reply_routes WHERE ticket_id=$1', [activeTicket])).rows[0];
   assert.equal(route.token, legacyRoute);
   assert.ok(replyAddress.includes('+' + route.managed_alias + '@'));
-  assert.equal(sent.subject, 'Neander Customer Help Desk: Legacy conversation');
+  assert.equal(sent.subject, 'Cedar Support (synthetic): Legacy conversation');
   assert.ok(sent.text.includes('/api/files/' + publicFile) && sent.html.includes('/api/files/' + publicFile));
   assert.ok(!JSON.stringify(sent).includes(privateFile) && !JSON.stringify(sent).includes('PRIVATE STAFF NOTE'));
   assert.equal((await downloadFile(uses.customer, publicFile)).filename, 'public.txt');

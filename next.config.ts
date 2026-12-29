@@ -1,12 +1,13 @@
 import type { NextConfig } from "next";
 const securityPolicy = "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+const validator = ['./lib/file-validator.mjs', './node_modules/pdfjs-dist/**/*', './node_modules/sharp/**/*', './node_modules/@img/**/*', './node_modules/@napi-rs/**/*', './node_modules/.pnpm/@napi-rs+canvas*/node_modules/@napi-rs/**/*'];
 const config: NextConfig = {
   // Pages this tab already loaded show again at once; the frame checks them quietly (app/app-frame.tsx).
   experimental: { staleTimes: { dynamic: 300, static: 300 } },
   output: "standalone", outputFileTracingRoot: process.cwd(),
   serverExternalPackages: ["@aws-sdk/client-scheduler"],
   // Worker imports run outside the Next bundle; include their parser assets.
-  outputFileTracingIncludes: { '/api/files': ['./lib/file-validator.mjs', './node_modules/pdfjs-dist/**/*', './node_modules/sharp/**/*', './node_modules/@img/**/*', './node_modules/@napi-rs/**/*', './node_modules/.pnpm/@napi-rs+canvas*/node_modules/@napi-rs/**/*'], '/api/mail/resend': ['./lib/file-validator.mjs', './node_modules/pdfjs-dist/**/*', './node_modules/sharp/**/*', './node_modules/@img/**/*', './node_modules/@napi-rs/**/*', './node_modules/.pnpm/@napi-rs+canvas*/node_modules/@napi-rs/**/*'] },
+  outputFileTracingIncludes: Object.fromEntries(['/api/files', '/api/mail/resend', '/api/actions/[operation]'].map(route => [route, validator])),
   // Set-up pages live in Settings. Old links and bookmarks lead there.
   async redirects() {
     const moved = (source: string, destination: string, tab?: string) => ({ source, destination, permanent: false, ...(tab ? { has: [{ type: 'query' as const, key: 'tab', value: tab }] } : {}) });

@@ -12,6 +12,8 @@ import { AppError } from '../../../lib/security.ts';
 import { ActionForm, SubmitButton } from '../../forms';
 import { PageInfo } from '../../app-frame';
 import { TicketState } from '../../ticket-state';
+import { EmailState } from '../../email-state';
+import { TicketAssign } from '../../ticket-assign';
 import { MailNotes } from '../../mail-notes';
 import { SpamButton } from '../../spam-button';
 import { channelLabel, words } from '../../status';
@@ -44,9 +46,9 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
   const { id } = await params, session = await sessionToken();
   const browser = composerBrowserToken((await cookies()).get(COMPOSER_BROWSER_COOKIE)?.value);
   const data = await ticketData(session, id, browser ?? null).catch(error => { if (error instanceof AppError && error.status === 401) redirect(`/login?session=ended&return_to=${encodeURIComponent(`/tickets/${id}`)}`); if (error instanceof AppError && [400, 404].includes(error.status)) notFound(); return handlePageError(error); });
-  const { user, ticket, composerBrowser, composerGeneration, composerOpenedAt, messages, groups, assignees, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices } = data;
+  const { user, ticket, composerBrowser, composerGeneration, composerOpenedAt, messages, groups, allGroups, teams, keepsAccess, canAssign, grants, drafts, recipients, deliveries, ccChoices, files, events, canned, mentionChoices, mergeChoices } = data;
   const writable = !ticket.merged_into, mailNotes = new Map(data.mailNotes.map(notes => [notes.message_id, notes]));
-  const staff = user.role !== 'customer', people = canAssign ? { groups: user.role === 'admin' ? groups : groups.filter(group => group.id === ticket.group_id), contacts: assignees } : null;
+  const staff = user.role !== 'customer', people = canAssign;
   const fields = <><input type="hidden" name="ticket_id" value={ticket.id} /><input type="hidden" name="actor_id" value={user.id} /><input type="hidden" name="version" value={ticket.version} /></>;
   const completed = ['resolved', 'closed'].includes(ticket.status);
   const composer = { ticketId: ticket.id, actorId: user.id, browser: composerBrowser, logoutGeneration: composerGeneration, openedAt: composerOpenedAt, version: ticket.version };
@@ -71,7 +73,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
           <div className="grid gap-2 px-6 py-5">
             <header className="flex items-center gap-3"><InitialsAvatar id={message.author_id} name={message.author} />
               <div className="min-w-0 flex-1"><p className="flex flex-wrap items-center gap-x-2 gap-y-1"><strong className="font-medium">{message.author}</strong>{message.private && <Chip><Lock aria-hidden="true" />Private note</Chip>}</p>
-                <p className="text-xs text-muted-foreground">{message.private ? 'Staff only' : message.role === 'customer' ? 'Customer' : 'Staff'} · <DateLabel date={message.created_at} time /></p></div></header>
+                <p className="text-xs text-muted-foreground">{message.private ? 'Staff only' : message.role === 'customer' ? 'Customer' : 'Staff'} · <DateLabel date={message.created_at} time />{staff && !message.private && deliveries.some(item => item.message_id === message.id) && <> · <EmailState deliveries={deliveries.filter(item => item.message_id === message.id)} /></>}</p></div></header>
             {message.ticket_id !== ticket.id && <p className="text-xs text-muted-foreground">Preserved from a merged conversation. <Link data-text-link="" href={`/tickets/${message.ticket_id}`}>View original</Link></p>}
             {mailNotes.has(message.id) && <MailNotes notes={mailNotes.get(message.id)!} />}
             <p className="article-text">{message.body}</p>
@@ -89,12 +91,8 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
         {staff && writable && <TicketPresence ticketId={ticket.id} actorId={user.id} />}
         {staff && writable && <section className={section}><SectionHeading title="Status" />
           <TicketState ticketId={ticket.id} actorId={user.id} version={ticket.version} status={ticket.status} /></section>}
-        <section className={section}><SectionHeading title="Details">{people && writable && <Modal look="link" label="Edit" ariaLabel="Edit details" title="Edit details" description="An assignee must belong to the group. Save a new group before you choose its assignee.">
-          <ActionForm operation="assign" layout="window" actions={<SubmitButton>Save details</SubmitButton>}>{fields}
-            <Field label="Group"><Select name="group_id" defaultValue={ticket.group_id || ''} options={[...(user.role === 'admin' ? [{ value: '', label: 'No group' }] : []), ...people.groups.map(group => ({ value: group.id, label: group.name }))]} /></Field>
-            <Field label="Assigned to"><Select name="assignee_id" defaultValue={ticket.assignee_id || ''} options={[{ value: '', label: 'Unassigned' }, ...people.contacts.map(person => ({ value: person.id, label: person.name }))]} /></Field>
-            <Field label="Priority"><Select name="priority" defaultValue={ticket.priority} options={[...['low', 'normal', 'high', 'urgent'].map(priority => ({ value: priority, label: words(priority) }))]} /></Field>
-          </ActionForm></Modal>}</SectionHeading>
+        <section className={section}><SectionHeading title="Details">{people && writable && <Modal look="link" label="Edit" ariaLabel="Edit details" title="Edit details" description="Who works on this ticket, and how soon.">
+          <TicketAssign admin={user.role === 'admin'} group={ticket.group_id || ''} assignee={ticket.assignee_id || ''} priority={ticket.priority} groups={allGroups} own={groups.map(group => group.id)} teams={teams} keepsAccess={keepsAccess}>{fields}</TicketAssign></Modal>}</SectionHeading>
           <Properties items={[['Priority', words(ticket.priority)], ...(staff ? [['Group', ticket.group_name], ['Assignee', ticket.assignee && <Person key="assignee" id={ticket.assignee_id} name={ticket.assignee} />]] as [string, ReactNode][] : [])]} /></section>
         <section className={section}><SectionHeading title="Classification">{staff && writable && <Modal look="link" label="Edit" ariaLabel="Edit classification" title="Edit classification">
           <ActionForm operation="classify" layout="window" actions={<SubmitButton>Save classification</SubmitButton>}>{fields}<TicketClassification category={ticket.category} product={ticket.product} tags={ticket.tags} /></ActionForm></Modal>}</SectionHeading>
@@ -124,7 +122,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
           {user.role === 'admin' && writable && <ActionForm operation="participant" className="gap-3" actions={<SubmitButton variant="secondary">Update CC</SubmitButton>}>{fields}
             <Field label="CC contact"><Select name="user_id" required options={[{ value: '', label: 'Choose a customer' }, ...ccChoices.map(person => ({ value: person.id, label: person.name }))]} /></Field>
             <Field label="Action"><Select name="remove" options={[{ value: 'no', label: 'Add' }, { value: 'yes', label: 'Remove' }]} /></Field></ActionForm>}
-          <div className="grid gap-1"><h3 className="font-medium">Sent email</h3>{data.confirmation && <p>“We got your request”: {managedReceiptLabel[data.confirmation]}</p>}{deliveries.length === 0 && !data.confirmation ? <p className="text-muted-foreground">No email yet.</p> : deliveries.map((delivery, index) => <p key={index}>{delivery.managed_status ? managedReceiptLabel[delivery.managed_status] : delivery.state === 'accepted' ? managedReceiptLabel.accepted : words(delivery.state)}{delivery.error && `: ${delivery.error}`}</p>)}</div>
+          <div className="grid gap-1"><h3 className="font-medium">Sent email</h3>{data.confirmation && <p>“We got your request”: {managedReceiptLabel[data.confirmation]}</p>}{deliveries.length === 0 && !data.confirmation ? <p className="text-muted-foreground">No email yet.</p> : deliveries.slice(0, 20).map((delivery, index) => <p key={index}>{delivery.managed_status ? managedReceiptLabel[delivery.managed_status] : delivery.state === 'accepted' ? managedReceiptLabel.accepted : words(delivery.state)}{delivery.error && `: ${delivery.error}`}</p>)}</div>
         </Fold>}
         {grants && writable && <TicketGrants session={session} ticketId={ticket.id} grants={grants} />}
         {staff && writable && <CannedReplies ticketId={ticket.id} actorId={user.id} replies={canned} />}

@@ -7,7 +7,9 @@ import project from '../project.json';
 import { themeScript } from '@/components/house/theme';
 import { transaction } from '../lib/db.ts';
 import { authorized } from '../lib/resolve.ts';
+import { logoAddress, soleCompany } from '../lib/company.ts';
 import { AppFrame } from './app-frame';
+import { CompanyProvider } from './company-brand';
 import { ComposerRecoveryCleanup } from './composer-recovery-cleanup';
 import { sessionToken } from './ui';
 
@@ -24,15 +26,15 @@ async function signedIn() {
   const session = await sessionToken();
   if (!session) return null;
   return transaction(client => authorized(client, session)).then(
-    ({ id, name, email, role, business_name, slug }) => ({ id, name, email, role, business: business_name, slug }),
+    ({ id, name, email, role, business_name, slug, logo }) => ({ id, name, email, role, business: business_name, slug, logo: logoAddress(logo) }),
     () => null,
   );
 }
 
 export default async function Layout({ children }: { children: ReactNode }) {
-  const user = await signedIn();
+  const user = await signedIn(), company = user ? null : await soleCompany().catch(() => null);
   return <html lang="en" suppressHydrationWarning>
     <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
-    <body><ComposerRecoveryCleanup /><AppFrame user={user}>{children}</AppFrame></body>
+    <body><ComposerRecoveryCleanup /><CompanyProvider company={company}><AppFrame user={user}>{children}</AppFrame></CompanyProvider></body>
   </html>;
 }

@@ -4,7 +4,7 @@ export function settingsMenu(role: string): { caption: string; items: SettingsIt
   const item = (slug: string, label: string) => ({ href: `/settings/${slug}`, label });
   const you = { caption: 'You', items: [item('profile', 'Profile'), item('appearance', 'Appearance')] };
   if (role === 'customer') return [you];
-  return [you, { caption: 'Workspace', items: role !== 'admin' ? [item('people', 'People'), item('groups', 'Groups')] : [
+  return [you, { caption: 'Workspace', items: role !== 'admin' ? [item('people', 'People'), item('groups', 'Groups')] : [item('company', 'Company'),
     item('people', 'People'), item('organizations', 'Organizations'), item('groups', 'Groups'), item('sla', 'SLA policies'), item('service-check', 'Service check'),
     item('departing', 'Departing staff'), item('archive', 'Archive'), item('activity', 'Activity')] }];
 }

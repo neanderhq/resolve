@@ -112,43 +112,49 @@ export function ResetForm({ invitation = false }: { invitation?: boolean }) {
     if (secret.current && incoming) secret.current.value = incoming;
     window.history.replaceState(null, '', invitation ? '/accept' : '/reset');
   }, [invitation]);
-  return <ActionForm operation="reset" layout="account" actions={<SubmitButton>Set new password</SubmitButton>}>
+  return <ActionForm operation="reset" layout="account" actions={<SubmitButton pending={invitation ? 'Joining…' : undefined}>{invitation ? 'Join' : 'Set new password'}</SubmitButton>}>
     <input type="hidden" name="token" ref={secret} />
-    <PasswordField label="New password" autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="password-requirements">
-      <p data-auth-hint="" id="password-requirements">At least 12 characters. All existing sessions will be signed out.</p>
+    <PasswordField label={invitation ? 'Password' : 'New password'} autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="password-requirements">
+      <p data-auth-hint="" id="password-requirements">{invitation ? 'At least 12 characters.' : 'At least 12 characters. You are signed out everywhere else.'}</p>
     </PasswordField>
   </ActionForm>;
 }
 
-export function InviteForm({ userId }: { userId: string }) {
-  const [link, setLink] = useState(''), [notice, setNotice] = useState(''), [error, setError] = useState(''), [pending, setPending] = useState(false);
+const inviteSaid = {
+  link: 'A setup link was created. It has not been used yet.', sent: 'The invitation was sent. It has not been used yet.', waiting: 'The invitation is waiting to be sent.',
+  unsure: 'It is not certain that the invitation was sent. Ask them, or send it again.', failed: 'The invitation could not be sent. Check the address, or send a link yourself.', over: 'The invitation is over 7 days old and no longer works.',
+};
+/** The way in for somebody without a password: by email, or as a link to pass on. A new one ends the one before. */
+export function InviteForm({ userId, state, byEmail }: { userId: string; state: keyof typeof inviteSaid | null; byEmail: boolean }) {
+  const [link, setLink] = useState(''), [error, setError] = useState(''), [pending, setPending] = useState<'email' | 'link' | null>(null), [, settle] = useSettle();
   const linkField = useId();
 
-  async function issue() {
-    setPending(true); setError(''); setNotice(''); setLink('');
+  async function issue(by: 'email' | 'link') {
+    setPending(by); setError(''); setLink('');
     try {
       const response = await fetch('/api/actions/invite', {
-        method: 'POST', body: new URLSearchParams({ user_id: userId }),
+        method: 'POST', body: new URLSearchParams({ user_id: userId, by }),
       });
       const result = await response.json();
-      if (!response.ok) return setError(result.error || 'Could not create the setup link.');
-      setLink(new URL(result.invitation, window.location.origin).href);
-    } catch { setError('Could not reach Neander Customer Help Desk. Try again.'); }
-    finally { setPending(false); }
+      if (!response.ok) { setError(result.error || 'Could not create the invitation.'); setPending(null); return; }
+      if (result.invitation) setLink(new URL(result.invitation, window.location.origin).href);
+      settle(window.location.pathname + window.location.search, () => { setPending(null); if (by === 'email') say('The invitation is on its way'); });
+    } catch { setError('Could not reach Neander Customer Help Desk. Try again.'); setPending(null); }
   }
 
   async function copy() {
-    try { await navigator.clipboard.writeText(link); setNotice('Setup link copied. Send it privately to the intended recipient.'); }
-    catch { setNotice('Copy the setup link from the field. Send it privately to the intended recipient.'); }
+    try { await navigator.clipboard.writeText(link); say('Setup link copied'); }
+    catch { say('Copy the link from the field', { problem: true }); }
   }
 
-  return <section aria-label="Setup link" className="grid gap-3 px-6 py-5">
-    <p className="text-muted-foreground">For a person without a password, create a one-use link and share it privately with their workspace ID and email address.</p>
-    {link && <Field label="Private setup link" htmlFor={linkField}><SecretInput id={linkField} value={link} readOnly what="setup link" /></Field>}
-    {notice && <Notice tone="success" role="status">{notice}</Notice>}
+  return <section aria-label="Invitation" className="grid gap-3 px-6 py-5">
+    <h3 className="font-medium">Invitation</h3>
+    <p className="text-muted-foreground">{state ? inviteSaid[state] : 'No password yet, so they cannot sign in.'}{state && state !== 'over' && ' A new one replaces it.'}</p>
+    {link && <Field label="Private setup link" htmlFor={linkField} hint="Works once, within 7 days. Send it only to this person."><SecretInput id={linkField} value={link} readOnly what="setup link" /></Field>}
     {error && <Notice tone="critical" role="alert">{error}</Notice>}
     <div className="flex flex-wrap gap-2">
-      <Button type="button" variant="secondary" onClick={issue} disabled={pending} aria-busy={pending}><PendingLabel busy={pending} label="Create setup link" pending="Creating…" /></Button>
+      {byEmail && <Button type="button" variant="secondary" onClick={() => void issue('email')} disabled={pending !== null} aria-busy={pending === 'email'}><PendingLabel busy={pending === 'email'} label={state && state !== 'link' ? 'Send again' : 'Email an invitation'} pending="Sending…" /></Button>}
+      <Button type="button" variant={byEmail ? 'ghost' : 'secondary'} onClick={() => void issue('link')} disabled={pending !== null} aria-busy={pending === 'link'}><PendingLabel busy={pending === 'link'} label="Create setup link" pending="Creating…" /></Button>
       {link && <Button type="button" variant="secondary" onClick={copy}><Copy aria-hidden="true" /> Copy setup link</Button>}
     </div>
   </section>;

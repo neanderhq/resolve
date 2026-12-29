@@ -198,7 +198,7 @@ test('recovery requests preserve valid links until redemption and recovery revok
   try {
     const input = { ...fixture.users.colleague };
     await requestRecovery(input); await requestRecovery(input);
-    assert.equal(delivered.length, 2); assert.equal(delivered[0].subject, 'Reset your Neander Customer Help Desk password');
+    assert.equal(delivered.length, 2); assert.equal(delivered[0].subject, 'Cedar Support (synthetic): Reset your password');
     const first = delivered[0].text.match(/token=([a-f0-9]{64})/)[1], latest = delivered[1].text.match(/token=([a-f0-9]{64})/)[1];
     const changedPassword = 'Changed synthetic recovery password';
     const attempts = await Promise.allSettled([resetPassword({ token: first, password: changedPassword }), resetPassword({ token: first, password: changedPassword })]);
@@ -337,7 +337,7 @@ test('staff service checks preserve access and hand off the same ticket only onc
   await rejected(mutate(sessions.otherAdmin, 'service-check', { ...failed, actor_id: users.otherAdmin.id }), 404);
   assert.equal((await ticketData(sessions.outsideManager, id)).serviceCheck, null);
   await rejected(mutate(sessions.outsideManager, 'service-check', { ...failed, actor_id: users.outsideManager.id }), 404);
-  await rejected(mutate(sessions.agent, 'assign', { ticket_id: id, group_id: groups.restricted, priority: 'normal' }), 403);
+  await rejected(mutate(sessions.agent, 'assign', { ticket_id: id, group_id: groups.restricted, priority: 'normal' }), 409);
 
   await mutate(sessions.admin, 'service-check-settings', settings);
   await rejected(mutate(sessions.agent, 'service-check', failed), 409);
