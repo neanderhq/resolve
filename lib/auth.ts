@@ -7,10 +7,11 @@ import { sendProviderMail } from './mail-provider.ts';
 import { passwordResetMail } from './mail-template.ts';
 import { managedMailAvailable } from './managed-email-api.ts';
 import { dispatchManagedRecovery, saveManagedMail } from './managed-mail-jobs.ts';
-import { sendPublisherLink, verifyPublisher } from './publisher.ts';
 import { bindComposerBrowser, composerRecoveryTime } from './composer-logout-server.ts';
 
 export type Actor = { id: string; tenant_id: string; organization_id: string | null; name: string; email: string; role: 'admin' | 'manager' | 'agent' | 'customer'; business_name: string; slug: string; /** Version of the company's logo. */ logo: string | null };
+// Loaded only for the first set-up: the scripts in the image run without the identity package.
+const publisher = () => import('./publisher.ts');
 export const INVITATION_TOKEN_PREFIX = 'invitation:';
 export const RECOVERY_TOKEN_PREFIX = 'recovery:';
 export async function rateLimit(key: string, limit: number, minutes = 15) {
@@ -231,7 +232,7 @@ export async function requestFirstSetupLink(input: Record<string, unknown>) {
   await rateLimit(`setup-link:${address}`, 5);
   if (!await firstSetupAvailable()) throw new AppError('This app already has a workspace. Sign in to continue.', 409);
   if (!process.env.APP_ORIGIN) throw new AppError('Publish in Neander before setting up Neander Customer Help Desk.', 503);
-  await sendPublisherLink(address, process.env.APP_ORIGIN);
+  await (await publisher()).sendPublisherLink(address, process.env.APP_ORIGIN);
 }
 
 export async function completeFirstSetup(input: Record<string, unknown>) {
@@ -242,5 +243,5 @@ export async function completeFirstSetup(input: Record<string, unknown>) {
     throw new AppError('Open the sign-in link sent to your email.', 401);
   }
   const code = input.code;
-  return bootstrap(input, (verifiedAddress) => verifyPublisher(verifiedAddress, code));
+  return bootstrap(input, async (verifiedAddress) => (await publisher()).verifyPublisher(verifiedAddress, code));
 }
