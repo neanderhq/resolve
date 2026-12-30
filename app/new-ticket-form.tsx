@@ -27,6 +27,6 @@ export async function NewTicketForm({ session, role, groups, page = false }: { s
         <Field label="Priority"><Select name="priority" defaultValue="normal" options={[{ value: 'low', label: 'Low — no rush' }, { value: 'normal', label: 'Normal' }, { value: 'high', label: 'High' }, { value: 'urgent', label: 'Urgent' }]} /></Field>
         {staff && <TicketClassification />}
       </FieldRow>
-      <p className="text-xs text-muted-foreground">Only the requester, permitted staff and people given access can see it.{!staff && ' New tickets go to an administrator first.'}</p>
+      <p className="text-xs text-muted-foreground">Only the requester, permitted staff and people given access can see it.{!staff && ' Our team picks up new tickets.'}</p>
     </ActionForm>;
 }

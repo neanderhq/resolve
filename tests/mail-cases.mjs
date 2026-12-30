@@ -114,7 +114,8 @@ export async function mailCases(fixture, sessions) {
     assert.deepEqual((await ticketData(sessions.admin, stranger[0].id)).mailNotes[0].lost_files, ['film.mp4']);
     assert.equal((await database().query('SELECT count(*)::int count FROM attachments')).rows[0].count, filesBeforeTriage + 1);
     assert.equal((await database().query('SELECT count(*)::int count FROM tickets')).rows[0].count, ticketsBeforeTriage + 1);
-    for (const key of ['customer', 'agent', 'otherAdmin']) await rejected(ticketData(sessions[key], stranger[0].id), 404);
+    for (const key of ['customer', 'otherAdmin', 'otherAgent']) await rejected(ticketData(sessions[key], stranger[0].id), 404);
+    for (const key of ['agent', 'outsideAgent']) assert.equal((await ticketData(sessions[key], stranger[0].id)).ticket.id, stranger[0].id);
     // Somebody else on this ticket's reply address: a ticket of their own, and nothing added here.
     assert.equal((await deliver({ from: 'forwarded@example.invalid', to: [mails[0].replyTo], subject: 'Re: forwarded' })).result, 'imported');
     const own = (await database().query("SELECT id,followup_of FROM tickets WHERE tenant_id=$1 AND subject='Re: forwarded'", [tenant])).rows[0];
@@ -138,7 +139,7 @@ export async function mailCases(fixture, sessions) {
     assert.equal(await submit(sessions.admin, 'review-mail', { id: triage.id, state: 'reviewed' }), '/intake');
     assert.equal((await deliver({ to: [process.env.RESEND_INBOUND_ADDRESS], text: 'Fresh verified customer email', subject: 'Re: mail', from: fixture.users.customer.email, files: [file] })).result, 'imported');
     const fresh = (await database().query("SELECT * FROM tickets WHERE tenant_id=$1 AND subject='Re: mail' ORDER BY created_at DESC LIMIT 1", [tenant])).rows[0];
-    assert.equal(fresh.group_id, null); await rejected(ticketData(sessions.agent, fresh.id), 404); await rejected(ticketData(sessions.colleague, fresh.id), 404);
+    assert.equal(fresh.group_id, null); assert.equal((await ticketData(sessions.agent, fresh.id)).ticket.id, fresh.id); await rejected(ticketData(sessions.colleague, fresh.id), 404);
     const freshFile = (await ticketData(sessions.customer, fresh.id)).files[0];
     assert.deepEqual((await downloadFile(sessions.customer, freshFile.id)).content, file.content);
     await rejected(downloadFile(sessions.otherCustomer, freshFile.id), 404);
@@ -208,6 +209,6 @@ export async function mailCases(fixture, sessions) {
     const followup = (await database().query('SELECT * FROM tickets WHERE followup_of=$1', [id])).rows[0];
     assert.equal(followup.group_id, null); assert.equal(followup.requester_id, fixture.users.customer.id);
     assert.equal((await database().query('SELECT status FROM tickets WHERE id=$1', [id])).rows[0].status, 'closed');
-    await rejected(ticketData(sessions.colleague, followup.id), 404); await rejected(ticketData(sessions.agent, followup.id), 404);
+    await rejected(ticketData(sessions.colleague, followup.id), 404); assert.equal((await ticketData(sessions.agent, followup.id)).ticket.id, followup.id);
   } finally { process.env = saved; }
 }

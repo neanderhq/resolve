@@ -6,20 +6,66 @@ import { mutate } from './ticket-actions.mjs';
 
 const rejected = (promise, status) => assert.rejects(promise, error => error.status === status);
 
+const everyStaff = ['admin', 'manager', 'agent', 'outsideManager', 'outsideAgent'], strangers = ['customer', 'colleague', 'otherAdmin', 'otherManager', 'otherAgent', 'otherCustomer'];
+/** A request without a group reaches all staff, and whoever is assigned can open the ticket. Nobody else gains anything. */
+async function waitingCases(fixture, sessions, requester) {
+  const id = key => fixture.users[key].id, version = async ticket => (await ticketData(sessions.admin, ticket)).ticket.version;
+  const create = async subject => (await mutate(sessions.admin, 'create-ticket', { subject, body: 'Waiting for anyone', requester_id: requester.id })).split('/').pop();
+  const listed = async (key, queue, ticket) => (await workspaceData(sessions[key], { queue, search: 'waitingword' })).tickets.some(row => row.id === ticket);
+  const agrees = async key => {
+    const open = (await workspaceData(sessions[key], 'open')), rows = (await workspaceData(sessions[key], { queue: 'open', page_size: '100' })).tickets;
+    assert.equal(open.counts.open, rows.length); assert.equal(open.counts.unassigned, rows.filter(row => !row.assignee_id).length); assert.equal(open.counts.mine, rows.filter(row => row.assignee_id === id(key)).length);
+  };
+  const waiting = await create('Waitingword request');
+  for (const key of everyStaff) {
+    const data = await ticketData(sessions[key], waiting);
+    assert.ok(data.canAssign && await listed(key, 'unassigned', waiting), key);
+    assert.deepEqual([...new Set(data.teams.filter(person => person.group_id === null).map(person => person.id))].sort(), data.mentionChoices.map(person => person.id).sort());
+    await agrees(key);
+  }
+  for (const key of strangers) {
+    await rejected(ticketData(sessions[key], waiting), 404); assert.ok(!await listed(key, 'all', waiting), key);
+    for (const operation of ['reply', 'status']) await rejected(mutate(sessions[key], operation, { ticket_id: waiting, body: 'No', status: 'resolved' }), 404);
+    if (fixture.users[key].role !== 'customer') await rejected(mutate(sessions[key], 'assign', { ticket_id: waiting, assignee_id: id(key), priority: 'normal' }), 404);
+  }
+  // Two people take it at the same moment: one gets it, the other hears that it changed.
+  const seen = await version(waiting), take = key => mutate(sessions[key], 'assign', { ticket_id: waiting, group_id: '', assignee_id: id(key), priority: 'normal', version: seen });
+  const race = await Promise.allSettled([take('agent'), take('outsideAgent')]), won = race[0].status === 'fulfilled' ? 'agent' : 'outsideAgent';
+  assert.equal(race.filter(item => item.status === 'fulfilled').length, 1); assert.equal(race.find(item => item.status === 'rejected').reason.status, 409);
+  assert.equal((await ticketData(sessions[won], waiting)).ticket.assignee_id, id(won)); assert.ok(await listed(won, 'mine', waiting) && !await listed(won, 'unassigned', waiting));
+  for (const operation of ['reply', 'note', 'classify']) await mutate(sessions[won], operation, { ticket_id: waiting, body: 'I have it', category: 'Taken', actor_id: id(won), version: await version(waiting) });
+  // Only active staff of this business can get it.
+  for (const target of ['otherAgent', 'customer']) await rejected(mutate(sessions.agent, 'assign', { ticket_id: waiting, group_id: '', assignee_id: id(target), priority: 'normal' }), 400);
+  // In a group it is limited to that group again, and the way back needs an administrator.
+  await rejected(mutate(sessions.agent, 'assign', { ticket_id: waiting, group_id: fixture.groups.cedar, assignee_id: id('outsideAgent'), priority: 'normal' }), 400);
+  await mutate(sessions.agent, 'assign', { ticket_id: waiting, group_id: fixture.groups.cedar, assignee_id: id('agent'), priority: 'normal' });
+  for (const key of ['outsideAgent', 'outsideManager']) { await rejected(ticketData(sessions[key], waiting), 404); assert.ok(!await listed(key, 'all', waiting)); await agrees(key); }
+  await rejected(mutate(sessions.agent, 'assign', { ticket_id: waiting, group_id: '', priority: 'normal' }), 403);
+  // Who leaves the group is taken off its tickets and out of them.
+  await mutate(sessions.admin, 'membership', { group_id: fixture.groups.cedar, user_id: id('agent'), remove: 'yes' });
+  await rejected(ticketData(sessions.agent, waiting), 404); assert.equal((await ticketData(sessions.admin, waiting)).ticket.assignee_id, null);
+  // Somebody in no group at all still sees and takes what waits.
+  const free = await create('Waitingword second');
+  assert.ok(await listed('agent', 'unassigned', free));
+  const [left] = (await workspaceData(sessions.agent, { queue: 'unassigned', search: 'waitingword' })).tickets;
+  assert.equal(left.id, free); assert.ok((await workspaceData(sessions.agent)).assignees.some(person => person.id === id('agent')));
+  await mutate(sessions.agent, 'bulk-update', { actor_id: id('agent'), tickets: JSON.stringify([{ id: free, version: left.version }]), field: 'assignment', assignee_id: id('agent') });
+  assert.ok(await listed('agent', 'mine', free)); await agrees('agent');
+  // Tickets that were already given to somebody outside the group open for that person, and for nobody else.
+  await database().query('UPDATE tickets SET assignee_id=$2 WHERE id=$1', [waiting, id('outsideAgent')]);
+  assert.ok((await ticketData(sessions.outsideAgent, waiting)).ticket.id === waiting && await listed('outsideAgent', 'mine', waiting)); await agrees('outsideAgent');
+  assert.equal((await ticketData(sessions.outsideAgent, waiting)).canAssign, false);
+  for (const key of ['agent', 'outsideManager']) await rejected(ticketData(sessions[key], waiting), 404);
+  await mutate(sessions.admin, 'membership', { group_id: fixture.groups.cedar, user_id: id('agent') });
+  // Archived means gone for everybody, also for the person it is assigned to.
+  await database().query('UPDATE tickets SET archived_at=now() WHERE id=ANY($1)', [[waiting, free]]);
+  for (const key of ['admin', 'agent', 'outsideAgent']) for (const ticket of [waiting, free]) await rejected(ticketData(sessions[key], ticket), 404);
+}
+
 export async function permissionCases(fixture, sessions) {
   await mutate(sessions.admin, 'contact', { name: 'Restricted requester', email: 'restricted-requester@example.invalid', role: 'customer', organization_id: fixture.orgs.beacon });
   const requester = (await directory(sessions.admin)).contacts.find(person => person.email === 'restricted-requester@example.invalid');
-  const triage = (await mutate(sessions.admin, 'create-ticket', { subject: 'Ungrouped triage', body: 'Admin triage only', requester_id: requester.id })).split('/').pop();
-  for (const key of ['agent', 'manager']) {
-    await rejected(ticketData(sessions[key], triage), 404);
-    await mutate(sessions.admin, 'ticket-grant', { ticket_id: triage, kind: 'user', target_id: fixture.users[key].id });
-    assert.equal((await ticketData(sessions[key], triage)).ticket.id, triage);
-    assert.deepEqual((await ticketData(sessions[key], triage)).teams, []);
-    for (const operation of ['reply', 'note', 'status']) await mutate(sessions[key], operation, { ticket_id: triage, body: 'Explicit triage grant', status: 'resolved' });
-    await rejected(mutate(sessions[key], 'assign', { ticket_id: triage, group_id: fixture.groups.cedar, priority: 'normal' }), 404);
-    await mutate(sessions.admin, 'ticket-grant', { ticket_id: triage, kind: 'user', target_id: fixture.users[key].id, remove: 'yes' });
-    await rejected(ticketData(sessions[key], triage), 404);
-  }
+  await waitingCases(fixture, sessions, requester);
   const input = { subject: 'Restricted group record', body: 'Scope probe', priority: 'normal', requester_id: requester.id, group_id: fixture.groups.restricted };
   for (const key of ['agent', 'manager']) {
     const permitted = { ...input, requester_id: fixture.users.customer.id, group_id: fixture.groups.cedar };
@@ -104,7 +150,8 @@ export async function permissionCases(fixture, sessions) {
   await mutate(sessions.admin, 'contact', { name: 'New real manager', email: 'new-manager@example.invalid', role: 'manager', password: fixture.password });
   const managerSession = await signIn({ workspace: 'synthetic-cedar', email: 'new-manager@example.invalid', password: fixture.password });
   assert.equal((await workspaceData(managerSession)).user.role, 'manager');
-  assert.equal((await workspaceData(managerSession, 'all')).tickets.length, 0);
+  // In no group yet: only what waits without one.
+  assert.ok((await workspaceData(managerSession, 'all')).tickets.every(row => row.group_id === null));
   // The filters offer nothing from tickets this person cannot see.
   assert.deepEqual((await workspaceData(managerSession, 'all')).used, { category: [], product: [], tags: [] });
   const manager = (await directory(sessions.admin)).contacts.find(person => person.email === 'new-manager@example.invalid');

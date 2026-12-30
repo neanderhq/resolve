@@ -9,7 +9,7 @@ import { ActionForm, SubmitButton } from './forms';
 import { amount, roleLabel } from './status';
 
 const abilities: Record<string, string> = {
-  customer: 'Sends requests and sees the answers.', agent: 'Answers the tickets of their groups.',
+  customer: 'Sends requests and sees the answers.', agent: 'Answers the tickets of their groups, and those without a group.',
   manager: 'Like an agent, and publishes help articles and merges tickets.', admin: 'Sees every ticket and changes everything in Settings.',
 };
 /** Everybody gets in one of three ways. The email is the usual one, when this app can send any. */
@@ -27,13 +27,13 @@ export function PersonForm({ organizations, byEmail }: { organizations: Option[]
 }
 
 /** Says what the new role means before it is saved. */
-export function RoleForm({ id, name, role, self, loose }: { id: string; name: string; role: string; self: boolean; /** Tickets of theirs that have no group. */ loose: number }) {
+export function RoleForm({ id, name, role, self }: { id: string; name: string; role: string; self: boolean }) {
   const [next, setNext] = useState(role), down = role === 'admin' && next !== 'admin';
   return <ActionForm operation="change-role" stay layout="window" done="Role changed" actions={<SubmitButton disabled={next === role}>Change role</SubmitButton>}>
     <input type="hidden" name="id" value={id} /><input type="hidden" name="from" value={role} />
     <Field label="Role" hint={abilities[next]}><Select name="role" value={next} onValueChange={setNext} options={['agent', 'manager', 'admin'].map(value => ({ value, label: roleLabel(value) }))} /></Field>
     {next !== role && <Notice tone={down ? 'warning' : 'neutral'} role="status">{next === 'admin' ? `${name} will see every ticket and can change people, groups and settings.`
-      : down ? `${self ? 'You' : name} will only see tickets of ${self ? 'your' : 'their'} groups and can no longer change settings.${self ? ' Only another administrator can turn this back.' : ''}${loose ? ` ${amount(loose, 'ticket')} without a group ${loose === 1 ? 'becomes' : 'become'} unassigned.` : ''}`
+      : down ? `${self ? 'You' : name} will only see tickets of ${self ? 'your' : 'their'} groups and those without a group, and can no longer change settings.${self ? ' Only another administrator can turn this back.' : ''}`
         : 'It counts at once. Groups and tickets stay the same.'}</Notice>}
   </ActionForm>;
 }

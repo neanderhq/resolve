@@ -29,6 +29,7 @@ async function arrive(...mails) {
   const rows = await query('SELECT provider_id,outcome FROM mail_received WHERE provider_id=ANY($1)', [ready.map(mail => 'ses:' + mail.receipt_id)]);
   return ready.map(mail => rows.find(row => row.provider_id === 'ses:' + mail.receipt_id)?.outcome);
 }
+const everyStaff = () => ['admin', 'agent', 'manager', 'outsideAgent', 'outsideManager'].map(key => people.users[key].email).sort();
 const ticketsOf = address => query('SELECT t.* FROM tickets t JOIN users u ON u.id=t.requester_id WHERE t.tenant_id=$1 AND u.email=$2 ORDER BY t.number', [tenant, address]);
 
 before(async () => {
@@ -68,11 +69,11 @@ test('a stranger opens a ticket, hears back, the right people are told, and one 
   assert.match(confirmation.reply_to, /\+[a-f0-9]{24}@/);
   // It could reach the wrong person one day, so nothing of the request is in it.
   assert.ok(!/Secret plan|private words|Jane|tickets\//.test(JSON.stringify(confirmation)));
-  // No group yet: administrators hear of it, nobody else.
-  assert.deepEqual(sent.filter(mail => mail.to !== address).map(mail => mail.to), [people.users.admin.email]);
+  // No group yet: all staff hear of it once, and can open it.
+  assert.deepEqual(sent.filter(mail => mail.to !== address).map(mail => mail.to).sort(), everyStaff());
   assert.match(to(people.users.admin.email)[0].text, new RegExp('/tickets/' + ticket.id));
   assert.ok(!JSON.stringify(to(people.users.admin.email)).includes('My private words'));
-  await rejected(ticketData(uses.agent, ticket.id), 404);
+  for (const key of ['agent', 'outsideAgent']) assert.equal((await ticketData(uses[key], ticket.id)).ticket.id, ticket.id);
   sent.length = 0;
   // Given to a group: its members hear of it. The administrator who did it does not.
   await mutate(uses.admin, 'assign', { ticket_id: ticket.id, group_id: people.groups.cedar, assignee_id: '', priority: 'normal' });
@@ -144,7 +145,7 @@ test('machines, bounces and our own email never start a loop', async () => {
   assert.equal(sent.length, 0);
   // Without those signs it is kept as a ticket, but a machine gets no confirmation.
   assert.deepEqual(await arrive({ from: 'no-reply@shop.example.invalid', subject: 'Order 5' }, { from: 'away@stranger.example.invalid', subject: 'Automatic reply: Holiday' }), ['imported', 'imported']);
-  assert.deepEqual([...new Set(sent.map(mail => mail.to))], [people.users.admin.email]);
+  assert.deepEqual([...new Set(sent.map(mail => mail.to))].sort(), everyStaff());
 });
 
 test('one sender gets three confirmations a day, and floods wait for a person', async () => {
@@ -152,6 +153,10 @@ test('one sender gets three confirmations a day, and floods wait for a person', 
   await arrive(...mails); await run(); await run();
   assert.equal(to(from).length, 3);
   assert.equal((await ticketsOf(from)).length, 20);
+  // After the first few, one summary each for all staff.
+  const [{ id: writer }] = await query('SELECT id FROM users WHERE tenant_id=$1 AND email=$2', [tenant, from]);
+  assert.deepEqual((await query('SELECT u.email FROM mail_notices n JOIN users u ON u.id=n.recipient_id WHERE n.about_id=$1', [writer])).map(row => row.email).sort(), everyStaff());
+  assert.ok(to(people.users.outsideAgent.email).some(mail => /queue=unassigned/.test(mail.text)));
   assert.deepEqual(await arrive({ from, subject: 'Mail 21' }), ['triage']);
   assert.equal(to(from).length, 3);
 });
@@ -171,10 +176,10 @@ test('spam leaves the lists, stops the sender, and can come back', async () => {
   const from = 'spam@stranger.example.invalid';
   await arrive({ from, subject: 'Buy now' });
   const [{ id }] = await ticketsOf(from), listed = async session => (await workspaceData(session, 'all')).tickets.some(ticket => ticket.id === id);
-  await rejected(mutate(uses.agent, 'mark-spam', { ticket_id: id, version: 1 }), 404);
   await rejected(mutate(uses.customer, 'mark-spam', { ticket_id: id, version: 1 }), 403);
   await mutate(uses.admin, 'assign', { ticket_id: id, group_id: people.groups.cedar, assignee_id: '', priority: 'normal' });
   assert.ok(await listed(uses.agent));
+  await rejected(mutate(uses.outsideAgent, 'mark-spam', { ticket_id: id, version: 1 }), 404);
   const { ticket } = await ticketData(uses.agent, id);
   await rejected(mutate(uses.agent, 'mark-spam', { ticket_id: id, version: ticket.version - 1 }), 409);
   assert.equal(await mutate(uses.agent, 'mark-spam', { ticket_id: id, version: ticket.version }), '/');

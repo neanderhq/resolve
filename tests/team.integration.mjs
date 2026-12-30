@@ -128,9 +128,9 @@ test('two administrators who step down at the same moment leave one behind', asy
   const holder = last === first ? 'admin' : 'manager';
   if (holder === 'manager') { await mutate(uses.manager, 'change-role', { id: first, from: 'agent', role: 'admin' }); await mutate(uses.admin, 'change-role', { id, from: 'admin', role: 'manager' }); }
   else await mutate(uses.admin, 'change-role', { id, from: 'agent', role: 'manager' });
-  // Whoever lost the sight of tickets without a group no longer holds one, and it is in the records.
-  assert.equal((await query('SELECT assignee_id FROM tickets WHERE id=$1', [loose]))[0].assignee_id, null);
-  assert.equal((await query("SELECT count(*)::int n FROM ticket_events WHERE ticket_id=$1 AND kind='role-change'", [loose]))[0].n, 1);
+  // Whoever stops being an administrator keeps their tickets and can still open them.
+  assert.equal((await query('SELECT assignee_id FROM tickets WHERE id=$1', [loose]))[0].assignee_id, id);
+  assert.equal((await ticketData(uses.manager, loose)).ticket.id, loose);
   const log = await query("SELECT detail FROM operation_events WHERE tenant_id=$1 AND kind='role-change' AND resource_id=$2", [tenant, id]);
   assert.ok(log.length >= 2 && log.every(entry => entry.detail.before && entry.detail.after)); assert.ok(email);
 });

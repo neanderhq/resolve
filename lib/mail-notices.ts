@@ -17,8 +17,8 @@ const working = "u.active AND u.role IN ('admin','manager','agent')";
 /** Tells the right people about one ticket. `event` keeps the same news from reaching somebody twice. */
 export async function noticeStaff(client: PoolClient, tenant: string, kind: NoticeKind, ticket: string, event: string, actor: string | null = null) {
   if (!managedMailAvailable()) return;
-  // The group's members, or administrators when there is no group or nobody in it.
-  const team = `(EXISTS(SELECT 1 FROM group_members m WHERE m.tenant_id=t.tenant_id AND m.group_id=t.group_id AND m.user_id=u.id)
+  // The group's members, all staff when there is no group, or administrators when nobody works in the group.
+  const team = `(t.group_id IS NULL OR EXISTS(SELECT 1 FROM group_members m WHERE m.tenant_id=t.tenant_id AND m.group_id=t.group_id AND m.user_id=u.id)
     OR (u.role='admin' AND NOT EXISTS(SELECT 1 FROM group_members m JOIN users mate ON mate.tenant_id=m.tenant_id AND mate.id=m.user_id AND mate.active WHERE m.tenant_id=t.tenant_id AND m.group_id=t.group_id)))`;
   const holder = `EXISTS(SELECT 1 FROM users holder WHERE holder.tenant_id=t.tenant_id AND holder.id=t.assignee_id AND holder.active)`;
   const wanted = kind === 'assigned' ? 'u.id=t.assignee_id' : kind === 'new' ? team : `(u.id=t.assignee_id OR (NOT ${holder} AND ${team}))`;
@@ -38,7 +38,7 @@ export async function noticeEmailed(client: PoolClient, tenant: string, ticket: 
   const sent = (await client.query<{ n: number }>("SELECT count(*)::int n FROM tickets WHERE tenant_id=$1 AND requester_id=$2 AND channel='email' AND created_at>now()-interval '24 hours'", [tenant, requester])).rows[0].n;
   if (sent <= singleNews) return noticeStaff(client, tenant, 'new', ticket, ticket);
   await client.query(`INSERT INTO mail_notices(id,tenant_id,kind,recipient_id,about_id,event_key)
-    SELECT gen_random_uuid(),u.tenant_id,'new',u.id,$2::uuid,'many:'||$3 FROM users u WHERE u.tenant_id=$1 AND u.active AND u.role='admin' AND NOT 'new'=ANY(u.muted_mail)
+    SELECT gen_random_uuid(),u.tenant_id,'new',u.id,$2::uuid,'many:'||$3 FROM users u WHERE u.tenant_id=$1 AND ${working} AND NOT 'new'=ANY(u.muted_mail)
       AND NOT EXISTS(SELECT 1 FROM mail_notices n WHERE n.tenant_id=$1 AND n.recipient_id=u.id AND n.about_id=$2::uuid AND n.created_at>now()-interval '24 hours')
     ON CONFLICT(tenant_id,recipient_id,kind,event_key) DO NOTHING`, [tenant, requester, ticket]);
 }
@@ -86,7 +86,7 @@ function permitted(item: Notice) {
   if (!item.active || Date.now() - item.created_at.getTime() > 24 * 3600000) return false;
   if (item.kind === 'received') return item.role === 'customer' && item.requester_id === item.recipient_id && item.visible === true;
   if (item.role === 'customer' || item.muted_mail.includes(item.kind === 'check' ? 'new' : item.kind)) return false;
-  if (item.kind === 'check' || (item.kind === 'new' && !item.ticket_id)) return item.role === 'admin';
+  if (item.kind === 'check') return item.role === 'admin';
   if (!item.ticket_id) return true;
   return item.visible === true && (item.kind !== 'assigned' || item.assignee_id === item.recipient_id);
 }

@@ -115,13 +115,16 @@ test('customer intake derives tenant, requester and organization on the server; 
   const data = await ticketData(sessions.customer, ticket);
   assert.equal(data.ticket.requester_id, fixture.users.customer.id); assert.equal(data.ticket.organization_id, fixture.orgs.atlas);
   await rejected(ticketData(sessions.colleague, ticket), 404);
-  for (const key of ['colleague', 'otherOrg', 'otherAdmin', 'otherAgent', 'otherCustomer', 'individual', 'agent', 'manager', 'outsideAgent', 'outsideManager', 'otherManager']) {
+  for (const key of ['colleague', 'otherOrg', 'otherAdmin', 'otherAgent', 'otherCustomer', 'individual', 'otherManager']) {
     await rejected(ticketData(sessions[key], ticket), 404);
     await rejected(mutate(sessions[key], 'reply', { ticket_id: ticket, body: 'forbidden' }), 404);
     await rejected(mutate(sessions[key], 'status', { ticket_id: ticket, status: 'resolved' }), 404);
     assert.equal((await workspaceData(sessions[key], 'all')).tickets.length, 0);
   }
+  // It has no group yet, so all staff see that it waits.
+  for (const key of ['agent', 'manager', 'outsideAgent', 'outsideManager']) assert.deepEqual((await workspaceData(sessions[key], 'unassigned')).tickets.map(row => row.id), [ticket]);
   await mutate(sessions.admin, 'assign', { ticket_id: ticket, group_id: fixture.groups.cedar, priority: 'normal' });
+  for (const key of ['outsideAgent', 'outsideManager']) await rejected(ticketData(sessions[key], ticket), 404);
   await mutate(sessions.admin, 'ticket-grant', { ticket_id: ticket, kind: 'organization', target_id: fixture.orgs.atlas });
   assert.equal((await workspaceData(sessions.agent)).tickets[0].id, ticket);
 });

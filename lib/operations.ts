@@ -41,12 +41,11 @@ async function importRecords(client: PoolClient, user: Actor, input: Record<stri
 async function depart(client: PoolClient, user: Actor, input: Record<string, unknown>) {
   const source = uuid(input.source_id), replacement = uuid(input.replacement_id);
   if (source === user.id || source === replacement) throw new AppError('Choose a departing staff member other than yourself and a different replacement.');
-  const people = (await client.query<{ id: string; role: string; active: boolean }>("SELECT id,role,active FROM users WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND role<>'customer' ORDER BY id FOR UPDATE", [user.tenant_id, [source, replacement]])).rows;
+  const people = (await client.query<{ id: string; active: boolean }>("SELECT id,active FROM users WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND role<>'customer' ORDER BY id FOR UPDATE", [user.tenant_id, [source, replacement]])).rows;
   if (people.length !== 2 || !people.find(person => person.id === source)?.active || !people.find(person => person.id === replacement)?.active) throw new AppError('Choose two active staff accounts in this business.');
-  const target = people.find(person => person.id === replacement)!;
   const assigned = (await client.query<{ id: string; group_id: string | null; assignee_id: string }>('SELECT id,group_id,assignee_id FROM tickets WHERE tenant_id=$1 AND assignee_id=$2 ORDER BY id FOR UPDATE', [user.tenant_id, source])).rows;
   for (const ticket of assigned) {
-    if (ticket.group_id ? !(await client.query('SELECT 1 FROM group_members WHERE tenant_id=$1 AND group_id=$2 AND user_id=$3', [user.tenant_id, ticket.group_id, replacement])).rowCount : target.role !== 'admin') throw new AppError('Replacement must belong to every assigned group; ungrouped triage requires an administrator. Nothing was changed.');
+    if (ticket.group_id && !(await client.query('SELECT 1 FROM group_members WHERE tenant_id=$1 AND group_id=$2 AND user_id=$3', [user.tenant_id, ticket.group_id, replacement])).rowCount) throw new AppError('Whoever takes over must be in the group of every ticket. Nothing was changed.');
   }
   await client.query('UPDATE tickets SET assignee_id=$3 WHERE tenant_id=$1 AND assignee_id=$2', [user.tenant_id, source, replacement]);
   for (const ticket of assigned) await client.query("INSERT INTO ticket_events(id,tenant_id,ticket_id,actor_id,kind,before_data,after_data) VALUES(gen_random_uuid(),$1,$2,$3,'departing-reassignment',$4,$5)", [user.tenant_id, ticket.id, user.id, { assignee_id: source }, { assignee_id: replacement }]);

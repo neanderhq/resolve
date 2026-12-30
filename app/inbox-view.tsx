@@ -203,6 +203,6 @@ function BulkUpdate({ done, actorId, chosen, amount, assignees }: { done: () => 
       {field === 'priority' && <Field label="New priority"><Select name="priority" value={priority} onValueChange={setPriority} options={priorities.map(value => ({ value, label: words(value) }))} /></Field>}
       {field === 'status' && <><Field label="New status"><Select name="status" value={status} onValueChange={setStatus} options={ticketStatuses.map(value => ({ value, label: words(value) }))} /></Field>
         {status === 'resolved' && <Field label="Resolution details"><Textarea name="resolution_details" required maxLength={4000} /></Field>}</>}
-      {field === 'assignment' && <Field label="Assign all to" hint="The person must belong to the group of every selected ticket."><Select name="assignee_id" value={person} onValueChange={setPerson} options={[{ value: '', label: 'Unassigned' }, ...assignees.map(item => ({ value: item.id, label: item.name }))]} /></Field>}
+      {field === 'assignment' && <Field label="Assign all to" hint="A ticket in a group can only go to somebody in that group."><Select name="assignee_id" value={person} onValueChange={setPerson} options={[{ value: '', label: 'Unassigned' }, ...assignees.map(item => ({ value: item.id, label: item.name }))]} /></Field>}
     </ActionForm></Modal>;
 }

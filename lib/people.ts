@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { admin, INVITATION_TOKEN_PREFIX, type Actor } from './auth.ts';
 import { companyBrand } from './company.ts';
@@ -51,16 +50,10 @@ export async function changeRole(client: PoolClient, user: Actor, input: Record<
   if (person.role === 'customer') throw new AppError('A customer cannot become staff. Add the person again with a work address.', 409);
   if (input.from !== person.role) throw new AppError('Somebody else changed this role. Reload the page and look again.', 409);
   if (role === person.role) return;
-  let released = 0;
   if (person.role === 'admin') {
     const others = await client.query("SELECT id FROM users WHERE tenant_id=$1 AND id<>$2 AND role='admin' AND active AND password_hash IS NOT NULL FOR UPDATE", [tenant, person.id]);
     if (!others.rowCount) throw new AppError('This is the only administrator who can sign in. Make somebody else an administrator first.', 409);
-    // Tickets without a group are for administrators. Nobody keeps one that they can no longer open.
-    const loose = (await client.query<{ id: string }>(`UPDATE tickets t SET assignee_id=NULL WHERE t.tenant_id=$1 AND t.assignee_id=$2 AND t.group_id IS NULL
-      AND NOT EXISTS(SELECT 1 FROM ticket_user_grants g WHERE g.tenant_id=t.tenant_id AND g.ticket_id=t.id AND g.user_id=$2) RETURNING t.id`, [tenant, person.id])).rows;
-    for (const ticket of loose) await client.query("INSERT INTO ticket_events(id,tenant_id,ticket_id,actor_id,kind,before_data,after_data) VALUES($1,$2,$3,$4,'role-change',$5,$6)", [randomUUID(), tenant, ticket.id, user.id, { assignee_id: person.id }, { assignee_id: null }]);
-    released = loose.length;
   }
   await client.query('UPDATE users SET role=$3 WHERE tenant_id=$1 AND id=$2', [tenant, person.id, role]);
-  await auditEvent(client, user, 'role-change', person.id, { before: person.role, after: role, ...(released ? { released } : {}) });
+  await auditEvent(client, user, 'role-change', person.id, { before: person.role, after: role });
 }

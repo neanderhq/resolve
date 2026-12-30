@@ -45,8 +45,8 @@ Apply additive migration `018_open_email_intake.sql`. From then on:
 - **Mark as spam** takes a ticket out of lists, reports and automation and keeps
   later email from that address in the Spam tab. **Not spam** undoes both.
   Marking an unconfirmed email never affects confirmed email from the address.
-- A new ticket is announced to its group's members, or to administrators when it
-  has no group. People also hear of tickets assigned to them and of customer
+- A new ticket is announced to its group's members, or to all staff when it has no
+  group. Administrators hear of it when nobody works in the group. People also hear of tickets assigned to them and of customer
   answers. Everyone can switch each kind off in their profile. Access and the
   choice are checked again right before sending.
 

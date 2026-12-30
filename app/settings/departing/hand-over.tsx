@@ -21,7 +21,7 @@ function Choices({ actorId, from, people, work }: Props) {
       <Field label="Who leaves"><Select name="source_id" required value={source} onValueChange={value => { setSource(value); if (value === target) setTarget(''); }} options={choices(others)} /></Field>
       <Field label="Who takes over"><Select name="replacement_id" required value={target} onValueChange={setTarget} options={choices(people.filter(person => person.id !== source))} /></Field>
     </FieldRow>
-    <p className="text-xs text-muted-foreground">Whoever takes over must be in all the same groups. Tickets without a group need an administrator.</p>
+    <p className="text-xs text-muted-foreground">Whoever takes over must be in the group of every ticket. Anyone can take tickets without a group.</p>
     <ConfirmSubmit label="Hand over and deactivate" pending="Handing over…" title={`Hand over and deactivate ${leaves}?`}>
       <p>{tickets + articles ? <>{amount(tickets, 'ticket')} and {amount(articles, 'article')} move to {takes}.</> : <>{leaves} has no tickets or articles to hand over.</>}</p>
       <p>{leaves} is signed out at once, leaves all groups and cannot sign in. No record is deleted.</p>

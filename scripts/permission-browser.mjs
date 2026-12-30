@@ -91,9 +91,13 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
     const triageResponse = await post('customer', 'create-ticket', { subject: 'HTTP triage scope', body: 'Ungrouped customer intake' });
     assert.equal(triageResponse.status(), 200);
     const triagePath = (await triageResponse.json()).redirect;
-    for (const key of ['agent', 'manager', 'outsideAgent', 'outsideManager']) {
+    // Without a group it waits for all staff. In a group only its members can open it.
+    const waiting = { ...recordInput, ticket_id: triagePath.split('/').pop() };
+    for (const key of ['agent', 'manager', 'outsideAgent', 'outsideManager']) await navigate(key, origin + triagePath, 200);
+    assert.equal((await post('agent', 'assign', waiting)).status(), 200);
+    for (const key of ['outsideAgent', 'outsideManager']) {
       await navigate(key, origin + triagePath, 404);
-      for (const operation of ['reply', 'note', 'status', 'assign']) assert.equal((await post(key, operation, { ...recordInput, ticket_id: triagePath.split('/').pop() })).status(), 404);
+      for (const operation of ['reply', 'note', 'status', 'assign']) assert.equal((await post(key, operation, waiting)).status(), 404);
     }
     const unavailable = async key => {
       const { page } = roles[key];

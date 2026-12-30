@@ -15,7 +15,7 @@ import { handlePageError, sessionToken } from '../../ui';
 import { titled } from '../../../lib/page-title.ts';
 
 const choices = [
-  ['new', 'New tickets', 'A ticket came in for your group. Administrators also hear of tickets without a group.'],
+  ['new', 'New tickets', 'A ticket came in for your group, or without a group.'],
   ['assigned', 'Assigned to me', 'Somebody gave you a ticket.'],
   ['answered', 'Customer answers', 'A customer wrote again on your ticket, or on one of your group that nobody has.'],
 ] as const;

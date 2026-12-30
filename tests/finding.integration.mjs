@@ -49,6 +49,7 @@ test('search finds words inside messages, by their beginning, across subject, pe
 
 test('search never shows private notes to customers, other groups or other businesses', async () => {
   const id = await create({ subject: 'Plain question', body: 'Nothing special' }, 'customer');
+  await mutate(uses.admin, 'assign', { ticket_id: id, group_id: people.groups.cedar, assignee_id: '', priority: 'normal' });
   await mutate(uses.admin, 'note', { ticket_id: id, body: 'Suspected zanzibar fraud' });
   assert.deepEqual((await find('zanzibar')).ids, [id]);
   for (const key of ['customer', 'outsideAgent', 'otherAdmin']) { const found = await find('zanzibar', key); assert.deepEqual([found.ids, found.total, found.everywhere, found.excerpts], [[], 0, 0, {}], key); }
@@ -138,6 +139,10 @@ test('ten megabytes fit, more does not, and waiting files end after a day', asyn
   assert.deepEqual((await downloadFile(uses.customer, id)).content, large.content);
   const small = await downloadFile(uses.customer, id, true), size = await sharp(small.content).metadata();
   assert.deepEqual([small.type, size.width, size.format], ['image/webp', 960, 'webp']); assert.ok(small.content.length <= 1048576);
+  // It waits without a group, so all staff can open it. In a group only its members can.
+  assert.equal((await downloadFile(uses.outsideAgent, id, true)).type, 'image/webp');
+  await rejected(downloadFile(uses.otherAdmin, id, true), 404);
+  await mutate(uses.admin, 'assign', { ticket_id: ticket, group_id: people.groups.cedar, assignee_id: '', priority: 'normal' });
   await rejected(downloadFile(uses.outsideAgent, id, true), 404);
   await rejected(hold('customer', { ...large, content: Buffer.alloc(fileLimit + 1, 65), filename: 'l.txt', type: 'text/plain' }), 413, /10 MB/);
   // A small file can hide an enormous picture.

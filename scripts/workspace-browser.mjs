@@ -74,7 +74,7 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     await page.waitForFunction(() => document.getAnimations().every(motion => motion.playState !== 'running' || motion.effect?.getTiming().iterations === Infinity));
     assert.equal((await place()).below, 24);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    await page.waitForFunction(() => Math.round(document.querySelector('[data-side-panel]').getBoundingClientRect().top) === 80);
+    await page.waitForFunction(() => { const box = document.querySelector('[data-side-panel]').getBoundingClientRect(); return Math.round(box.top) === 80 && Math.round(innerHeight - box.bottom) === 24; });
     assert.deepEqual(await place(), { top: 80, below: 24 });
     await inside.evaluate(element => { element.scrollTop = element.scrollHeight; });
     assert.ok(await inside.evaluate(element => element.scrollTop > 0 && getComputedStyle(element).overscrollBehaviorY === 'contain'));

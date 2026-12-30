@@ -23,6 +23,16 @@ const tickets = {}, now = Date.now(), rejected = (promise, status) => assert.rej
 const send = (key, operation, input) => mutate(sessions[key], operation, { actor_id: fixture.users[key].id, ...input });
 const countReportExports = async () => (await database().query(`SELECT count(*)::int AS count FROM operation_events
   WHERE tenant_id=$1 AND kind='report-export'`, [fixture.businesses.cedar])).rows[0].count;
+/** Like the app does it: whoever leaves the group is also taken off its tickets. */
+async function leaveGroup(client) {
+  const membership = [fixture.businesses.cedar, fixture.groups.cedar, fixture.users.agent.id];
+  assert.equal((await client.query('DELETE FROM group_members WHERE tenant_id=$1 AND group_id=$2 AND user_id=$3', membership)).rowCount, 1);
+  const { rows } = await client.query('UPDATE tickets SET assignee_id=NULL WHERE tenant_id=$1 AND group_id=$2 AND assignee_id=$3 RETURNING id', membership);
+  return async () => {
+    await database().query('INSERT INTO group_members VALUES($1,$2,$3)', membership);
+    await database().query('UPDATE tickets SET assignee_id=$2 WHERE id=ANY($1)', [rows.map(row => row.id), membership[2]]);
+  };
+}
 function exportResponse(kind) {
   const url = new URL(`/api/reports/export?kind=${kind}`, process.env.APP_ORIGIN);
   const headers = { cookie: `${SESSION_COOKIE}=${sessions.agent}`, origin: url.origin };
@@ -118,17 +128,16 @@ test('CSV exports are scoped, spreadsheet-safe, audited and revoked access is re
   assert.equal(await countExportEvents(), initialExportCount + 2);
   await rejected(operationsData(sessions.agent), 403); await rejected(operationsData(sessions.customer), 403);
   await assert.rejects(database().query("UPDATE operation_events SET kind='tampered'"), /immutable/);
-  await database().query('DELETE FROM group_members WHERE tenant_id=$1 AND group_id=$2 AND user_id=$3', [fixture.businesses.cedar, fixture.groups.cedar, fixture.users.agent.id]);
+  const rejoin = await leaveGroup(database());
   assert.equal((await reportData(sessions.agent)).total, 0);
   assert.ok(!(await reportExport(sessions.agent, '1')).includes('HYPERLINK'));
-  await database().query('INSERT INTO group_members VALUES($1,$2,$3)', [fixture.businesses.cedar, fixture.groups.cedar, fixture.users.agent.id]);
+  await rejoin();
 });
 test('CSV export rejects access lost after the snapshot and records no successful export', async t => {
-  const membership = [fixture.businesses.cedar, fixture.groups.cedar, fixture.users.agent.id];
   const initialAudits = await countReportExports();
   const query = pg.Client.prototype.query;
   const snapshotClients = new WeakSet();
-  let revoked = false;
+  let revoked = false, rejoin;
   const probe = t.mock.method(pg.Client.prototype, 'query', function (sql, ...args) {
     if (sql === 'SELECT clock_timestamp() at') snapshotClients.add(this);
     const result = query.call(this, sql, ...args);
@@ -137,8 +146,7 @@ test('CSV export rejects access lost after the snapshot and records no successfu
     return result.then(async commit => {
       await transaction(async writer => {
         await authorized(writer, sessions.admin, true);
-        const removed = await writer.query('DELETE FROM group_members WHERE tenant_id=$1 AND group_id=$2 AND user_id=$3', membership);
-        assert.equal(removed.rowCount, 1);
+        rejoin = await leaveGroup(writer);
       });
       revoked = true;
       return commit;
@@ -153,7 +161,7 @@ test('CSV export rejects access lost after the snapshot and records no successfu
     assert.equal(await countReportExports(), initialAudits);
   } finally {
     probe.mock.restore();
-    if (revoked) await database().query('INSERT INTO group_members VALUES($1,$2,$3)', membership);
+    if (revoked) await rejoin();
   }
 });
 test('report viewing and both CSV variants share a cumulative SLA history budget', { timeout: 30000 }, async t => {
@@ -285,10 +293,10 @@ test('pagination and concurrent archive writes have measured complete and determ
   const buildMs = performance.now() - started, readStart = performance.now(), ids = new Set();
   const first = await workspaceData(sessions.agent, { queue: 'all', sort: 'number_desc', page_size: '25' });
   for (let page = 1; page <= first.pages; page++) for (const ticket of (await workspaceData(sessions.agent, { queue: 'all', sort: 'number_desc', page_size: '25', page: String(page) })).tickets) { assert.ok(!ids.has(ticket.id)); ids.add(ticket.id); }
-  assert.equal(ids.size, first.total); assert.equal(first.total, 128);
+  assert.equal(ids.size, first.total); assert.equal(first.total, 129); // With the follow-up from above, which waits without a group.
   const pageMs = performance.now() - readStart, exportStart = performance.now();
   const exportOne = await reportExport(sessions.agent, '1'), exportTwo = await reportExport(sessions.agent, '2');
-  assert.equal(exportOne.split('\r\n').length - 2, 100); assert.equal(exportTwo.split('\r\n').length - 2, 28);
+  assert.equal(exportOne.split('\r\n').length - 2, 100); assert.equal(exportTwo.split('\r\n').length - 2, 29);
   const exportMs = performance.now() - exportStart, version = (await database().query('SELECT version FROM tickets WHERE id=$1', [tickets.waiting])).rows[0].version, raceStart = performance.now();
   const race = await Promise.allSettled(Array.from({ length: 4 }, () => send('admin', 'ops-archive', { kind: 'ticket', id: tickets.waiting, version, action: 'archive' })));
   assert.equal(race.filter(result => result.status === 'fulfilled').length, 1); assert.equal(race.filter(result => result.status === 'rejected' && result.reason.status === 409).length, 3);
@@ -303,9 +311,13 @@ test('departing-agent validation is atomic, reassignment preserves history and r
   await rejected(send('admin', 'deactivate-contact', { id: source }), 409);
   await rejected(send('admin', 'ops-depart', { source_id: source, replacement_id: fixture.users.outsideAgent.id }), 400);
   assert.ok((await database().query('SELECT active FROM users WHERE id=$1', [source])).rows[0].active);
+  // A ticket without a group goes to whoever takes over, and that person can open it.
+  const loose = randomUUID();
+  await database().query("INSERT INTO tickets(id,tenant_id,requester_id,assignee_id,subject) VALUES($1,$2,$3,$4,'Without a group')", [loose, fixture.businesses.cedar, fixture.users.customer.id, source]);
   const before = (await database().query('SELECT count(*)::int count FROM tickets WHERE assignee_id=$1', [source])).rows[0].count;
   await send('admin', 'ops-depart', { source_id: source, replacement_id: fixture.users.manager.id });
   assert.equal((await database().query('SELECT owner_id FROM help_articles WHERE id=$1', [article])).rows[0].owner_id, fixture.users.manager.id);
+  assert.equal((await ticketData(sessions.manager, loose)).ticket.assignee_id, fixture.users.manager.id);
   const revisions = (await database().query('SELECT version,owner_id FROM help_revisions WHERE article_id=$1 ORDER BY version', [article])).rows;
   assert.deepEqual(revisions, [{ version: 1, owner_id: source }, { version: 2, owner_id: fixture.users.manager.id }]);
   assert.equal((await database().query('SELECT count(*)::int count FROM tickets WHERE assignee_id=$1', [source])).rows[0].count, 0);

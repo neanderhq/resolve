@@ -53,6 +53,11 @@ async function permittedGroup(client: PoolClient, user: Actor, id: unknown) {
   if (user.role !== 'admin' && (!group || !(await permittedGroups(client, user)).some(item => item.id === group))) throw new AppError('Group not found or unavailable to your account.', 404);
   return group;
 }
+/** Who may pass a ticket on: administrators, the members of its group, and all staff while it has none. */
+async function mayRoute(client: PoolClient, user: Actor, group: string | null) {
+  staff(user);
+  if (group) await permittedGroup(client, user, group);
+}
 async function visibleContacts(client: PoolClient, user: Actor): Promise<Contact[]> {
   const { rows } = await client.query<Omit<Contact, 'invite'> & InviteRow>(`SELECT u.id,u.name,u.email,u.role,u.active,u.organization_id,o.name organization,
     ($2::text='admin' AND u.active AND u.password_hash IS NULL) can_invite,i.* FROM users u
@@ -154,9 +159,9 @@ export async function workspaceData(session: string | undefined, filter: string 
     return { user, used: { ...used, tags }, tickets: visibleTickets, counts: counts.rows[0] as Record<string, number>, groups, filters, views, total, everywhere, excerpts, page, pages, pageSize, assignees };
   });
 }
-/** What each person of the staff still holds: tickets given to them, how many of those have no group, and articles they own. */
+/** What each person of the staff still holds: tickets given to them and articles they own. */
 export async function workOf(client: PoolClient, tenant: string) {
-  const { rows } = await client.query<{ id: string; tickets: number; loose: number; articles: number }>(`SELECT u.id,(SELECT count(*)::int FROM tickets t WHERE t.tenant_id=u.tenant_id AND t.assignee_id=u.id AND t.group_id IS NULL) loose,(SELECT count(*)::int FROM tickets t WHERE t.tenant_id=u.tenant_id AND t.assignee_id=u.id) tickets,
+  const { rows } = await client.query<{ id: string; tickets: number; articles: number }>(`SELECT u.id,(SELECT count(*)::int FROM tickets t WHERE t.tenant_id=u.tenant_id AND t.assignee_id=u.id) tickets,
     (SELECT count(*)::int FROM help_articles a WHERE a.tenant_id=u.tenant_id AND a.owner_id=u.id) articles FROM users u WHERE u.tenant_id=$1 AND u.role<>'customer'`, [tenant]);
   return Object.fromEntries(rows.map(({ id, ...work }) => [id, work]));
 }
@@ -213,7 +218,7 @@ export async function ticketData(session: string | undefined, id: string, compos
     const confirmation = user.role === 'customer' ? undefined : (await client.query<{ state: string }>(`SELECT CASE WHEN n.state='suppressed' THEN 'expired' ELSE coalesce(j.status,'unconfirmed') END state FROM mail_notices n
       LEFT JOIN managed_mail_jobs j ON j.notice_id=n.id WHERE n.tenant_id=$1 AND n.ticket_id=$2 AND n.kind='received'`, [user.tenant_id, ticket.id])).rows[0]?.state;
     const groups = user.role === 'customer' ? [] : await permittedGroups(client, user);
-    const canAssign = user.role === 'admin' || groups.some(group => group.id === ticket.group_id);
+    const canAssign = user.role === 'admin' || (user.role !== 'customer' && (!ticket.group_id || groups.some(group => group.id === ticket.group_id)));
     let serviceCheck: { label: string; outcome: string | null; revision: string | null } | null = null;
     if (user.role !== 'customer') {
       const settings = await serviceCheckSettings(client, user.tenant_id);
@@ -229,7 +234,7 @@ export async function ticketData(session: string | undefined, id: string, compos
     const allGroups = !canAssign || user.role === 'customer' ? [] : (await client.query<Named>('SELECT id,name FROM groups WHERE tenant_id=$1 ORDER BY name', [user.tenant_id])).rows;
     const teams = !canAssign || user.role === 'customer' ? [] : (await client.query<Named & { group_id: string | null }>(`SELECT gm.group_id,u.id,u.name FROM group_members gm JOIN users u ON u.tenant_id=gm.tenant_id AND u.id=gm.user_id
       WHERE gm.tenant_id=$1 AND gm.group_id=ANY($2::uuid[]) AND u.active AND u.role IN ('admin','manager','agent')
-      UNION ALL SELECT NULL,u.id,u.name FROM users u WHERE $3::text='admin' AND u.tenant_id=$1 AND u.active AND u.role IN ('admin','manager','agent') ORDER BY name`, [user.tenant_id, groups.map(group => group.id), user.role])).rows;
+      UNION ALL SELECT NULL,u.id,u.name FROM users u WHERE $3::boolean AND u.tenant_id=$1 AND u.active AND u.role IN ('admin','manager','agent') ORDER BY name`, [user.tenant_id, groups.map(group => group.id), user.role === 'admin' || !ticket.group_id])).rows;
     const keepsAccess = user.role === 'admin' || Boolean((await client.query('SELECT 1 FROM ticket_user_grants WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3', [user.tenant_id, ticket.id, user.id])).rowCount);
     const grants = user.role === 'admin' ? {
       users: (await client.query<{ id: string; name: string }>(`SELECT u.id,u.name FROM ticket_user_grants p JOIN users u ON u.tenant_id=p.tenant_id AND u.id=p.user_id WHERE p.tenant_id=$1 AND p.ticket_id=$2`, [user.tenant_id, ticket.id])).rows,
@@ -316,7 +321,7 @@ async function setStatus(client: PoolClient, user: Actor, ticket: Ticket, input:
 async function setAssignment(client: PoolClient, user: Actor, ticket: Ticket, input: Record<string, unknown>) {
   const group = await reference(client, 'groups', user.tenant_id, input.group_id), moved = group !== ticket.group_id;
   if (user.role !== 'admin') {
-    await permittedGroup(client, user, ticket.group_id);
+    await mayRoute(client, user, ticket.group_id);
     if (moved && !group) throw new AppError('Only administrators can take a ticket out of its group.', 403);
     if (moved && !(await permittedGroups(client, user)).some(item => item.id === group)) {
       if (input.assignee_id) throw new AppError('The new group decides who takes this ticket. Leave “Assigned to” empty.', 403);
@@ -356,7 +361,7 @@ async function recordServiceCheck(client: PoolClient, user: Actor, input: Record
   }
 
   const ticket = await accessibleTicket(client, user, id, true);
-  if (user.role !== 'admin') await permittedGroup(client, user, ticket.group_id);
+  await mayRoute(client, user, ticket.group_id);
   writableTicket(ticket);
   if (ticket.status === 'closed') throw new AppError('Closed conversations are read-only.', 409);
   expectedVersion(input.version, ticket.version);
@@ -496,7 +501,7 @@ export async function mutate(session: string | undefined, operation: string, inp
       const source = pair[sourceId], primary = pair[primaryId];
       writableTicket(source); writableTicket(primary);
       expectedVersion(input.version, source.version); expectedVersion(input.primary_version, primary.version);
-      if (user.role !== 'admin') { await permittedGroup(client, user, source.group_id); await permittedGroup(client, user, primary.group_id); }
+      await mayRoute(client, user, source.group_id); await mayRoute(client, user, primary.group_id);
       if (source.requester_id !== primary.requester_id || source.organization_id !== primary.organization_id || source.group_id !== primary.group_id) throw new AppError('Merge requires the same requester, organization and group. Access must not widen.', 409);
       const children = (await client.query<{ id: string }>('SELECT id FROM tickets WHERE tenant_id=$1 AND merged_into=$2 ORDER BY id', [user.tenant_id, source.id])).rows;
       const family = [source];
@@ -558,7 +563,7 @@ export async function mutate(session: string | undefined, operation: string, inp
       for (const ticket of tickets) await attempt(() => Number(ticket.number), async () => {
         if (field === 'status') await setStatus(client, user, ticket, input);
         if (field === 'priority') {
-          if (user.role !== 'admin') await permittedGroup(client, user, ticket.group_id);
+          await mayRoute(client, user, ticket.group_id);
           await client.query('UPDATE tickets SET priority=$1 WHERE tenant_id=$2 AND id=$3', [choice(input.priority, priorities), user.tenant_id, ticket.id]);
         }
         if (field === 'assignment' && await setAssignment(client, user, ticket, { ...input, group_id: ticket.group_id, priority: ticket.priority })) given.push(ticket.id);
@@ -574,7 +579,7 @@ export async function mutate(session: string | undefined, operation: string, inp
     if (operation === 'mark-spam') {
       staff(user);
       const ticket = await accessibleTicket(client, user, uuid(input.ticket_id), true);
-      if (user.role !== 'admin') await permittedGroup(client, user, ticket.group_id);
+      await mayRoute(client, user, ticket.group_id);
       return markSpam(client, user, ticket, input.version);
     }
     if (operation === 'create-ticket') {
