@@ -4,7 +4,7 @@ import { Popover } from 'radix-ui';
 import { AtSign } from 'lucide-react';
 import { PendingLabel } from '@/components/house/motion';
 import { Button } from '@/components/ui/button';
-import { Notice } from '@/components/ui/display';
+import { Notice, Person } from '@/components/ui/display';
 import { Field } from '@/components/ui/field';
 import { Checkbox, Textarea } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -221,6 +221,12 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
   }, [empty, version]);
   function changeBody(value: string) { setBody(value); persist(value, mentions); }
   function changeMentions(value: string[]) { setMentions(value); persist(body, value); }
+  const notified = useRef<HTMLDivElement>(null), notifyButton = useRef<HTMLButtonElement>(null);
+  /** The keyboard goes on to the next person, then to the one before, and last to the button that adds people. */
+  function leaveOut(id: string, index: number) {
+    changeMentions(mentions.filter(other => other !== id));
+    requestAnimationFrame(() => { const left = [...notified.current?.querySelectorAll('button') ?? []]; (left[index] ?? left.at(-1) ?? notifyButton.current)?.focus(); });
+  }
   function review() {
     if (submission.current || saveAttempt.current) return;
     baseVersion.current = version; sendKey.current = crypto.randomUUID(); persist();
@@ -241,14 +247,15 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
       {manageCanned && <Button type="button" variant="ghost" aria-controls="personal-canned-replies" aria-label={canned.length ? 'Manage personal saved replies' : 'Create a personal saved reply'} onClick={() => { const manager = document.getElementById('personal-canned-replies'); if (manager instanceof HTMLDetailsElement) { manager.open = true; manager.querySelector<HTMLInputElement>('[data-new-reply] input[name="title"]')?.focus(); } }}>{canned.length ? 'Manage' : 'Create one'}</Button>}
       <AttachButton added={added} disabled={sending} />
       {mentionChoices.length > 0 && <Popover.Root>
-        <Popover.Trigger asChild><Button type="button" variant="ghost"><AtSign aria-hidden="true" />Notify staff{mentions.length > 0 && <TabCount value={mentions.length} />}</Button></Popover.Trigger>
+        <Popover.Trigger asChild><Button ref={notifyButton} type="button" variant="ghost"><AtSign aria-hidden="true" />Notify staff{mentions.length > 0 && <TabCount value={mentions.length} />}</Button></Popover.Trigger>
         <Popover.Portal><Popover.Content data-motion="popup" align="start" sideOffset={6} collisionPadding={12} aria-label="Notify staff privately" className="z-40 max-h-(--radix-popover-content-available-height) w-72 origin-(--radix-popover-content-transform-origin) overflow-y-auto rounded-xl border border-edge bg-popover p-1.5 text-popover-foreground shadow-lg outline-none">
           <p className="px-2.5 py-1.5 text-xs text-muted-foreground">They get a private mention, up to 20 people.</p>
           {mentionChoices.map(person => <label key={person.id} className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors hover:bg-accent max-md:min-h-11"><Checkbox checked={mentions.includes(person.id)} disabled={!mentions.includes(person.id) && mentions.length >= 20} onChange={event => changeMentions(event.target.checked ? [...mentions, person.id] : mentions.filter(id => id !== person.id))} />{person.name}</label>)}
         </Popover.Content></Popover.Portal>
       </Popover.Root>}
     </div>}
-    {mentions.length > 0 && <p className="text-xs text-muted-foreground">Notifies {mentions.map(id => mentionChoices.find(person => person.id === id)?.name ?? 'someone no longer available').join(', ')}.</p>}
+    {mentions.length > 0 && <div ref={notified} className="flex min-w-0 flex-wrap items-center gap-1.5"><span className="text-xs text-muted-foreground">Notifies</span>{mentions.map((id, index) => { const name = mentionChoices.find(person => person.id === id)?.name;
+      return <Person key={id} id={id} name={name} remove={{ label: name ? `Don’t notify ${name}` : 'Remove the person who is no longer available', run: () => leaveOut(id, index) }} />; })}</div>}
     {mentions.some(id => !mentionChoices.some(person => person.id === id)) && <Notice tone="warning">A recovered mention is no longer available. Review your staff selection before sending. <button type="button" data-text-link="" onClick={() => changeMentions(mentions.filter(id => mentionChoices.some(person => person.id === id)))}>Remove it</button></Notice>}
     {stale && <div ref={warning}><Notice tone="warning" role="alert">{stopped?.what && !stopped.message ? `${stopped.what} Nothing was sent yet.` : !stopped?.twice ? 'This ticket changed while you were writing.' : stopped.message ? 'Another answer just arrived, so nothing was sent yet.' : 'This ticket changed once more, so nothing was sent yet.'} Your text is still here. Read what is new above, then send.</Notice></div>}
     <div className="flex flex-wrap items-center gap-2"><Button aria-busy={pending}><PendingLabel busy={pending} label={label} pending="Saving…" /></Button>{!recoveryOnly && <Button type="button" variant="secondary" aria-label={kind === 'reply' ? 'Save draft of the public reply' : 'Save draft of the private note'} onClick={() => void save(false)}>Save draft</Button>}

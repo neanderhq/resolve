@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { ChevronDown, type LucideIcon } from "lucide-react"
+import { ChevronDown, X, type LucideIcon } from "lucide-react"
 import { InitialsAvatar } from "../house/initials-avatar"
 import { cn } from "../../lib/utils"
 
@@ -11,9 +11,12 @@ export function Badge({ tone = "neutral", children }: { tone?: Tone; children: R
 export function Chip({ children }: { children: ReactNode }) {
   return <span className="inline-flex h-6 w-fit max-w-full items-center gap-1 rounded-full bg-muted px-2.5 text-xs font-medium [&>svg]:size-3">{children}</span>
 }
-/** Somebody's picture and name, the same in every list. */
-export function Person({ id, name }: { id?: string | null; name: string }) {
-  return <span data-person-chip="" className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-muted ps-1 pe-2.5 text-xs font-medium"><InitialsAvatar id={id} name={name} size="tiny" /><span className="truncate">{name}</span></span>
+/** Somebody's picture and name, the same in every list. Without a name it stands for somebody who is gone. `remove` adds a small x. */
+export function Person({ id, name, remove }: { id?: string | null; name?: string; remove?: { label: string; run: () => void } }) {
+  return <span data-person-chip="" className={cn("inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-muted text-xs font-medium", name ? "ps-1" : "ps-2.5 text-muted-foreground", remove ? "pe-0.5" : "pe-2.5")}>
+    {name && <InitialsAvatar id={id} name={name} size="tiny" />}<span className="truncate" title={remove && name}>{name ?? "No longer available"}</span>
+    {remove && <button type="button" aria-label={remove.label} onClick={remove.run} className="-ms-1 grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring"><X aria-hidden="true" className="size-3" /></button>}
+  </span>
 }
 /** Numbers side by side over the whole panel, with a thin line between them. */
 export function Numbers({ items }: { items: { name: string; value: ReactNode; note?: ReactNode }[] }) {

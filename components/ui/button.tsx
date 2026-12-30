@@ -11,6 +11,8 @@ const buttonVariants = cva(
       variant: {
         default: "",
         secondary: "",
+        /** The one step that finishes a record, in its heading. Black, and white in dark mode. */
+        strong: "bg-foreground text-background hover:bg-foreground/85",
         destructive: "bg-destructive text-destructive-foreground hover:opacity-90",
         ghost: "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
       },
@@ -19,7 +21,7 @@ const buttonVariants = cva(
     defaultVariants: { variant: "default", size: "default" },
   }
 )
-const action = { default: "primary", secondary: "secondary", destructive: undefined, ghost: undefined } as const
+const action = { default: "primary", secondary: "secondary", strong: undefined, destructive: undefined, ghost: undefined } as const
 export type ButtonProps = ComponentProps<"button"> & VariantProps<typeof buttonVariants> & { asChild?: boolean }
 
 export function Button({ className, variant, size, asChild = false, ...props }: ButtonProps) {

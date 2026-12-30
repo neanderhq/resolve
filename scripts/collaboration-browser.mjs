@@ -121,7 +121,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     const editor = page.getByRole('textbox', { name: kind === 'note' ? 'Private note' : 'Public reply', exact: true });
     await editor.and(page.locator(':enabled')).waitFor();
     assert.equal(await editor.inputValue(), '');
-    assert.equal(await editor.locator('xpath=ancestor::form').getByText(/^Notifies /).count(), 0);
+    assert.equal(await editor.locator('xpath=ancestor::form').getByText('Notifies', { exact: true }).count(), 0);
     assert.equal((await drafts(ticketId, kind)).rowCount, 0);
     assert.equal(await page.evaluate(key => sessionStorage.getItem(key), recoveryKey(ticketId, kind)), null);
   }
