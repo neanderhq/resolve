@@ -32,9 +32,16 @@ export function ConfirmSubmit({ label, pending, title, children }: { label: stri
   </>;
 }
 
+/** Somebody else saved first: what is different now, and the way to see it. */
+export function OvertakenNotice({ text, next, onShow }: { text: string; next?: string; onShow: () => void }) {
+  // A ticket that is out of reach takes the text written on its page with it.
+  const [unsent] = useState(() => next === 'gone' && [...document.querySelectorAll('textarea')].some(area => area.value.trim()));
+  return <Notice tone="critical" role="alert">{text}{unsent && ' Copy your unsent text before you leave this page.'}{next && <> <button type="button" data-text-link="" className="relative font-medium max-md:before:absolute max-md:before:-inset-3" onClick={onShow}>{next === 'gone' ? 'Back to tickets' : 'Show current ticket'}</button></>}</Notice>;
+}
+
 /** `layout` says where the form stands: on a page, in a window with its own footer, or on an account screen. */
-export function ActionForm({ operation, children, actions, layout = 'page', className, focusFeedback = false, follow = false, stay = false, told = false, done, onSaved, onRefused }: { operation: string; children?: ReactNode; actions?: ReactNode; layout?: 'page' | 'window' | 'account'; className?: string; focusFeedback?: boolean; /** Go to the answered page even when it is this one without its filters. */ follow?: boolean; /** Stay on this page whatever the answer says. */ stay?: boolean; /** Say the answer in the corner, not in a box beside the button. */ told?: boolean; /** What the corner says once it is saved. */ done?: string; onSaved?: () => void; /** The answer was no, and says why. */ onRefused?: () => void }) {
-  const [pending, setPending] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
+export function ActionForm({ operation, children, actions, layout = 'page', className, focusFeedback = false, chooses = false, follow = false, stay = false, told = false, done, onSaved, onRefused }: { operation: string; children?: ReactNode; actions?: ReactNode; layout?: 'page' | 'window' | 'account'; className?: string; focusFeedback?: boolean; /** Holds choices and no text, so its window closes to show a ticket that changed meanwhile. */ chooses?: boolean; /** Go to the answered page even when it is this one without its filters. */ follow?: boolean; /** Stay on this page whatever the answer says. */ stay?: boolean; /** Say the answer in the corner, not in a box beside the button. */ told?: boolean; /** What the corner says once it is saved. */ done?: string; onSaved?: () => void; /** The answer was no, and says why. */ onRefused?: () => void }) {
+  const [pending, setPending] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState(''), [next, setNext] = useState<string>(), [kept, setKept] = useState(false);
   const feedback = useRef<HTMLDivElement>(null), form = useRef<HTMLFormElement>(null), surrounding = useWindow();
   // A saved form starts again from what is stored now: new values in an edit form, empty fields in a create form.
   const [round, setRound] = useState(0), [, settle] = useSettle();
@@ -57,11 +64,11 @@ export function ActionForm({ operation, children, actions, layout = 'page', clas
       const browser = storedComposerBrowser();
       if (browser && !input.has('composer_browser')) input.set('composer_browser', browser);
     }
-    setPending(true); setError(''); setMessage('');
+    setPending(true); setError(''); setMessage(''); setNext(undefined); setKept(false);
     try {
       const reply = await fetch(`/api/actions/${operation}`, { method: 'POST', body: input });
       const result = await reply.json();
-      if (!reply.ok) { setError(result.error || 'Something went wrong. Please try again.'); onRefused?.(); }
+      if (!reply.ok) { setError(result.error || 'Something went wrong. Please try again.'); setNext(result.next); onRefused?.(); }
       else if (result.redirect) {
         // Signing in changes who the whole app is for, so only that loads it again.
         if (layout === 'account') { window.location.assign(result.redirect); return; }
@@ -78,10 +85,18 @@ export function ActionForm({ operation, children, actions, layout = 'page', clas
     } catch { setError('Could not reach Neander Customer Help Desk. Check your connection and try again.'); }
     setPending(false);
   }
+  function show() {
+    setPending(true);
+    settle(next === 'gone' ? '/' : window.location.pathname + window.location.search, () => {
+      setPending(false); setError(''); setNext(undefined);
+      if (chooses) surrounding?.saved(true); else setKept(layout === 'window');
+    });
+  }
   const account = layout === 'account';
   const response = <div ref={feedback} tabIndex={focusFeedback ? -1 : undefined} aria-live="polite" className="outline-none empty:hidden">
     {pending && <span className="sr-only">Saving…</span>}
-    {error && (account ? <AuthMessage>{error}</AuthMessage> : <Notice tone="critical" role="alert">{error}</Notice>)}
+    {error && (account ? <AuthMessage>{error}</AuthMessage> : <OvertakenNotice text={error} next={next} onShow={show} />)}
+    {kept && <Notice tone="warning" role="status">The ticket behind this window is up to date now. What you entered is still here: save again if you still want it.</Notice>}
     {message && (account ? <AuthMessage kind="notice">{message}</AuthMessage> : <Notice tone="success" role={focusFeedback ? 'status' : undefined}>{message}</Notice>)}
   </div>;
   return <Pending.Provider value={pending}>

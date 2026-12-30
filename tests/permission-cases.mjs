@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { database } from '../lib/db.ts';
 import { signIn } from '../lib/auth.ts';
@@ -62,10 +63,69 @@ async function waitingCases(fixture, sessions, requester) {
   for (const key of ['admin', 'agent', 'outsideAgent']) for (const ticket of [waiting, free]) await rejected(ticketData(sessions[key], ticket), 404);
 }
 
+/** The second of two people hears who was first, and only as much as they may see. */
+async function overtakenCases(fixture, sessions, requester) {
+  const id = key => fixture.users[key].id, name = async key => (await database().query('SELECT name FROM users WHERE id=$1', [id(key)])).rows[0].name;
+  const state = async ticket => (await ticketData(sessions.admin, ticket)).ticket;
+  const create = async subject => (await mutate(sessions.admin, 'create-ticket', { subject, body: 'Wanted by two', requester_id: requester.id })).split('/').pop();
+  const assign = (key, ticket, version, extra) => mutate(sessions[key], 'assign', { ticket_id: ticket, actor_id: id(key), group_id: '', priority: 'normal', version, ...extra });
+  const refused = async (work, message, status = 409) => { const error = await work.then(() => assert.fail('Expected a refusal'), error => error); assert.equal(error.message, message); assert.equal(error.status, status); return error; };
+  const lost = 'Your change was not saved.', gone = 'You can no longer open this ticket. It may have been moved or archived.';
+
+  // At the same moment: the one who came second reads the name of the first, who keeps the ticket.
+  const wanted = await create('Overtaken request'), { version } = await state(wanted), pair = ['agent', 'manager'];
+  const race = await Promise.allSettled(pair.map(key => assign(key, wanted, version, { assignee_id: id(key) }))), first = pair[race.findIndex(item => item.status === 'fulfilled')], second = pair.find(key => key !== first);
+  const { reason } = race.find(item => item.status === 'rejected');
+  assert.equal(reason.message, `${await name(first)} already took this ticket. ${lost}`); assert.equal(reason.next, 'changed');
+  assert.equal((await state(wanted)).assignee_id, id(first));
+  for (const [operation, extra] of [['reply', { body: 'Late', submission_id: randomUUID() }], ['status', { status: 'open' }], ['classify', { category: 'Late' }]])
+    await refused(mutate(sessions[second], operation, { ticket_id: wanted, actor_id: id(second), version, ...extra }), `${await name(first)} already took this ticket. ${lost}`);
+  // Both chose the same person: nothing to complain about, and nothing is written twice.
+  const before = await state(wanted);
+  await assign(second, wanted, version, { assignee_id: id(first) });
+  assert.equal((await state(wanted)).version, before.version);
+  // Afterwards the second one can still change it on purpose.
+  await assign(second, wanted, before.version, { assignee_id: id(second) }); assert.equal((await state(wanted)).assignee_id, id(second));
+
+  // Given by a third person, to somebody else or to the reader. Then other changes, and one the history does not know.
+  const given = await create('Overtaken by an administrator'), seen = (await state(given)).version;
+  await assign('admin', given, seen, { assignee_id: id('manager'), priority: 'high' });
+  await refused(assign('agent', given, seen, { assignee_id: id('agent') }), `${await name('manager')} is now assigned to this ticket. The priority is now High. ${lost}`);
+  await refused(assign('manager', given, seen, { assignee_id: id('agent') }), `This ticket is already assigned to you. The priority is now High. ${lost}`);
+  const later = (await state(given)).version;
+  await mutate(sessions.admin, 'status', { ticket_id: given, actor_id: id('admin'), version: later, status: 'pending_customer' });
+  await refused(assign('agent', given, later, { assignee_id: id('agent') }), `The status is now Pending customer. ${lost}`);
+  const last = (await state(given)).version;
+  await database().query('UPDATE tickets SET updated_at=now() WHERE id=$1', [given]);
+  await refused(assign('agent', given, last, { assignee_id: id('agent') }), 'This conversation changed. Look at what is new, then try again.');
+
+  // Customers never read about staff.
+  await mutate(sessions.admin, 'ticket-grant', { ticket_id: given, kind: 'user', target_id: id('customer') });
+  const told = await refused(mutate(sessions.customer, 'reply', { ticket_id: given, actor_id: id('customer'), version: seen, body: 'Hello', submission_id: randomUUID() }), 'This conversation changed. Look at what is new, then try again.');
+  assert.equal(told.what, '');
+
+  // Several at once: how many, which, and who has them now. The same choice does not stand in the way.
+  const other = await create('Overtaken neighbour'), rows = JSON.stringify([{ id: given, version: seen }, { id: other, version: (await state(other)).version }]);
+  const bulk = (key, assignee) => mutate(sessions[key], 'bulk-update', { actor_id: id(key), tickets: rows, field: 'assignment', assignee_id: assignee });
+  await refused(bulk('agent', id('agent')), `Nothing was changed, because 1 of 2 tickets could not be. #${(await state(given)).number}: now with ${await name('manager')}, status is now Pending customer, priority is now High.`);
+  assert.equal((await state(other)).assignee_id, null);
+  await bulk('agent', id('manager')); assert.equal((await state(other)).assignee_id, id('manager'));
+
+  // Moved to a group the second person is not in: no name and no group, the same as for a ticket that never was.
+  const moved = await create('Overtaken and moved'), open = (await state(moved)).version;
+  await assign('admin', moved, open, { group_id: fixture.groups.restricted, assignee_id: id('outsideAgent') });
+  for (const ticket of [moved, randomUUID()]) { const error = await refused(assign('agent', ticket, open, { assignee_id: id('agent') }), gone, 404); assert.equal(error.next, 'gone'); assert.equal(error.what, ''); }
+  await refused(mutate(sessions.otherAdmin, 'status', { ticket_id: moved, actor_id: id('otherAdmin'), version: open, status: 'open' }), gone, 404);
+  await refused(mutate(sessions.customer, 'status', { ticket_id: moved, actor_id: id('customer'), version: open, status: 'open' }), 'Ticket not found or unavailable to your account.', 404);
+  await refused(mutate(sessions.agent, 'bulk-update', { actor_id: id('agent'), tickets: JSON.stringify([{ id: moved, version: open }]), field: 'assignment', assignee_id: id('agent') }), 'Nothing was changed. You can no longer open one of them.', 404);
+  await database().query('UPDATE tickets SET archived_at=now() WHERE id=ANY($1)', [[wanted, given, other, moved]]);
+}
+
 export async function permissionCases(fixture, sessions) {
   await mutate(sessions.admin, 'contact', { name: 'Restricted requester', email: 'restricted-requester@example.invalid', role: 'customer', organization_id: fixture.orgs.beacon });
   const requester = (await directory(sessions.admin)).contacts.find(person => person.email === 'restricted-requester@example.invalid');
   await waitingCases(fixture, sessions, requester);
+  await overtakenCases(fixture, sessions, requester);
   const input = { subject: 'Restricted group record', body: 'Scope probe', priority: 'normal', requester_id: requester.id, group_id: fixture.groups.restricted };
   for (const key of ['agent', 'manager']) {
     const permitted = { ...input, requester_id: fixture.users.customer.id, group_id: fixture.groups.cedar };

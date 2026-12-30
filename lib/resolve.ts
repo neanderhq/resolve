@@ -1,3 +1,4 @@
+import { changesSince, Overtaken, unchanged } from './overtaken.ts';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { actor, admin, staff, rateLimit, type Actor } from './auth.ts';
@@ -77,6 +78,11 @@ export async function accessibleTicket(client: PoolClient, user: Actor, id: stri
   const found = await client.query(`${ticketSelect} WHERE t.tenant_id=$1 AND ${visibility} AND t.id=$5 ${lock ? 'FOR UPDATE OF t' : ''}`, [...scope(user), uuid(id)]);
   if (!found.rowCount) throw new AppError('Ticket not found or unavailable to your account.', 404);
   return found.rows[0];
+}
+/** The ticket somebody is about to change, locked. Staff who had it open hear that it is out of reach now, and nothing about where it went. */
+async function ticketToChange(client: PoolClient, user: Actor, id: string) {
+  try { return await accessibleTicket(client, user, id, true); }
+  catch (error) { if (user.role !== 'customer' && error instanceof AppError && error.status === 404) throw new Overtaken('', 'gone'); throw error; }
 }
 /** What a browser tab calls a ticket, under the same rule as opening it. It only reads, since lists may load it ahead. */
 export const ticketName = (session: string | undefined, id: string) => transaction(async client => { const { number, subject } = await accessibleTicket(client, await authorized(client, session), id); return `#${number} ${subject}`; });
@@ -360,11 +366,11 @@ async function recordServiceCheck(client: PoolClient, user: Actor, input: Record
     return previous.rows[0].redirect;
   }
 
-  const ticket = await accessibleTicket(client, user, id, true);
+  const ticket = await ticketToChange(client, user, id);
   await mayRoute(client, user, ticket.group_id);
   writableTicket(ticket);
   if (ticket.status === 'closed') throw new AppError('Closed conversations are read-only.', 409);
-  expectedVersion(input.version, ticket.version);
+  await unchanged(client, user, ticket, input.version);
   const settings = await serviceCheckSettings(client, tenant);
   if (!settings?.specialist_group_id || settings.revision !== revision) {
     throw new AppError('Service check settings changed. Reload before saving.', 409);
@@ -447,8 +453,8 @@ export async function mutate(session: string | undefined, operation: string, inp
     }
     if (operation === 'sla-tier') {
       admin(user);
-      const ticket = await accessibleTicket(client, user, uuid(input.ticket_id), true);
-      writableTicket(ticket); expectedVersion(input.version, ticket.version);
+      const ticket = await ticketToChange(client, user, uuid(input.ticket_id));
+      writableTicket(ticket); await unchanged(client, user, ticket, input.version);
       await client.query('UPDATE tickets SET support_tier=$1 WHERE tenant_id=$2 AND id=$3', [text(input.support_tier ?? '', 'Tier', 80, 0), user.tenant_id, ticket.id]);
       await recordEvent(client, user, ticket, 'sla-tier');
       return `/tickets/${ticket.id}`;
@@ -497,10 +503,11 @@ export async function mutate(session: string | undefined, operation: string, inp
       const sourceId = uuid(input.ticket_id), primaryId = uuid(input.primary_id);
       if (sourceId === primaryId) throw new AppError('Choose a different primary ticket.');
       const pair: Record<string, Ticket> = {};
-      for (const id of [sourceId, primaryId].sort()) pair[id] = await accessibleTicket(client, user, id, true);
+      for (const id of [sourceId, primaryId].sort()) pair[id] = await ticketToChange(client, user, id);
       const source = pair[sourceId], primary = pair[primaryId];
       writableTicket(source); writableTicket(primary);
-      expectedVersion(input.version, source.version); expectedVersion(input.primary_version, primary.version);
+      await unchanged(client, user, source, input.version);
+      if (Number(input.primary_version) !== primary.version) throw new Overtaken();
       await mayRoute(client, user, source.group_id); await mayRoute(client, user, primary.group_id);
       if (source.requester_id !== primary.requester_id || source.organization_id !== primary.organization_id || source.group_id !== primary.group_id) throw new AppError('Merge requires the same requester, organization and group. Access must not widen.', 409);
       const children = (await client.query<{ id: string }>('SELECT id FROM tickets WHERE tenant_id=$1 AND merged_into=$2 ORDER BY id', [user.tenant_id, source.id])).rows;
@@ -541,20 +548,26 @@ export async function mutate(session: string | undefined, operation: string, inp
       };
       const refuse = () => {
         if (!refusals.length) return;
-        const reasons = [...new Set(refusals.map(item => item.why.message))];
-        throw new AppError('Nothing was changed. ' + reasons.map(reason => {
+        const gone = refusals.filter(item => item.why instanceof Overtaken).length, reasons = [...new Set(refusals.filter(item => !(item.why instanceof Overtaken)).map(item => item.why.message))];
+        const said = [refusals.length < selection.length ? `Nothing was changed, because ${refusals.length} of ${selection.length} tickets could not be.` : 'Nothing was changed.'];
+        if (gone) said.push(`You can no longer open ${gone === 1 ? 'one' : gone} of them.`);
+        throw new AppError([...said, ...reasons.map(reason => {
           const named = refusals.filter(item => item.why.message === reason), numbers = named.map(item => item.number).filter(number => number !== null).sort((a, b) => a - b);
           return (numbers.length ? numbers.map(number => `#${number}`).join(', ') + ': ' : '') + reason;
-        }).join(' '), refusals[0].why.status);
+        })].join(' '), refusals[0].why.status);
       };
       const tickets: Ticket[] = [];
       for (const selected of selection) {
         let number: number | null = null;
         await attempt(() => number, async () => {
-          const ticket = await accessibleTicket(client, user, selected.id, true);
+          const ticket = await ticketToChange(client, user, selected.id);
           number = Number(ticket.number);
           writableTicket(ticket);
-          if (selected.version !== ticket.version) throw new AppError('Somebody changed this ticket meanwhile. Look at it, then try again.', 409);
+          if (selected.version !== ticket.version) {
+            if (field === 'assignment' && (input.assignee_id || null) === ticket.assignee_id) return;
+            const changes = await changesSince(client, user, ticket, selected.version);
+            throw new AppError(changes.length ? `${changes.map(change => change.short).join(', ')}.` : 'changed meanwhile.', 409);
+          }
           tickets.push(ticket);
         });
       }
@@ -578,7 +591,7 @@ export async function mutate(session: string | undefined, operation: string, inp
     if (operation === 'mail-choice') return chooseNotice(client, user, input);
     if (operation === 'mark-spam') {
       staff(user);
-      const ticket = await accessibleTicket(client, user, uuid(input.ticket_id), true);
+      const ticket = await ticketToChange(client, user, uuid(input.ticket_id));
       await mayRoute(client, user, ticket.group_id);
       return markSpam(client, user, ticket, input.version);
     }
@@ -598,7 +611,7 @@ export async function mutate(session: string | undefined, operation: string, inp
     }
     if (['reply', 'note', 'status', 'assign', 'classify', 'save-draft', 'participant'].includes(operation)) {
       if (['note', 'assign', 'classify'].includes(operation)) staff(user);
-      const ticket = await accessibleTicket(client, user, uuid(input.ticket_id), true);
+      const ticket = await ticketToChange(client, user, uuid(input.ticket_id));
       if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
       if (operation === 'save-draft') {
         const kind = choice(input.kind, ['reply', 'note']);
@@ -633,7 +646,7 @@ export async function mutate(session: string | undefined, operation: string, inp
       if (operation === 'participant') {
         writableTicket(ticket);
         admin(user);
-        expectedVersion(input.version, ticket.version);
+        await unchanged(client, user, ticket, input.version);
         const target = await customer(client, user.tenant_id, input.user_id, input.remove !== 'yes');
         if (target.id === ticket.requester_id) throw new AppError('The requester remains the To recipient.');
         if (input.remove === 'yes') await client.query('DELETE FROM ticket_cc WHERE tenant_id=$1 AND ticket_id=$2 AND user_id=$3', [user.tenant_id, ticket.id, target.id]);
@@ -660,7 +673,9 @@ export async function mutate(session: string | undefined, operation: string, inp
         }
       }
       writableTicket(ticket);
-      expectedVersion(input.version, ticket.version);
+      // Two people who choose the same get what they chose.
+      if (operation === 'assign' && String(input.version) !== String(ticket.version) && (input.group_id || null) === ticket.group_id && (input.assignee_id || null) === ticket.assignee_id && input.priority === ticket.priority) return `/tickets/${ticket.id}`;
+      await unchanged(client, user, ticket, input.version);
       if (operation === 'classify') {
         await client.query('UPDATE tickets SET category=$1,product=$2,tags=$3 WHERE tenant_id=$4 AND id=$5', [text(input.category ?? '', 'Category', 80, 0), text(input.product ?? '', 'Product', 80, 0), ticketTags(input.tags), user.tenant_id, ticket.id]);
       }
@@ -702,7 +717,7 @@ export async function mutate(session: string | undefined, operation: string, inp
     }
     admin(user);
     if (operation === 'ticket-grant') {
-      const ticket = await accessibleTicket(client, user, uuid(input.ticket_id), true);
+      const ticket = await ticketToChange(client, user, uuid(input.ticket_id));
       writableTicket(ticket);
       const kind = choice(input.kind, ['user', 'organization']);
       const target = uuid(input.target_id);

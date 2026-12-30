@@ -17,7 +17,7 @@ import { browserComposerLogout, composerPredatesLogout, currentComposerRecovery,
 
 class RequestError extends Error {}
 /** Somebody else wrote or changed something first. Nothing was sent. */
-class Overtaken extends RequestError {}
+class Overtaken extends RequestError { constructor(readonly what = '') { super('This conversation changed.'); } }
 type Draft = { body: string; version: number; base_version: number; mentions: string[] };
 type CannedReply = { id: string; title: string; body: string };
 
@@ -40,7 +40,7 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
   const latest = useRef({ draft: draft?.version ?? 0, version });
   useEffect(() => { latest.current = { draft: draft?.version ?? 0, version }; }, [draft?.version, version]);
   // What stopped the last send: a newer message, or another change. `twice` when the person had just said they had read everything.
-  const confirmed = useRef(false), warning = useRef<HTMLDivElement>(null), [stopped, setStopped] = useState<{ twice: boolean; message: string } | null>(null);
+  const confirmed = useRef(false), warning = useRef<HTMLDivElement>(null), [stopped, setStopped] = useState<{ twice: boolean; message: string; what: string } | null>(null);
   useEffect(() => {
     if (!stopped) return;
     warning.current?.scrollIntoView({ block: 'nearest' });
@@ -153,11 +153,12 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
     if (signedOut.current) throw new RequestError('Signed out.');
     if (!response.ok) {
       if (response.status === 401) setExpired(true);
-      if (!recoveryOnly && response.status === 409 && (String(result.error).startsWith('This conversation changed.') || String(result.error).startsWith('Mentioned staff no longer') || String(result.error).startsWith('A file is no longer'))) {
+      if (!recoveryOnly && (result.next || response.status === 409) && (result.next || String(result.error).startsWith('This conversation changed.') || String(result.error).startsWith('Mentioned staff no longer') || String(result.error).startsWith('A file is no longer'))) {
         if (operation === 'save-draft') saveAttempt.current = null;
         else { submission.current = null; sendKey.current = crypto.randomUUID(); }
         persist();
-        if (String(result.error).startsWith('This conversation changed.')) throw new Overtaken(result.error);
+        if (result.next === 'gone') throw new RequestError(`${result.error} Your text is still here, so you can copy it.`);
+        if (result.next || String(result.error).startsWith('This conversation changed.')) throw new Overtaken(result.what);
       }
       throw new RequestError(result.error || 'Could not save. Your saved draft is retained.');
     }
@@ -203,7 +204,7 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
           const other = latest.current.draft !== draftVersion.current;
           draftVersion.current = latest.current.draft; persist();
           const newest = lastMessage();
-          setStopped({ twice, message: newest === before ? '' : newest });
+          setStopped({ twice, message: newest === before ? '' : newest, what: error.what });
           setNotice(other ? 'This draft was also saved in another window. Saving or sending now uses the text you see here.' : '');
         });
         return;
@@ -249,7 +250,7 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
     </div>}
     {mentions.length > 0 && <p className="text-xs text-muted-foreground">Notifies {mentions.map(id => mentionChoices.find(person => person.id === id)?.name ?? 'someone no longer available').join(', ')}.</p>}
     {mentions.some(id => !mentionChoices.some(person => person.id === id)) && <Notice tone="warning">A recovered mention is no longer available. Review your staff selection before sending. <button type="button" data-text-link="" onClick={() => changeMentions(mentions.filter(id => mentionChoices.some(person => person.id === id)))}>Remove it</button></Notice>}
-    {stale && <div ref={warning}><Notice tone="warning" role="alert">{!stopped?.twice ? 'This ticket changed while you were writing.' : stopped.message ? 'Another answer just arrived, so nothing was sent yet.' : 'This ticket changed once more, so nothing was sent yet.'} Your text is still here. Read what is new above, then send.</Notice></div>}
+    {stale && <div ref={warning}><Notice tone="warning" role="alert">{stopped?.what && !stopped.message ? `${stopped.what} Nothing was sent yet.` : !stopped?.twice ? 'This ticket changed while you were writing.' : stopped.message ? 'Another answer just arrived, so nothing was sent yet.' : 'This ticket changed once more, so nothing was sent yet.'} Your text is still here. Read what is new above, then send.</Notice></div>}
     <div className="flex flex-wrap items-center gap-2"><Button aria-busy={pending}><PendingLabel busy={pending} label={label} pending="Saving…" /></Button>{!recoveryOnly && <Button type="button" variant="secondary" aria-label={kind === 'reply' ? 'Save draft of the public reply' : 'Save draft of the private note'} onClick={() => void save(false)}>Save draft</Button>}
       {recoveryState.mode === 'sending' && <Button type="button" variant="secondary" onClick={() => { if (!submission.current) return; const originalMentions = JSON.parse(submission.current.mentions ?? '[]'); setBody(submission.current.body); setMentions(originalMentions); persist(submission.current.body, originalMentions); }}>Restore original unconfirmed send</Button>}</div>
   </fieldset>

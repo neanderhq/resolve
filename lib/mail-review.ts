@@ -1,9 +1,9 @@
 import type { PoolClient } from 'pg';
 import { admin, staff, type Actor } from './auth.ts';
 import { writableTicket } from './collaboration.ts';
-import { expectedVersion } from './lifecycle.ts';
 import { emailContact, openEmailTicket, storeEmail } from './mail-inbound.ts';
 import { noticeKinds, noticeStaff } from './mail-notices.ts';
+import { unchanged } from './overtaken.ts';
 import { auditEvent } from './reports.ts';
 import { AppError, choice, uuid } from './security.ts';
 import { refreshSla } from './sla.ts';
@@ -19,7 +19,7 @@ const unblock = (client: PoolClient, user: Actor, address: string) => client.que
 
 /** Takes an emailed ticket out of every list and sends the sender's later email to Spam. The caller has locked the ticket and checked access. */
 export async function markSpam(client: PoolClient, user: Actor, ticket: Ticket, version: unknown) {
-  staff(user); writableTicket(ticket); expectedVersion(version, ticket.version);
+  staff(user); writableTicket(ticket); await unchanged(client, user, ticket, version);
   const mail = (await client.query<{ verified: boolean; email: string }>(`SELECT i.verified,u.email FROM message_mail i JOIN messages m ON m.tenant_id=i.tenant_id AND m.id=i.message_id
     JOIN users u ON u.tenant_id=m.tenant_id AND u.id=m.author_id WHERE i.tenant_id=$1 AND i.ticket_id=$2 AND m.author_id=$3 ORDER BY m.created_at LIMIT 1`, [user.tenant_id, ticket.id, ticket.requester_id])).rows[0];
   if (ticket.channel !== 'email' || !mail) throw new AppError('Only a ticket that came by email can be marked as spam.', 409);
