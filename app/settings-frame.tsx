@@ -2,11 +2,11 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Archive, Building, Building2, CircleUserRound, History, ListChecks, MessageSquareText, Palette, Timer, UserMinus, Users, UsersRound, type LucideIcon } from 'lucide-react';
+import { Archive, Building, Building2, CircleUserRound, History, ListChecks, MessageSquareText, SunMoon, Timer, UserMinus, Users, UsersRound, type LucideIcon } from 'lucide-react';
 import { SlideMark } from '@/components/house/motion';
 import { settingsMenu } from './settings-menu.ts';
 
-const icons: Record<string, LucideIcon> = { profile: CircleUserRound, appearance: Palette, company: Building, people: Users, organizations: Building2, groups: UsersRound, replies: MessageSquareText, sla: Timer, 'service-check': ListChecks, departing: UserMinus, archive: Archive, activity: History };
+const icons: Record<string, LucideIcon> = { profile: CircleUserRound, appearance: SunMoon, company: Building2, people: Users, organizations: Building, groups: UsersRound, replies: MessageSquareText, sla: Timer, 'service-check': ListChecks, departing: UserMinus, archive: Archive, activity: History };
 
 /** The Settings title and menu. It stays in place while the parts beside it change. */
 export function SettingsFrame({ role, target, children }: { role: string; target?: string; children: ReactNode }) {
@@ -26,10 +26,11 @@ export function SettingsFrame({ role, target, children }: { role: string; target
   return <>
     <div data-page-heading=""><div><h1>Settings</h1><p>{role === 'customer' ? 'Your account and how the app looks.' : 'Your account, and how this workspace runs.'}</p></div></div>
     <div className="flex flex-col gap-6 md:flex-row md:gap-8">
-      <nav ref={menu} aria-label="Settings" data-stick="" data-settings-menu="" className="shrink-0 md:w-48">
-        <div data-slide-track="" className="relative flex gap-1 max-md:w-max max-md:px-4 md:flex-col">
+      {/* 200 px for the entries, and 3 px on each side for the focus ring. */}
+      <nav ref={menu} aria-label="Settings" data-stick="" data-settings-menu="" className="shrink-0 md:w-[206px]">
+        <div data-slide-track="" className="relative flex gap-1 max-md:w-max max-md:px-4 md:flex-col md:gap-0.5">
           <SlideMark className="rounded-lg bg-[var(--nav-active)]" />
-          {settingsMenu(role).map((group, index) => <div key={group.caption} role="group" aria-label={group.caption} className={`flex gap-1 md:flex-col ${index ? 'md:mt-4' : ''}`}>
+          {settingsMenu(role).map((group, index) => <div key={group.caption} role="group" aria-label={group.caption} className={`flex gap-1 md:flex-col md:gap-0.5 ${index ? 'md:mt-4' : ''}`}>
             <p aria-hidden="true" className="px-3 pb-1 text-xs font-medium text-muted-foreground max-md:hidden">{group.caption}</p>
             {group.items.map(item => {
               const Icon = icons[item.href.split('/')[2]];
