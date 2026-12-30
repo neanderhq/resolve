@@ -82,13 +82,24 @@ async function capture(page, directory, name, passwords) {
     'Gallery contains an email outside the fictional fixture domain');
   assert.equal(await page.locator('input[type=password]').evaluateAll(fields =>
     fields.filter(field => field.value).length), 0, 'Gallery contains a filled password field');
+  // The highlight of the open tab is placed after the page starts. Draw the finished page once in full,
+  // so that rounded corners never mix an earlier drawing with a later one.
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-slide-track]')].every(track => 'slideReady' in track.dataset));
+  await page.evaluate(async () => {
+    const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const root = document.documentElement;
+    root.style.visibility = 'hidden';
+    await frame();
+    root.style.visibility = '';
+    await frame();
+  });
   await page.screenshot({ path: join(directory, name), animations: 'disabled', caret: 'hide', fullPage: true });
 }
 
 async function renderGallery(origin, directory) {
   const passwords = Object.fromEntries(people.map(person => [person.passwordEnv, randomBytes(24).toString('hex')]));
   const admin = people.find(person => person.role === 'admin');
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--disable-partial-raster'] });
   try {
     const context = await browser.newContext({
       viewport, deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'UTC',
