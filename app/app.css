@@ -64,10 +64,26 @@ article.message:target { box-shadow: inset 2px 0 var(--primary); }
 }
 
 /* On a phone the settings menu is one line that scrolls sideways, to the edge of the screen. */
-@media (max-width: 767px) {
-  nav[data-settings-menu] { align-self: stretch; margin-inline: -16px; overflow-x: auto; scrollbar-width: none; }
+@media (max-width: 1100px) {
+  nav[data-settings-menu] { position: static; align-self: stretch; max-height: none; margin: 0 -24px; padding: 3px 0; overflow-x: auto; scrollbar-width: none; }
   nav[data-settings-menu]::-webkit-scrollbar { display: none; }
 }
+@media (max-width: 767px) { nav[data-settings-menu] { margin-inline: -16px; } }
+
+/* A picture that is changed by pressing it. Its layer takes the picture's own shape. */
+[data-picture-button] { position: relative; display: grid; flex: none; padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; cursor: pointer; }
+[data-picture-button]:focus-visible { outline: 2px solid var(--focus-soft, rgb(37 99 235 / 45%)); outline-offset: 2px; }
+[data-picture-button][aria-disabled="true"] { cursor: default; }
+[data-picture-layer] { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: rgb(0 0 0 / 60%); color: #fff; opacity: 0; }
+[data-picture-layer] > svg { width: 16px; height: 16px; }
+[data-picture-button]:is(:focus-visible, [data-state="open"], [aria-busy="true"]) > [data-picture-layer] { opacity: 1; }
+[data-picture-badge] { position: absolute; right: -4px; bottom: -4px; display: none; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--foreground); color: var(--background); box-shadow: 0 0 0 2px var(--card, var(--background)); }
+[data-picture-badge] > svg { width: 12px; height: 12px; }
+@media (hover: hover) { [data-picture-button]:hover > [data-picture-layer] { opacity: 1; } }
+@media (hover: none) { [data-picture-badge] { display: grid; } }
+/* On a phone the picture stays at the right and its buttons get a line of their own. */
+@media (max-width: 767px) { [data-setting-value]:has([data-picture-button]) { display: contents; } }
+@media (prefers-reduced-motion: no-preference) { [data-picture-layer] { transition: opacity 160ms ease-out; } }
 
 /* Our own tick box, the same in every browser. */
 input[type="checkbox"] { appearance: none; display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; margin: 0; border: 1px solid var(--field-focus); border-radius: 4px; background: var(--card); cursor: pointer; }
