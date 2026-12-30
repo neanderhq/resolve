@@ -70,6 +70,7 @@ async function installFixtureClock(url) {
 
 async function capture(page, directory, name, passwords) {
   await page.evaluate(() => document.fonts.ready);
+  await page.waitForFunction(() => [...document.images].every(image => image.complete && image.naturalWidth));
   // Account screens use the system font. Every page inside the app uses the bundled one.
   assert.ok(name === setupFile || await page.locator('body').evaluate(body =>
     getComputedStyle(body).fontFamily.includes('Inter') &&
@@ -136,6 +137,9 @@ async function renderGallery(origin, directory) {
     await screenshot(templateInbox.file);
     for (const view of templateViews) {
       await openTemplateView(page, origin, view);
+      if (view.file === 'conversation.png') {
+        await page.locator('button:enabled', { hasText: 'Send public reply' }).waitFor();
+      }
       if (view.file === 'reports.png') {
         const snapshot = page.locator('[data-page-heading] time');
         assert.equal(await snapshot.getAttribute('datetime'), fixedTime, 'The report uses the fixture database clock');
