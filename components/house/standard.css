@@ -105,7 +105,7 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
   transition: background 200ms var(--side-ease), color 200ms var(--side-ease), gap var(--side-time) var(--side-ease);
 }
 [data-app-sidebar] [data-ui="destination"] > svg:first-of-type { width: 18px; height: 18px; flex: none; color: inherit; stroke-width: 1.65; }
-[data-app-sidebar] [data-ui="destination"]:hover { background: var(--secondary); color: var(--foreground); }
+[data-app-sidebar] [data-ui="destination"]:is(:hover, [aria-expanded="true"]) { background: var(--secondary); color: var(--foreground); }
 [data-app-sidebar] [data-ui="destination"][aria-current="page"] { background: var(--nav-active); color: var(--foreground); font-weight: 500;
   /* The grey hover ends at once, or it would flash over the blue. */
   transition: color 200ms var(--side-ease), gap var(--side-time) var(--side-ease);
@@ -119,7 +119,7 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 /* The search is a button over the whole app, so it looks like one, with the edges and the rhythm of the destinations below it. */
 [data-side-search] {
   box-sizing: border-box; display: flex; align-items: center; gap: 10px; flex: none; width: 100%; height: 36px;
-  margin: 0 0 16px; padding: 7px 11px; overflow: hidden; border: 1px solid var(--button-edge); border-radius: 8px; background: var(--button); color: var(--foreground); box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+  margin: 0 0 16px; padding: 7px 11px; overflow: hidden; border: 1px solid var(--button-edge); border-radius: 8px; background: var(--button); color: var(--foreground); box-shadow: 0 1px 3px rgb(0 0 0 / 3%), 0 4px 12px rgb(0 0 0 / 4%);
   font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 500; text-align: start; cursor: pointer; transition: gap var(--side-time) var(--side-ease);
 }
 [data-side-search]:hover { background: var(--button-hover); }

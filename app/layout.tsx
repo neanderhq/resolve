@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import project from '../project.json';
 import { themeScript } from '@/components/house/theme';
 import { transaction } from '../lib/db.ts';
-import { authorized } from '../lib/resolve.ts';
+import { authorized, unreadNotifications } from '../lib/resolve.ts';
 import { logoAddress, soleCompany } from '../lib/company.ts';
 import { AppFrame } from './app-frame';
 import { CompanyProvider } from './company-brand';
@@ -25,8 +25,8 @@ export const metadata = {
 async function signedIn() {
   const session = await sessionToken();
   if (!session) return null;
-  return transaction(client => authorized(client, session)).then(
-    ({ id, name, email, role, business_name, slug, logo }) => ({ id, name, email, role, business: business_name, slug, logo: logoAddress(logo) }),
+  return transaction(async client => { const user = await authorized(client, session); return { ...user, unread: await unreadNotifications(client, user) }; }).then(
+    ({ id, name, email, role, business_name, slug, logo, unread }) => ({ id, name, email, role, business: business_name, slug, logo: logoAddress(logo), unread }),
     () => null,
   );
 }

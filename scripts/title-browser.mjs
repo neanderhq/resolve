@@ -29,7 +29,7 @@ export async function browserTitles({ browser, fixture, origin }) {
   const { number } = (await database().query('SELECT number FROM tickets WHERE id=$1', [ticket.split('/').pop()])).rows[0], ticketTitle = tabTitle(`#${number} ${secret}`);
   // In a group, so staff of other groups cannot open it.
   await database().query('UPDATE tickets SET group_id=$2 WHERE id=$1', [ticket.split('/').pop(), fixture.groups.cedar]);
-  for (const [path, word] of [['/', 'Tickets'], ['/tickets/new', 'New ticket'], ['/notifications', 'Mentions'], ['/intake', 'Email triage'], ['/manage/knowledge', 'Knowledge base'], ['/reports', 'Reports'], ['/settings', 'Profile'],
+  for (const [path, word] of [['/', 'Tickets'], ['/tickets/new', 'New ticket'], ['/intake', 'Email triage'], ['/manage/knowledge', 'Knowledge base'], ['/reports', 'Reports'], ['/settings', 'Profile'],
     ...settingsMenu('admin').flatMap(group => group.items.map(item => [item.href, item.label]))]) await visit(admin, path, tabTitle(word));
   await visit(admin, ticket, ticketTitle); await visit(customer, ticket, ticketTitle);
 

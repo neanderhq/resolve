@@ -246,8 +246,47 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await login(manager, 'manager');
     await manager.goto(origin + source);
     await manager.getByRole('status').filter({ hasText: 'Also viewing: Avery Admin' }).waitFor();
+    // The old address opens the start page with the drawer. A press marks it as read and opens the note.
     await manager.goto(origin + '/notifications');
-    assert.equal(await manager.getByRole('link', { name: marker + ' secondary', exact: true }).count(), 1);
+    assert.equal(manager.url(), origin + '/?open=notifications');
+    const notifications = manager.getByRole('dialog', { name: 'Notifications', exact: true }), mention = notifications.getByRole('link').filter({ hasText: marker + ' secondary' });
+    await mention.waitFor();
+    assert.equal(await mention.count(), 1);
+    await mention.click();
+    await manager.waitForURL(origin + source + '#message-' + messages[0].id);
+    await notifications.waitFor({ state: 'detached' });
+    await manager.locator('#message-' + messages[0].id).getByText(privateText, { exact: true }).waitFor();
+    for (let i = 0; i < 40 && !(await database().query('SELECT read_at FROM staff_notifications WHERE message_id=$1', [messages[0].id])).rows[0].read_at; i++) await manager.waitForTimeout(100);
+    assert.ok((await database().query('SELECT read_at FROM staff_notifications WHERE message_id=$1', [messages[0].id])).rows[0].read_at);
+    // Pressed while a slow page loads, they open at once and the page still arrives behind them.
+    const slowly = url => url.pathname === '/reports' && url.searchParams.has('_rsc');
+    await manager.route(slowly, async route => { await new Promise(done => setTimeout(done, 1500)); await route.continue(); });
+    const side = manager.locator('[data-app-sidebar]');
+    await side.getByRole('link', { name: 'Reports', exact: true }).click();
+    await manager.locator('[data-page-loader]').waitFor({ state: 'attached' });
+    await side.getByRole('link', { name: /^Notifications/ }).click();
+    await mention.waitFor();
+    await manager.waitForURL(origin + '/reports?open=notifications');
+    await manager.locator('[data-page-loader]').waitFor({ state: 'detached' });
+    await manager.keyboard.press('Escape');
+    await notifications.waitFor({ state: 'detached' });
+    assert.equal(manager.url(), origin + '/reports');
+    await manager.unroute(slowly);
+    // The page beside them stays usable. A press on a link closes them and opens its page, and Back needs one step.
+    const entry = side.getByRole('link', { name: /^Notifications/ });
+    await entry.click();
+    await notifications.waitFor();
+    assert.equal(await entry.getAttribute('aria-expanded'), 'true');
+    await side.getByRole('link', { name: 'Knowledge base', exact: true }).click();
+    await manager.waitForURL(origin + '/manage/knowledge');
+    await notifications.waitFor({ state: 'detached' });
+    await manager.goBack();
+    await manager.waitForURL(origin + '/reports');
+    await entry.click();
+    await notifications.waitFor();
+    await entry.click();
+    await notifications.waitFor({ state: 'detached' });
+    await manager.waitForURL(origin + '/reports');
     await page.reload();
     await page.getByText('Merge duplicate conversation', { exact: true }).click();
     await choose(page.getByRole('combobox', { name: 'Primary conversation', exact: true }), primary.split('/').pop());
@@ -294,6 +333,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.ok(!html.includes(privateText)); assert.ok(!html.includes(file.id)); assert.ok(!html.includes('Notify staff privately')); assert.ok(!html.includes('Personal canned'));
     assert.equal((await customer.request.get(origin + '/api/files/' + file.id)).status(), 404);
     assert.equal((await customer.request.get(origin + '/notifications')).status(), 404);
+    assert.equal((await customer.request.get(origin + '/api/notifications')).status(), 403);
 
     const unbound = await browser.newContext();
     try {

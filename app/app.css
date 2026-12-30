@@ -44,11 +44,15 @@ article.message:target { box-shadow: inset 2px 0 var(--primary); }
   tr[data-row] { transition: background 120ms ease-out; }
 }
 
-/* The next page is on its way. A page that is already here changes nothing; otherwise its title and skeleton take the old page's place at once. */
+/* The next page is on its way. A page that is already here changes nothing; otherwise the logo takes the old page's place after a short wait. */
 [data-page-stack] { display: grid; grid-template-columns: minmax(0, 1fr); }
 [data-page-stack] > * { grid-area: 1 / 1; min-width: 0; }
-[data-leaving="true"] > :first-child { animation: app-leave 1ms linear 60ms both; }
-[data-page-stack] > [data-page-loader] { animation: app-arrive 120ms ease-out 60ms both; }
+[data-leaving="true"] > :first-child { animation: app-leave 1ms linear 140ms both; }
+[data-page-stack] > [data-page-loader] { animation: app-arrive 160ms ease-out 140ms both; }
+/* In the middle of what is on screen, also when the old page was scrolled down. */
+[data-page-loader="whole"] { position: sticky; top: 80px; display: grid; align-self: start; place-items: center; height: calc(100dvh - 128px); }
+:root { --heart-color: var(--product-mark); }
+.dark { --heart-color: #a3a3a3; }
 @keyframes app-leave { from { visibility: visible; } to { visibility: hidden; } }
 @keyframes app-arrive { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
 
@@ -142,3 +146,19 @@ body:has([data-bulk-bar][data-open="true"]) [data-toast-place] { bottom: calc(88
   [data-side-panel][data-above="true"]::before, [data-side-panel][data-below="true"]::after { opacity: 1; }
 }
 @media (prefers-reduced-motion: no-preference) { [data-side-panel]::before, [data-side-panel]::after { transition: opacity 160ms ease-out; } }
+
+/* A window beside the side panel, next to the entry that opened it. The page stays bright and usable, so its edge has to carry it. */
+[data-side-window] { position: fixed; z-index: 45; inset-block: 12px; left: calc(var(--side-width) + 8px); display: flex; flex-direction: column; width: 380px; overflow: hidden; border: 1px solid var(--edge); border-radius: 12px; box-shadow: 0 1px 3px rgb(0 0 0 / 6%), 0 12px 32px rgb(0 0 0 / 12%); }
+.dark [data-side-window] { border-color: color-mix(in srgb, var(--foreground) 22%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-app-shell][data-ready="true"] > [data-side-window] { transition: left var(--side-time) var(--side-ease); }
+  [data-side-window] { animation: app-beside-in 180ms var(--motion-out); }
+  [data-side-window][data-state="closed"] { animation: app-beside-out 120ms ease-in forwards; }
+}
+@keyframes app-beside-in { from { opacity: 0; transform: translateX(-8px); } }
+@keyframes app-beside-out { to { opacity: 0; transform: translateX(-8px); } }
+
+/* Like a page, a drawer shows its loader only when it takes longer than a moment. */
+[data-drawer-loader] { animation: app-arrive 160ms ease-out 140ms both; }
+/* One logo at a time: a drawer that is still loading hides the one of the page behind it. */
+body:has([role="dialog"] [data-heart]) [data-heart]:not([role="dialog"] *) { visibility: hidden; }

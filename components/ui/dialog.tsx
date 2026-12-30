@@ -18,7 +18,12 @@ const watchAddress = (listener: () => void) => {
   window.addEventListener("popstate", listener); window.addEventListener(moved, listener)
   return () => { window.removeEventListener("popstate", listener); window.removeEventListener(moved, listener) }
 }
-const go = (how: "pushState" | "replaceState", url: URL) => { window.history[how](null, "", url); window.dispatchEvent(new Event(moved)) }
+// A press beside an open side window closes it and still does its own thing. Until that press is over, the window's
+// step in the history is spare: what the press opens takes it, and Back never needs an extra press.
+let spare = false
+/** Whether the next page may take the step of a side window that this press closed. */
+export function takeSpare() { const had = spare; spare = false; return had }
+const go = (how: "pushState" | "replaceState", url: URL) => { window.history[takeSpare() ? "replaceState" : how](null, "", url); window.dispatchEvent(new Event(moved)) }
 
 // A window that something else on the page opened. Closing it goes back, like after its own button.
 let openedHere: string | null = null
@@ -26,6 +31,51 @@ let openedHere: string | null = null
 export function openWindow(at: string) {
   const url = new URL(window.location.href); url.searchParams.set("open", at)
   openedHere = at; go("pushState", url)
+}
+
+/** A window without a button of its own, opened by `openWindow(at)` or by its address. */
+export function useAddressedWindow(at: string) {
+  const search = useSearchParams(), wanted = useSyncExternalStore(watchAddress, () => new URLSearchParams(window.location.search).get("open"), () => search.get("open"))
+  const open = wanted === at
+  // The page behind a side window can scroll. Closing with Back leaves it where it is now.
+  useEffect(() => {
+    if (!open) return
+    const path = window.location.pathname
+    let top = window.scrollY
+    const note = () => { top = window.scrollY }
+    window.addEventListener("scroll", note, { passive: true })
+    // Going back, the browser moves the page to where it was when the window opened.
+    return () => {
+      window.removeEventListener("scroll", note)
+      const last = top
+      if (window.location.pathname === path) requestAnimationFrame(() => window.scrollTo({ top: last, behavior: "instant" }))
+    }
+  }, [open])
+  return {
+    open,
+    /** For a click beside a window that leaves the page usable. */
+    leave() {
+      const url = new URL(window.location.href)
+      if (url.searchParams.get("open") !== at) return
+      const own = openedHere === at
+      openedHere = null; url.searchParams.delete("open"); go("replaceState", url); spare = own
+      if (!own) return
+      const here = window.location.href
+      setTimeout(() => { if (takeSpare() && window.location.href === here) window.history.back() }, 120)
+    },
+    close() {
+      const url = new URL(window.location.href)
+      if (url.searchParams.get("open") !== at) return
+      if (openedHere === at) { openedHere = null; return window.history.back() }
+      url.searchParams.delete("open"); go("replaceState", url)
+    },
+    /** Before another page opens: whether that page may take this window's own step in the history. Otherwise the address just loses the window. */
+    replaceable() {
+      if (openedHere === at) { openedHere = null; return true }
+      const url = new URL(window.location.href); url.searchParams.delete("open"); go("replaceState", url)
+      return false
+    },
+  }
 }
 
 /** A button and the window it opens. `drawer` floats at the right, for creating and for short records.
