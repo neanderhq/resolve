@@ -149,3 +149,5 @@ body:has([data-bulk-bar][data-open="true"]) [data-toast-place] { bottom: calc(88
 
 /* Like a page, a drawer shows its loader only when it takes longer than a moment. */
 [data-drawer-loader] { animation: app-arrive 160ms ease-out 140ms both; }
+/* One logo at a time: a drawer that is still loading hides the one of the page behind it. */
+body:has([role="dialog"] [data-heart]) [data-heart]:not([role="dialog"] *) { visibility: hidden; }

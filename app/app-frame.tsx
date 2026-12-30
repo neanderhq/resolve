@@ -93,15 +93,19 @@ export function AppFrame({ user, children }: { user: FrameUser | null; children:
   // The server's number counts until the drawer knows better.
   const [unread, setUnread] = useState(user?.unread ?? 0), [counted, setCounted] = useState(user);
   if (counted !== user) { setCounted(user); setUnread(user?.unread ?? 0); }
+  // Notifications asked for while a page is still coming. Their address waits, since a new address now would stop that page.
+  const [early, setEarly] = useState(false);
   const near = useHeldPages(path);
   if (shown !== path) { setShown(path); setTarget(null); }
 
   useEffect(() => {
     // Back or Forward while a page was loading: what is shown now is what they asked for.
-    const back = () => setTarget(null);
+    const back = () => { setTarget(null); setEarly(false); };
     window.addEventListener('popstate', back);
     return () => window.removeEventListener('popstate', back);
   }, []);
+
+  useEffect(() => { if (early && !target) openWindow('notifications'); }, [early, target]);
 
   const slug = path.startsWith('/help/') ? path.split('/')[2] : undefined;
   if (!user || ['/login', '/setup', '/accept', '/reset', '/recover', '/help'].includes(path) || (slug && slug !== user.slug)) return children;
@@ -136,13 +140,13 @@ export function AppFrame({ user, children }: { user: FrameUser | null; children:
     : [{ label: groups[0].caption }, { label: shownPage.label, href: shownPage.href }, ...(shownPage.href === here || going ? [] : [{ label: page.label ?? (path === '/tickets/new' ? 'New ticket' : path.startsWith('/tickets/') ? 'Ticket' : 'Article') }])];
   return <div className="contents" onPointerOver={near} onFocus={near}><AppShell link={Link} brand={{ name: productName, href: '/', mark: <ProductIcon /> }} workspace={{ name: user.business, logo: user.logo }} groups={groups} manage={manage}
     account={{ id: user.id, name: user.name, role: roleLabel(user.role), email: user.email, signOut, signingOut }}
-    current={shownPage?.href ?? ''} crumbs={crumbs} onNavigate={(event, href) => { if (href !== notifications) return go(href); event.preventDefault(); openWindow('notifications'); }}>
+    current={shownPage?.href ?? ''} crumbs={crumbs} onNavigate={(event, href) => { if (href !== notifications) return go(href); event.preventDefault(); if (target) setEarly(true); else openWindow('notifications'); }}>
     <div data-page-stack="" data-leaving={Boolean(target)}>
       <div onClick={followed}><PageEnter page={inSettings(path) ? '/settings' : path}>{children}</PageEnter></div>
       {target && <Loading path={target} role={user.role} />}
     </div>
     {error && <div role="alert" data-content-enter="" className="fixed right-4 bottom-4 z-50 flex max-w-sm items-start gap-2 rounded-xl border border-edge bg-popover p-3 ps-4 shadow-lg"><p className="py-2">{error}</p><Button type="button" variant="ghost" size="icon" aria-label="Dismiss" onClick={() => setError('')}><X aria-hidden="true" /></Button></div>}
-    {user.role !== 'customer' && <NotificationsDrawer onUnread={setUnread} onGo={go} />}
+    {user.role !== 'customer' && <NotificationsDrawer early={early} onEarlyEnd={() => setEarly(false)} onUnread={setUnread} onGo={go} />}
     <Toast />
   </AppShell></div>;
 }

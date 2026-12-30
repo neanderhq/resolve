@@ -21,9 +21,10 @@ async function ask<T>(address: string, input?: Record<string, string>): Promise<
   return reply;
 }
 
-/** Notifications over the page somebody is on. `onUnread` keeps the number in the side panel right, `onGo` tells the frame which page comes next. */
-export function NotificationsDrawer({ onUnread, onGo }: { onUnread: (count: number) => void; onGo: (href: string) => void }) {
-  const router = useRouter(), { open, close, replaceable } = useAddressedWindow('notifications');
+/** Notifications over the page somebody is on. `onUnread` keeps the number in the side panel right, `onGo` tells the frame which page comes next.
+ *  `early` opens it without its address, while the page behind it is still coming. */
+export function NotificationsDrawer({ early, onEarlyEnd, onUnread, onGo }: { early: boolean; onEarlyEnd: () => void; onUnread: (count: number) => void; onGo: (href: string) => void }) {
+  const router = useRouter(), { open: addressed, close, replaceable } = useAddressedWindow('notifications'), open = addressed || early;
   const [items, setItems] = useState<Item[]>(), [error, setError] = useState(''), [onlyUnread, setOnlyUnread] = useState(false), [marking, setMarking] = useState(false);
   const leaving = useRef(false);
   const show = useCallback((next: Item[]) => { setItems(next); onUnread(next.filter(item => !item.read_at).length); }, [onUnread]);
@@ -41,7 +42,7 @@ export function NotificationsDrawer({ onUnread, onGo }: { onUnread: (count: numb
     event.preventDefault();
     leaving.current = true;
     const href = `/tickets/${item.ticket_id}#message-${item.message_id}`;
-    onGo(href); forgetPages();
+    onEarlyEnd(); onGo(href); forgetPages();
     // The ticket takes the drawer's place in the history, so Back returns to the page before.
     if (replaceable()) router.replace(href); else router.push(href);
   }
@@ -53,7 +54,7 @@ export function NotificationsDrawer({ onUnread, onGo }: { onUnread: (count: numb
     setMarking(false);
   }
 
-  return <Dialog.Root open={open} onOpenChange={next => { if (!next) close(); }}>
+  return <Dialog.Root open={open} onOpenChange={next => { if (!next) { onEarlyEnd(); close(); } }}>
     <Dialog.Portal>
       <Dialog.Overlay data-motion="overlay" className="fixed inset-0 z-50 bg-black/50" />
       <Dialog.Content data-slot="dialog-content" data-drawer="" data-motion="drawer" aria-describedby={undefined} className="fixed z-50 bg-popover text-popover-foreground shadow-xl outline-none sm:max-w-[400px]!"

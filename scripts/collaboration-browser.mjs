@@ -258,6 +258,20 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await manager.locator('#message-' + messages[0].id).getByText(privateText, { exact: true }).waitFor();
     for (let i = 0; i < 40 && !(await database().query('SELECT read_at FROM staff_notifications WHERE message_id=$1', [messages[0].id])).rows[0].read_at; i++) await manager.waitForTimeout(100);
     assert.ok((await database().query('SELECT read_at FROM staff_notifications WHERE message_id=$1', [messages[0].id])).rows[0].read_at);
+    // Pressed while a slow page loads, they open at once and the page still arrives behind them.
+    const slowly = url => url.pathname === '/reports' && url.searchParams.has('_rsc');
+    await manager.route(slowly, async route => { await new Promise(done => setTimeout(done, 1500)); await route.continue(); });
+    const side = manager.locator('[data-app-sidebar]');
+    await side.getByRole('link', { name: 'Reports', exact: true }).click();
+    await manager.locator('[data-page-loader]').waitFor({ state: 'attached' });
+    await side.getByRole('link', { name: /^Notifications/ }).click();
+    await mention.waitFor();
+    await manager.waitForURL(origin + '/reports?open=notifications');
+    await manager.locator('[data-page-loader]').waitFor({ state: 'detached' });
+    await manager.keyboard.press('Escape');
+    await notifications.waitFor({ state: 'detached' });
+    assert.equal(manager.url(), origin + '/reports');
+    await manager.unroute(slowly);
     await page.reload();
     await page.getByText('Merge duplicate conversation', { exact: true }).click();
     await choose(page.getByRole('combobox', { name: 'Primary conversation', exact: true }), primary.split('/').pop());
