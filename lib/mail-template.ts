@@ -36,10 +36,10 @@ function layout(company: Brand, preview: string, title: string, content: string)
     '</td></tr></table></td></tr></table></body></html>';
 }
 
-export function passwordResetMail(company: Brand, workspace: string, resetUrl: string) {
+export function passwordResetMail(company: Brand, resetUrl: string) {
   const subject = company.name + ': Reset your password';
-  const explanation = 'A password reset was requested for your account in the help desk of ' + company.name + ' (workspace ' + workspace +
-    '). This link expires in 30 minutes and can be used once.';
+  const explanation = 'A password reset was requested for your account in the help desk of ' + company.name +
+    '. This link expires in 30 minutes and can be used once.';
   const footer = 'If you did not request this, ignore this email.';
   return {
     subject,
@@ -51,10 +51,9 @@ export function passwordResetMail(company: Brand, workspace: string, resetUrl: s
   };
 }
 
-/** For somebody new. The workspace is named because the next sign-in asks for it. */
-export function invitationMail(company: Brand, inviter: string, workspace: string, url: string, days: number) {
+export function invitationMail(company: Brand, inviter: string, url: string, days: number) {
   const line = inviter + ' invited you to the help desk of ' + company.name + '. Choose a password to join.';
-  const later = 'Next time, sign in with this email address and the workspace ' + workspace + '.';
+  const later = 'Next time, sign in with this email address and your password.';
   const footer = 'The button works once, within ' + days + ' days. If you did not expect this, ignore this email.';
   return {
     subject: company.name + ': You are invited to the help desk',

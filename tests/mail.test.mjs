@@ -57,12 +57,11 @@ test('new Resolve email payloads retain plain text and include escaped HTML with
     const resetUrl = 'https://resolve.example.invalid/reset#token=fictional';
     const conversation = 'https://resolve.example.invalid/tickets/fictional';
     const attachment = 'https://resolve.example.invalid/api/files/fictional';
-    const workspace = 'w'.repeat(63), company = { name: 'Cedar & Co', logo: null };
+    const company = { name: 'Cedar & Co', logo: null };
     const reply = 'Hi Avery,\n\nCafé & Tokyo <review>.\n\n  Jordan';
-    const reset = passwordResetMail(company, workspace, resetUrl);
+    const reset = passwordResetMail(company, resetUrl);
     const ticket = ticketReplyMail(company, 'R&D <review>', reply, conversation, [{ name: 'Notes.txt', url: attachment }]);
-    assert.equal(reset.text, 'A password reset was requested for your account in the help desk of Cedar & Co (workspace ' + workspace +
-      '). This link expires in 30 minutes and can be used once.\n\n' + resetUrl + '\n\nIf you did not request this, ignore this email.');
+    assert.equal(reset.text, 'A password reset was requested for your account in the help desk of Cedar & Co. This link expires in 30 minutes and can be used once.\n\n' + resetUrl + '\n\nIf you did not request this, ignore this email.');
     assert.equal(ticket.text, reply + '\n\nFiles and conversation (sign in required): ' + conversation + '\nNotes.txt: ' + attachment);
     assert.ok(ticket.html.includes('Café &amp; Tokyo &lt;review&gt;.<br><br>  Jordan'));
     assert.ok(ticket.html.includes('R&amp;D &lt;review&gt;'));

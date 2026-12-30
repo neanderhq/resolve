@@ -40,13 +40,23 @@ export async function startSession(client: PoolClient, tenant: string, user: str
 }
 export const staff = (user: Actor) => { if (user.role === 'customer') throw new AppError('Staff access required.', 403); };
 export const admin = (user: Actor) => { if (user.role !== 'admin') throw new AppError('Administrator access required.', 403); };
+/** The app is made for one company, so nobody has to name it. */
+const companies = async () => (await database().query<{ slug: string }>('SELECT slug FROM businesses ORDER BY slug LIMIT 2')).rows.map(row => row.slug);
+export const asksWorkspace = async () => Boolean(process.env.DATABASE_URL) && (await companies()).length > 1;
+/** Which company somebody means. With one, that one, whatever an old form still sends. With several they must say it: the server never guesses. */
+async function company(input: Record<string, unknown>) {
+  const all = await companies();
+  if (all.length > 1 && !input.workspace) throw new AppError('This app holds more than one company. Enter your business workspace too.');
+  return { slug: all.length > 1 ? workspace(input.workspace) : all[0] ?? '', several: all.length > 1 };
+}
 export async function signIn(input: Record<string, unknown>) {
-  const slug = workspace(input.workspace), address = email(input.email);
+  const address = email(input.email);
   if (typeof input.password !== 'string' || input.password.length < 1 || input.password.length > 128) throw new AppError('Enter your password (up to 128 characters).');
   const secret = input.password;
   await rateLimit('login:global', 500);
+  const { slug, several } = await company(input);
   await rateLimit(`login:${slug}:${address}`, 10);
-  const refused = () => new AppError('Workspace, email or password is incorrect.', 401);
+  const refused = () => new AppError(`The ${several ? 'workspace, email' : 'email'} or password is not right.`, 401);
   // The check can wait for its turn, so it holds no database connection. The account is read again before the session starts.
   const known = (await database().query('SELECT u.id,u.password_hash FROM users u JOIN businesses b ON b.id=u.tenant_id WHERE b.slug=$1 AND u.email=$2', [slug, address])).rows[0];
   if (!await verifyPassword(secret, known?.password_hash ?? null) || !known) throw refused();
@@ -105,8 +115,9 @@ export function mailConfigured() {
   return Boolean(process.env.APP_ORIGIN && (managedMailAvailable() || historicalFixture));
 }
 export async function requestRecovery(input: Record<string, unknown>) {
-  const slug = workspace(input.workspace), address = email(input.email);
+  const address = email(input.email);
   await rateLimit('recovery:global', 100);
+  const { slug } = await company(input);
   await rateLimit(`recovery:${slug}:${address}`, 3);
   if (!mailConfigured()) throw new AppError('Password recovery email is unavailable. Ask your administrator to configure the mail provider.', 503);
   const secret = token();
@@ -118,7 +129,7 @@ export async function requestRecovery(input: Record<string, unknown>) {
     if (!result.rowCount) return null;
     const user = result.rows[0];
     await client.query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+interval '30 minutes')`, [hash, user.tenant_id, user.id]);
-    const body = passwordResetMail(await companyBrand(client, user.tenant_id), slug, `${process.env.APP_ORIGIN}/reset#token=${secret}`);
+    const body = passwordResetMail(await companyBrand(client, user.tenant_id), `${process.env.APP_ORIGIN}/reset#token=${secret}`);
     const subject = body.subject.replace(/[\r\n]+/g, ' ');
     if (managed) await saveManagedMail(client,key,user.tenant_id,{recovery:hash},{to:address,...body,subject});
     return { tenant_id: user.tenant_id as string, body: { ...body, subject } };
@@ -187,8 +198,10 @@ export async function changePassword(session: string | undefined, input: Record<
 }
 const bootstrapClosed = () => new AppError('Bootstrap is disabled because this database already contains a business. Existing accounts are preserved.', 409);
 
+/** The company's place in web addresses, made from its name. People never type it. */
+export const shortName = (name: string) => { const plain = name.normalize('NFKD').replace(/\p{M}/gu, '').replaceAll('ß', 'ss').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 63).replace(/^-+|-+$/g, ''); return plain.length > 1 ? plain : 'support'; };
 export async function bootstrap(input: Record<string, unknown>, confirmPublisher?: (address: string) => Promise<void>) {
-  const slug = workspace(input.workspace), name = text(input.business, 'Business name'), address = email(input.email), person = text(input.name, 'Your name');
+  const name = text(input.business, 'Business name'), slug = workspace(input.workspace || process.env.RESOLVE_INBOUND_WORKSPACE || shortName(name)), address = email(input.email), person = text(input.name, 'Your name');
   const hashed = await hashPassword(password(input.password));
   if (confirmPublisher) {
     if (!await firstSetupAvailable()) throw bootstrapClosed();

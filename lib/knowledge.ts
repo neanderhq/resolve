@@ -65,6 +65,11 @@ export async function knowledgeEditorData(session: string | undefined, id?: stri
 }
 /** Whose help centre this is. Public, like the help centre itself. */
 export const helpOwner = (slug: string) => transaction(async client => (await client.query<{ name: string }>('SELECT name FROM businesses WHERE slug=$1', [workspace(slug)])).rows[0]?.name);
+/** Where /help leads without asking: the only company's help centre, once it has shown something to everybody. Until then its name stays unsaid. */
+export const openHelp = () => transaction(async client => {
+  const all = (await client.query<{ slug: string; open: boolean }>("SELECT b.slug,EXISTS(SELECT 1 FROM help_articles a WHERE a.tenant_id=b.id AND a.status='published' AND a.visibility='public') open FROM businesses b LIMIT 2")).rows;
+  return { several: all.length > 1, slug: all.length === 1 && all[0].open ? all[0].slug : null };
+});
 export async function helpData(session: string | undefined, slug: string, options: { id?: string; query?: string; category?: string; page?: string } = {}) {
   return transaction(async client => {
     const business = (await client.query<{ id: string; name: string; slug: string; logo: string | null }>('SELECT b.id,b.name,b.slug,l.version logo FROM businesses b LEFT JOIN business_logos l ON l.tenant_id=b.id WHERE b.slug=$1', [workspace(slug)])).rows[0];

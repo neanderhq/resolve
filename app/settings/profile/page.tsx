@@ -39,7 +39,7 @@ export default async function ProfilePage() {
           <Field label="New password" htmlFor="new-password" hint="At least 12 characters."><SecretInput id="new-password" name="password" autoComplete="new-password" minLength={12} maxLength={128} required what="new password" /></Field>
         </ActionForm></Modal></SettingRow>
       <SettingRow id="role" label="Role">{roleLabel(user.role)}</SettingRow>
-      <SettingRow id="workspace" label="Workspace" help="You enter its short name when you sign in.">{user.business_name} · {user.slug}</SettingRow>
+      <SettingRow id="workspace" label="Workspace">{user.business_name}</SettingRow>
     </SettingRows>
     {user.role !== 'customer' && <section aria-labelledby="email-news" className="mt-8">
       <h3 id="email-news" className="text-base font-semibold">Emails to me</h3>

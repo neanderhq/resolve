@@ -54,7 +54,7 @@ test('a new colleague joins from the email, signed in at once, and only the newe
   const email = 'nora@example.invalid';
   await mutate(uses.admin, 'contact', { name: 'Nora Lind', email, role: 'agent', invite: 'yes' });
   assert.equal(sent.length, 1); assert.equal(sent[0].to, email);
-  assert.match(sent[0].subject, /invited/); assert.ok(sent[0].text.includes(people.users.admin.workspace));
+  assert.match(sent[0].subject, /invited/); assert.doesNotMatch(sent[0].text + sent[0].html, /workspace|synthetic-cedar/, 'Nobody has to know a workspace name');
   const nora = await person(email);
   assert.equal(nora.invite, 'sent');
   assert.equal((await person(email, 'manager'))?.invite ?? null, null, 'Only administrators see where an invitation stands');

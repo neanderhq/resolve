@@ -26,7 +26,7 @@ import project from '../project.json' with { type:'json' };
 async function verifyNativeCredentialForms(browser, origin) {
   const password = `synthetic-${randomUUID()}`;
   const journeys = [
-    { path: '/login', button: 'Sign in', fields: { workspace: 'synthetic-cedar', email: 'native-form@example.invalid', password } },
+    { path: '/login', button: 'Sign in', fields: { email: 'native-form@example.invalid', password } },
     { path: '/reset', button: 'Set new password', fields: { password } },
     { path: '/accept', button: 'Join', fields: { password } },
   ];
@@ -125,11 +125,11 @@ try {
   await setupInput.focus();
   const border=label=>setupPage.getByLabel(label,{exact:true}).evaluate(input=>getComputedStyle(input).borderColor);
   await setupPage.keyboard.press('Tab');
-  assert.ok(await setupPage.getByLabel('Workspace ID',{exact:true}).evaluate(input=>
+  assert.ok(await setupPage.getByLabel('Your name',{exact:true}).evaluate(input=>
     input === document.activeElement && input.matches(':focus-visible')));
-  assert.notEqual(await border('Workspace ID'),await border('Your name'),'The field in use has its own edge');
-  assert.equal(await setupCard.locator('label').count(),5);
-  assert.equal(await setupCard.locator('input:not([type=hidden])').count(),5);
+  assert.notEqual(await border('Your name'),await border('Email address'),'The field in use has its own edge');
+  assert.equal(await setupCard.locator('label').count(),4);
+  assert.equal(await setupCard.locator('input:not([type=hidden])').count(),4);
   await setupPage.evaluate(()=>document.fonts.ready);
   assert.ok(await setupCard.evaluate(card=>{const family=getComputedStyle(card).fontFamily;return family.includes('system-ui');}));
   assert.ok(await setupPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

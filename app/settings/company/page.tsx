@@ -17,7 +17,7 @@ export default async function CompanyPage() {
     <SettingRows>
       <SavingText operation="company-name" name="name" label="Company name" help="Shown in the app, in the help centre and in every email." value={user.business_name} />
       <LogoField name={user.business_name} logo={logoAddress(user.logo)} />
-      <SettingRow id="workspace" label="Workspace" help="Everybody enters this when they sign in. It cannot be changed.">{user.slug}</SettingRow>
+      <SettingRow id="workspace" label="Help centre address" help="The last part of the address of your help centre. It cannot be changed.">{user.slug}</SettingRow>
     </SettingRows>
   </SettingsSection>;
 }

@@ -22,7 +22,7 @@ even when the page is empty. It starts again when the cursor reaches the end.
 Resolve checks business, sender authentication, recipient and ticket access
 before appending an inbound reply. A bare inbox address creates new requests
 in the only business on a single-business install. On a multi-business install,
-set the optional `RESOLVE_INBOUND_WORKSPACE` to the workspace ID for new inbox
+set the optional `RESOLVE_INBOUND_WORKSPACE` to the workspace ID (**Settings → Company → Help centre address**) for new inbox
 requests. Ticket-specific reply aliases keep their original business routing.
 
 ### Email that becomes a ticket
@@ -210,3 +210,12 @@ it reads every message once, so allow time for it on a large database. Searching
 uses the same visibility rule as the ticket list, and never shows customers that a
 private note matched. Replies for the whole team are under **Settings → Team
 replies**; administrators and managers change them.
+
+## Sign-in
+
+People sign in with their email address and password. One app holds one company, so
+the server finds it by itself and ignores a workspace that an old form or saved
+bookmark still sends. If a database ever holds more than one company, the sign-in
+and recovery pages ask for the business workspace as well, and the server refuses a
+request without it. It never guesses a company. First setup makes the help centre
+address from the business name, or takes `RESOLVE_INBOUND_WORKSPACE` when that is set.

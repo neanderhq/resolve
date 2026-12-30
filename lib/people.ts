@@ -27,7 +27,7 @@ export async function invite(client: PoolClient, user: Actor, target: string, by
   await client.query("INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at) VALUES($1,$2,$3,now()+$4*interval '1 day')", [hash, user.tenant_id, target, inviteDays]);
   await auditEvent(client, user, byEmail ? 'invite-email' : 'invite-link', target);
   if (!byEmail) return { path, job: null };
-  const job = 'invite-' + digest(secret), mail = invitationMail(await companyBrand(client, user.tenant_id), user.name, user.slug, process.env.APP_ORIGIN + path, inviteDays);
+  const job = 'invite-' + digest(secret), mail = invitationMail(await companyBrand(client, user.tenant_id), user.name, process.env.APP_ORIGIN + path, inviteDays);
   await saveManagedMail(client, job, user.tenant_id, { recovery: hash }, { to: person.email, ...mail, subject: mail.subject.replace(/[\r\n]+/g, ' ') });
   return { path: null, job };
 }

@@ -24,7 +24,6 @@ export default function SetupForm() {
     </>}>
       <input type="hidden" name="code" value={code} />
       <div data-auth-field=""><label htmlFor="setup-business">Business name</label><input id="setup-business" name="business" autoComplete="organization" maxLength={200} required /></div>
-      <div data-auth-field=""><label htmlFor="setup-workspace">Workspace ID</label><input id="setup-workspace" name="workspace" minLength={2} maxLength={63} autoCapitalize="none" spellCheck={false} required /></div>
       <div data-auth-field=""><label htmlFor="setup-name">Your name</label><input id="setup-name" name="name" autoComplete="name" maxLength={200} required /></div>
       <div data-auth-field=""><label htmlFor="setup-email">Email address</label><input id="setup-email" name="email" type="email" autoComplete="username" maxLength={254} required /></div>
       <PasswordField id="setup-password" name="password" autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="setup-password-hint"><p data-auth-hint="" id="setup-password-hint">At least 12 characters.</p></PasswordField>

@@ -22,7 +22,7 @@ export function Join() {
     return () => { active = false; };
   }, []);
   const over = ended === missing ? 'Open the link in your invitation' : 'This invitation no longer works';
-  if (ended) return <AuthFrame title={over} description={ended} footer="Need help? Ask your workspace administrator."
+  if (ended) return <AuthFrame title={over} description={ended} footer="Need help? Ask your administrator."
     options={<Link data-action="secondary" href="/login">Sign in</Link>}><TabTitle page={over} /></AuthFrame>;
   return <AuthFrame title={company ? `Join ${company}` : 'Join your team'} description="Choose a password. You are signed in right after." footer={<Link href="/login">Back to sign in</Link>}>
     {company && <TabTitle page={`Join ${company}`} />}

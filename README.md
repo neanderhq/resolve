@@ -36,11 +36,11 @@ pnpm db:seed:template
 pnpm dev
 ```
 
-Open http://127.0.0.1:3000. Sign in to **juniper-support** with admin@example.invalid (administrator), manager@example.invalid, agent@example.invalid or one of the three customer addresses (alex@example.invalid, jordan@example.invalid and bailey@example.invalid). Each account uses the password configured for that address. The .invalid addresses do not receive mail. Replace fictional accounts and rotate credentials before accepting real customer data. Rerunning initialization preserves all edited records and password hashes; it refuses an unrelated populated database.
+Open http://127.0.0.1:3000. Sign in with admin@example.invalid (administrator), manager@example.invalid, agent@example.invalid or one of the three customer addresses (alex@example.invalid, jordan@example.invalid and bailey@example.invalid). Each account uses the password configured for that address. The .invalid addresses do not receive mail. Replace fictional accounts and rotate credentials before accepting real customer data. Rerunning initialization preserves all edited records and password hashes; it refuses an unrelated populated database.
 
 Publish Neander Customer Help Desk in Neander and select **Set up Neander Customer Help Desk** on its sign-in page. Enter the email address you used to publish, then open the sign-in link to create the first administrator. In **Settings → People**, add a person. They get an invitation by email and choose their own password. You can also create a setup link on the person’s record and send it to them through a private channel. An invitation works once, for seven days, and a new one replaces it.
 
-For scripted initialization without fictional fixtures, use `pnpm db:bootstrap` with BOOTSTRAP_WORKSPACE, BOOTSTRAP_BUSINESS, BOOTSTRAP_NAME and BOOTSTRAP_EMAIL; pipe the initial password on standard input. Bootstrap refuses an existing business database. Never use test fixtures or bootstrap to overwrite existing accounts.
+For scripted initialization without fictional fixtures, use `pnpm db:bootstrap` with BOOTSTRAP_BUSINESS, BOOTSTRAP_NAME and BOOTSTRAP_EMAIL (BOOTSTRAP_WORKSPACE sets the help centre address, which otherwise comes from the business name); pipe the initial password on standard input. Bootstrap refuses an existing business database. Never use test fixtures or bootstrap to overwrite existing accounts.
 
 ## Production and migrations
 
