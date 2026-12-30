@@ -60,6 +60,8 @@ export async function workspaceCases(fixture, sessions) {
   await mutate(sessions.agent, 'classify', { ...await identity(walkUp), category: marker, product: 'Updated' });
   const before = (await data(phone)).ticket.version;
   await rejected(bulk('agent', [phone, walkUp], { tickets: stale, priority: 'low' }), 409);
+  const numbered = Number((await data(walkUp)).ticket.number);
+  await assert.rejects(bulk('agent', [phone, walkUp], { tickets: stale, priority: 'low' }), { message: `Nothing was changed. #${numbered}: Somebody changed this ticket meanwhile. Look at it, then try again.` });
   assert.equal((await data(phone)).ticket.version, before);
   assert.equal((await data(phone)).ticket.priority, 'urgent');
   const foreign = await create(sessions.otherAdmin, { requester_id: fixture.users.otherCustomer.id, group_id: fixture.groups.harbor });

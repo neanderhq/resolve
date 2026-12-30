@@ -147,7 +147,10 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
     await access.click();
     await choose(adminPage.getByRole('combobox', { name: 'Grant organization', exact: true }), fixture.orgs.atlas);
     await adminPage.getByRole('button', { name: 'Grant organization access', exact: true }).click();
-    await adminPage.locator('summary').filter({ hasText: 'Ticket access (1)' }).click();
+    const granted = adminPage.locator('details').filter({ has: adminPage.locator('summary').filter({ hasText: 'Ticket access (1)' }) });
+    await granted.waitFor();
+    // It stays open after saving. Only a closed one needs a click.
+    if (!await granted.evaluate(fold => fold.open)) await granted.locator('summary').first().click();
     await adminPage.getByRole('button', { name: 'Revoke Atlas Studio (synthetic)', exact: true }).waitFor();
     await screenshot(adminPage, 'test-results/ticket-explicit-grants.png');
     const colleaguePage = roles.colleague.page;

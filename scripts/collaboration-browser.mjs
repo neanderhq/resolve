@@ -337,12 +337,16 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       }, [[draftKey, draftRecord], [sendKey, pendingRecord], [unrelatedKey, draftRecord]]);
       await dormant.goto('about:blank');
       await database().query("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token_hash=$1", [digest(legacySession)]);
-      const [logoutResponse] = await Promise.all([
-        legacySignOut.waitForResponse(origin + '/api/actions/logout'),
-        legacySignOut.getByRole('button', { name: 'Sign out', exact: true }).click(),
-      ]);
-      assert.equal(logoutResponse.status(), 200);
-      const result = await logoutResponse.json();
+      // The page leaves right after the answer, so the answer is read before it gets there.
+      let status, result;
+      await legacySignOut.route(origin + '/api/actions/logout', async route => {
+        const answer = await route.fetch();
+        status = answer.status(); result = await answer.json();
+        await route.fulfill({ response: answer });
+      });
+      await legacySignOut.getByRole('button', { name: 'Sign out', exact: true }).click();
+      await legacySignOut.waitForURL(origin + '/login');
+      assert.equal(status, 200);
       assert.deepEqual(result.composerLogouts, []);
       assert.deepEqual(result.legacyActors, [adminId]);
       await legacySignOut.waitForURL(origin + '/login');

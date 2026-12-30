@@ -82,3 +82,32 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
 @media (forced-colors: active) { input[type="checkbox"] { appearance: auto; } }
 
 /* The selected part of a segment control, clear in both themes. */
+
+/* Actions for ticked rows float over the end of the page, centred over the content and not over the side menu: without a side of its own a fixed box keeps the place its parent gives it. */
+[data-bulk-bar] { --floor: calc(20px + env(safe-area-inset-bottom, 0px)); position: fixed; bottom: var(--floor); z-index: 40; display: flex; align-items: center; gap: 8px; min-height: 52px; max-width: calc(100vw - 32px); padding: 7px 8px 7px 18px; border: 1px solid #171717; border-radius: 14px; background: #171717; color: #fafafa; box-shadow: 0 10px 30px rgb(0 0 0 / 22%), 0 2px 6px rgb(0 0 0 / 14%); }
+[data-bulk-bar][data-open="false"] { visibility: hidden; opacity: 0; transform: translateY(calc(100% + var(--floor))); }
+[data-bulk-bar] > p { margin-inline-end: 10px; min-width: 62px; font-size: 14px; line-height: 20px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
+[data-bulk-bar] > [data-action="secondary"] { border-color: transparent; background: #ffffff; color: #171717; }
+[data-bulk-bar] > [data-variant="ghost"] { color: #d4d4d4; }
+[data-bulk-bar] > [data-action="secondary"]:focus-visible { background: #e5e5e5; }
+[data-bulk-bar] > [data-variant="ghost"]:focus-visible { background: #333333; color: #ffffff; }
+[data-bulk-bar] > button:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+@media (hover: hover) {
+  [data-bulk-bar] > [data-action="secondary"]:hover:not(:disabled) { background: #e5e5e5; }
+  [data-bulk-bar] > [data-variant="ghost"]:hover { background: #333333; color: #ffffff; }
+}
+.dark [data-bulk-bar] { border-color: #525252; background: #303030; box-shadow: 0 12px 34px rgb(0 0 0 / 60%); }
+.dark [data-bulk-bar] > [data-variant="ghost"]:is(:hover, :focus-visible) { background: #454545; }
+@media (max-width: 767px) { [data-bulk-bar] > button { min-height: 44px; min-width: 44px; } }
+/* The last row and the page buttons can always be scrolled clear of it. */
+[data-bulk-space] { height: calc(72px + env(safe-area-inset-bottom, 0px)); }
+[data-bulk-space][hidden] { display: none; }
+/* A short message stands above it. */
+[data-toast-place] { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+body:has([data-bulk-bar][data-open="true"]) [data-toast-place] { bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-bulk-bar] { transition: transform 240ms cubic-bezier(.22, 1, .36, 1), opacity 160ms ease-out, visibility 0s; }
+  [data-bulk-bar][data-open="false"] { transition: transform 200ms ease-in, opacity 160ms ease-in 40ms, visibility 0s 200ms; }
+  [data-toast-place] { transition: bottom 200ms ease-in-out 200ms; }
+  body:has([data-bulk-bar][data-open="true"]) [data-toast-place] { transition: none; }
+}

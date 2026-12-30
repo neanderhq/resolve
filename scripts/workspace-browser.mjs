@@ -69,7 +69,14 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     await page.waitForURL(savedUrl);
     await filter();
     await page.getByRole('checkbox', { name: 'Select all tickets on this page', exact: true }).check();
-    await page.getByRole('button', { name: 'Update selected tickets (2)', exact: true }).click();
+    const bar = page.getByRole('group', { name: 'Selected tickets', exact: true });
+    await bar.getByText('2 tickets', { exact: true }).waitFor();
+    await page.getByRole('columnheader', { name: '2 of 2 selected', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('columnheader', { name: '2 tickets', exact: true }).waitFor();
+    await bar.waitFor({ state: 'hidden' });
+    await page.getByRole('checkbox', { name: 'Select all tickets on this page', exact: true }).check();
+    await bar.getByRole('button', { name: 'Update', exact: true }).click();
     await choose(page.getByRole('combobox', { name: 'New priority', exact: true }), 'urgent');
     await saved(page, page.getByRole('button', { name: 'Apply to 2 tickets', exact: true }));
     const updated = (await database().query('SELECT id,priority FROM tickets WHERE tenant_id=$1 AND id=ANY($2::uuid[])', [fixture.businesses.cedar, [phone, walkUp]])).rows;

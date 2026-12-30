@@ -13,7 +13,7 @@ export const say = (text: string, more: More = {}) => set({ ...more, text, id: (
 export function Toast() {
   const now = useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => said, () => null);
   useEffect(() => { if (!now) return; const timer = setTimeout(() => set(null), now.problem ? 12000 : now.undo ? 8000 : 3000); return () => clearTimeout(timer); }, [now]);
-  return <div role="status" className="pointer-events-none fixed inset-x-0 bottom-6 z-[70] flex justify-center px-4">
+  return <div role="status" data-toast-place="" className="pointer-events-none fixed inset-x-0 z-[70] flex justify-center px-4">
     {now && <p key={now.id} data-toast="" data-content-enter="" className="flex items-center gap-2 rounded-lg border border-edge bg-popover px-3.5 py-2 text-sm font-medium text-popover-foreground shadow-lg">{now.problem ? <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-destructive" /> : <Check aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}<span className="max-w-xl [overflow-wrap:anywhere]">{now.text}</span>{now.undo && <button type="button" data-text-link="" className="pointer-events-auto relative ms-2 before:absolute before:-inset-3" onClick={() => { const { undo } = now; set(null); undo!(); }}>Undo</button>}</p>}
   </div>;
 }

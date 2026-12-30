@@ -33,7 +33,7 @@ export function ConfirmSubmit({ label, pending, title, children }: { label: stri
 }
 
 /** `layout` says where the form stands: on a page, in a window with its own footer, or on an account screen. */
-export function ActionForm({ operation, children, actions, layout = 'page', className, focusFeedback = false, follow = false, stay = false, told = false, done, onSaved }: { operation: string; children?: ReactNode; actions?: ReactNode; layout?: 'page' | 'window' | 'account'; className?: string; focusFeedback?: boolean; /** Go to the answered page even when it is this one without its filters. */ follow?: boolean; /** Stay on this page whatever the answer says. */ stay?: boolean; /** Say the answer in the corner, not in a box beside the button. */ told?: boolean; /** What the corner says once it is saved. */ done?: string; onSaved?: () => void }) {
+export function ActionForm({ operation, children, actions, layout = 'page', className, focusFeedback = false, follow = false, stay = false, told = false, done, onSaved, onRefused }: { operation: string; children?: ReactNode; actions?: ReactNode; layout?: 'page' | 'window' | 'account'; className?: string; focusFeedback?: boolean; /** Go to the answered page even when it is this one without its filters. */ follow?: boolean; /** Stay on this page whatever the answer says. */ stay?: boolean; /** Say the answer in the corner, not in a box beside the button. */ told?: boolean; /** What the corner says once it is saved. */ done?: string; onSaved?: () => void; /** The answer was no, and says why. */ onRefused?: () => void }) {
   const [pending, setPending] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
   const feedback = useRef<HTMLDivElement>(null), form = useRef<HTMLFormElement>(null), surrounding = useWindow();
   // A saved form starts again from what is stored now: new values in an edit form, empty fields in a create form.
@@ -61,7 +61,7 @@ export function ActionForm({ operation, children, actions, layout = 'page', clas
     try {
       const reply = await fetch(`/api/actions/${operation}`, { method: 'POST', body: input });
       const result = await reply.json();
-      if (!reply.ok) setError(result.error || 'Something went wrong. Please try again.');
+      if (!reply.ok) { setError(result.error || 'Something went wrong. Please try again.'); onRefused?.(); }
       else if (result.redirect) {
         // Signing in changes who the whole app is for, so only that loads it again.
         if (layout === 'account') { window.location.assign(result.redirect); return; }

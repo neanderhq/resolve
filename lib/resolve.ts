@@ -529,15 +529,33 @@ export async function mutate(session: string | undefined, operation: string, inp
       if (input.actor_id !== user.id) throw new AppError('The signed-in account changed. Reload before saving.', 409);
       const selection = bulkSelection(input.tickets);
       const field = choice(input.field, ['status', 'priority', 'assignment']);
+      // One ticket that cannot change stops them all. The answer names every ticket that stood in the way.
+      const refusals: { number: number | null; why: AppError }[] = [];
+      const attempt = async <Result>(number: () => number | null, work: () => Promise<Result>) => {
+        try { return await work(); } catch (why) { if (!(why instanceof AppError)) throw why; refusals.push({ number: number(), why }); }
+      };
+      const refuse = () => {
+        if (!refusals.length) return;
+        const reasons = [...new Set(refusals.map(item => item.why.message))];
+        throw new AppError('Nothing was changed. ' + reasons.map(reason => {
+          const named = refusals.filter(item => item.why.message === reason), numbers = named.map(item => item.number).filter(number => number !== null).sort((a, b) => a - b);
+          return (numbers.length ? numbers.map(number => `#${number}`).join(', ') + ': ' : '') + reason;
+        }).join(' '), refusals[0].why.status);
+      };
       const tickets: Ticket[] = [];
       for (const selected of selection) {
-        const ticket = await accessibleTicket(client, user, selected.id, true);
-        writableTicket(ticket);
-        expectedVersion(selected.version, ticket.version);
-        tickets.push(ticket);
+        let number: number | null = null;
+        await attempt(() => number, async () => {
+          const ticket = await accessibleTicket(client, user, selected.id, true);
+          number = Number(ticket.number);
+          writableTicket(ticket);
+          if (selected.version !== ticket.version) throw new AppError('Somebody changed this ticket meanwhile. Look at it, then try again.', 409);
+          tickets.push(ticket);
+        });
       }
+      refuse();
       const given: string[] = [];
-      for (const ticket of tickets) {
+      for (const ticket of tickets) await attempt(() => Number(ticket.number), async () => {
         if (field === 'status') await setStatus(client, user, ticket, input);
         if (field === 'priority') {
           if (user.role !== 'admin') await permittedGroup(client, user, ticket.group_id);
@@ -545,7 +563,8 @@ export async function mutate(session: string | undefined, operation: string, inp
         }
         if (field === 'assignment' && await setAssignment(client, user, ticket, { ...input, group_id: ticket.group_id, priority: ticket.priority })) given.push(ticket.id);
         await recordEvent(client, user, ticket, `bulk-${field}`);
-      }
+      });
+      refuse();
       if (given.length) await noticeAssigned(client, user.tenant_id, input.assignee_id ? uuid(input.assignee_id) : null, given, user.id);
       return '/';
     }
