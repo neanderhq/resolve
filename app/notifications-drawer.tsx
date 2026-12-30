@@ -1,12 +1,12 @@
 'use client';
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Dialog } from 'radix-ui';
 import { Bell, X } from 'lucide-react';
 import { InitialsAvatar } from '@/components/house/initials-avatar';
 import { productName } from '@/components/house/shell';
 import { Button } from '@/components/ui/button';
-import { useAddressedWindow } from '@/components/ui/dialog';
+import type { useAddressedWindow } from '@/components/ui/dialog';
 import { Empty } from '@/components/ui/display';
 import { DateLabel } from './date-label';
 import { forgetPages } from './held.ts';
@@ -21,10 +21,14 @@ async function ask<T>(address: string, input?: Record<string, string>): Promise<
   return reply;
 }
 
+// With the side panel on screen they stand beside it and the page stays usable. Without it they fill the screen.
+const wideEnough = '(min-width: 901px)';
+const watchWidth = (listener: () => void) => { const query = window.matchMedia(wideEnough); query.addEventListener('change', listener); return () => query.removeEventListener('change', listener); };
+
 /** Notifications over the page somebody is on. `onUnread` keeps the number in the side panel right, `onGo` tells the frame which page comes next.
- *  `early` opens it without its address, while the page behind it is still coming. */
-export function NotificationsDrawer({ early, onEarlyEnd, onUnread, onGo }: { early: boolean; onEarlyEnd: () => void; onUnread: (count: number) => void; onGo: (href: string) => void }) {
-  const router = useRouter(), { open: addressed, close, replaceable } = useAddressedWindow('notifications'), open = addressed || early;
+ *  `open` can come before its address, while the page behind it is still coming. */
+export function NotificationsDrawer({ panel, open, onEarlyEnd, onUnread, onGo }: { panel: ReturnType<typeof useAddressedWindow>; open: boolean; onEarlyEnd: () => void; onUnread: (count: number) => void; onGo: (href: string) => void }) {
+  const router = useRouter(), beside = useSyncExternalStore(watchWidth, () => window.matchMedia(wideEnough).matches, () => false);
   const [items, setItems] = useState<Item[]>(), [error, setError] = useState(''), [onlyUnread, setOnlyUnread] = useState(false), [marking, setMarking] = useState(false);
   const leaving = useRef(false);
   const show = useCallback((next: Item[]) => { setItems(next); onUnread(next.filter(item => !item.read_at).length); }, [onUnread]);
@@ -44,7 +48,7 @@ export function NotificationsDrawer({ early, onEarlyEnd, onUnread, onGo }: { ear
     const href = `/tickets/${item.ticket_id}#message-${item.message_id}`;
     onEarlyEnd(); onGo(href); forgetPages();
     // The ticket takes the drawer's place in the history, so Back returns to the page before.
-    if (replaceable()) router.replace(href); else router.push(href);
+    if (panel.replaceable()) router.replace(href); else router.push(href);
   }
   async function readAll() {
     setMarking(true); setError('');
@@ -54,14 +58,23 @@ export function NotificationsDrawer({ early, onEarlyEnd, onUnread, onGo }: { ear
     setMarking(false);
   }
 
-  return <Dialog.Root open={open} onOpenChange={next => { if (!next) { onEarlyEnd(); close(); } }}>
-    <Dialog.Portal>
-      <Dialog.Overlay data-motion="overlay" className="fixed inset-0 z-50 bg-black/50" />
-      <Dialog.Content data-slot="dialog-content" data-drawer="" data-motion="drawer" aria-describedby={undefined} className="fixed z-50 bg-popover text-popover-foreground shadow-xl outline-none sm:max-w-[400px]!"
+  // In the shell, so it moves along with the side panel.
+  const place = beside ? document.querySelector<HTMLElement>('[data-app-shell]') : undefined;
+  return <Dialog.Root modal={!beside} open={open} onOpenChange={next => { if (!next) { onEarlyEnd(); panel.close(); } }}>
+    <Dialog.Portal container={place}>
+      {!beside && <Dialog.Overlay data-motion="overlay" className="fixed inset-0 z-50 bg-black/50" />}
+      <Dialog.Content {...(beside ? { 'data-side-window': '' } : { 'data-slot': 'dialog-content', 'data-drawer': '', 'data-motion': 'drawer' })} aria-describedby={undefined} className={`bg-popover text-popover-foreground outline-none ${beside ? '' : 'fixed inset-0! z-50 w-screen! max-w-none! rounded-none! border-0! shadow-xl'}`}
+        // Tab goes on to the page instead of round in here.
+        onKeyDownCapture={event => { if (beside && event.key === 'Tab') event.stopPropagation(); }}
+        onEscapeKeyDown={event => { if (document.activeElement?.closest('[data-inline-text]')) event.preventDefault(); }}
+        onFocusOutside={event => { if (beside) event.preventDefault(); }}
+        // The frame closes it: a click on the page also does what it was meant for.
+        onPointerDownOutside={event => { if (beside) event.preventDefault(); }}
         onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); }}
         onCloseAutoFocus={event => {
           event.preventDefault();
-          if (leaving.current) return;
+          // Whatever they pressed or moved on to keeps the keyboard.
+          if (leaving.current || (beside && document.activeElement !== document.body)) return;
           // On a phone the side panel is closed again, so its button stands in.
           [...document.querySelectorAll<HTMLElement>('[data-app-sidebar] a[href="/notifications"], [data-ui="menu-button"]')].find(place => place.checkVisibility())?.focus();
         }}>

@@ -272,6 +272,21 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await notifications.waitFor({ state: 'detached' });
     assert.equal(manager.url(), origin + '/reports');
     await manager.unroute(slowly);
+    // The page beside them stays usable. A press on a link closes them and opens its page, and Back needs one step.
+    const entry = side.getByRole('link', { name: /^Notifications/ });
+    await entry.click();
+    await notifications.waitFor();
+    assert.equal(await entry.getAttribute('aria-expanded'), 'true');
+    await side.getByRole('link', { name: 'Knowledge base', exact: true }).click();
+    await manager.waitForURL(origin + '/manage/knowledge');
+    await notifications.waitFor({ state: 'detached' });
+    await manager.goBack();
+    await manager.waitForURL(origin + '/reports');
+    await entry.click();
+    await notifications.waitFor();
+    await entry.click();
+    await notifications.waitFor({ state: 'detached' });
+    await manager.waitForURL(origin + '/reports');
     await page.reload();
     await page.getByText('Merge duplicate conversation', { exact: true }).click();
     await choose(page.getByRole('combobox', { name: 'Primary conversation', exact: true }), primary.split('/').pop());

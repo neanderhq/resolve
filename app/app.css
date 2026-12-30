@@ -147,6 +147,17 @@ body:has([data-bulk-bar][data-open="true"]) [data-toast-place] { bottom: calc(88
 }
 @media (prefers-reduced-motion: no-preference) { [data-side-panel]::before, [data-side-panel]::after { transition: opacity 160ms ease-out; } }
 
+/* A window beside the side panel, next to the entry that opened it. The page stays bright and usable, so its edge has to carry it. */
+[data-side-window] { position: fixed; z-index: 45; inset-block: 12px; left: calc(var(--side-width) + 8px); display: flex; flex-direction: column; width: 380px; overflow: hidden; border: 1px solid var(--edge); border-radius: 12px; box-shadow: 0 1px 3px rgb(0 0 0 / 6%), 0 12px 32px rgb(0 0 0 / 12%); }
+.dark [data-side-window] { border-color: color-mix(in srgb, var(--foreground) 22%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-app-shell][data-ready="true"] > [data-side-window] { transition: left var(--side-time) var(--side-ease); }
+  [data-side-window] { animation: app-beside-in 180ms var(--motion-out); }
+  [data-side-window][data-state="closed"] { animation: app-beside-out 120ms ease-in forwards; }
+}
+@keyframes app-beside-in { from { opacity: 0; transform: translateX(-8px); } }
+@keyframes app-beside-out { to { opacity: 0; transform: translateX(-8px); } }
+
 /* Like a page, a drawer shows its loader only when it takes longer than a moment. */
 [data-drawer-loader] { animation: app-arrive 160ms ease-out 140ms both; }
 /* One logo at a time: a drawer that is still loading hides the one of the page behind it. */

@@ -105,7 +105,7 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
   transition: background 200ms var(--side-ease), color 200ms var(--side-ease), gap var(--side-time) var(--side-ease);
 }
 [data-app-sidebar] [data-ui="destination"] > svg:first-of-type { width: 18px; height: 18px; flex: none; color: inherit; stroke-width: 1.65; }
-[data-app-sidebar] [data-ui="destination"]:hover { background: var(--secondary); color: var(--foreground); }
+[data-app-sidebar] [data-ui="destination"]:is(:hover, [aria-expanded="true"]) { background: var(--secondary); color: var(--foreground); }
 [data-app-sidebar] [data-ui="destination"][aria-current="page"] { background: var(--nav-active); color: var(--foreground); font-weight: 500;
   /* The grey hover ends at once, or it would flash over the blue. */
   transition: color 200ms var(--side-ease), gap var(--side-time) var(--side-ease);
