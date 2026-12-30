@@ -53,7 +53,9 @@ export function Modal({ label, ariaLabel, icon, look = "secondary", size, title,
     if (pushed.current || openedHere === at) { pushed.current = false; openedHere = null; return window.history.back() }
     const url = new URL(window.location.href); url.searchParams.delete("open"); go("replaceState", url)
   }
-  const leave = () => { if (typed.current) setAsking(true); else close() }
+  // While something is being saved the window stays, so its answer is never lost.
+  const content = useRef<HTMLDivElement>(null)
+  const leave = () => { if (content.current?.querySelector("[aria-busy=true]")) return; if (typed.current) setAsking(true); else close() }
   // The Back button closes the window too, and asks the same question first.
   const was = useRef(addressed)
   useEffect(() => {
@@ -70,7 +72,7 @@ export function Modal({ label, ariaLabel, icon, look = "secondary", size, title,
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay data-motion="overlay" className="fixed inset-0 z-50 bg-black/50" />
-        <Dialog.Content data-slot="dialog-content" data-drawer={drawer ? "" : undefined} data-motion={drawer ? "drawer" : "dialog"} {...(description ? {} : { "aria-describedby": undefined })}
+        <Dialog.Content ref={content} data-slot="dialog-content" data-drawer={drawer ? "" : undefined} data-motion={drawer ? "drawer" : "dialog"} {...(description ? {} : { "aria-describedby": undefined })}
           style={drawer ? { maxWidth: 600 } : wide ? { maxWidth: "min(72rem, calc(100% - 2rem))", width: "fit-content", minWidth: "min(24rem, calc(100% - 2rem))" } : undefined} onInput={enter}
           // Escape inside a line that is being edited ends only that edit.
           onEscapeKeyDown={event => { if (document.activeElement?.closest("[data-inline-text]")) event.preventDefault() }}

@@ -77,6 +77,21 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     await bar.waitFor({ state: 'hidden' });
     await page.getByRole('checkbox', { name: 'Select all tickets on this page', exact: true }).check();
     await bar.getByRole('button', { name: 'Update', exact: true }).click();
+    // A click on the dimmed page closes the window, but never while it is saving.
+    const window = page.getByRole('dialog');
+    await window.waitFor();
+    await page.mouse.click(20, 300);
+    await window.waitFor({ state: 'detached' });
+    await bar.getByRole('button', { name: 'Update', exact: true }).click();
+    let answer; const held = new Promise(resolve => { answer = resolve; });
+    await page.route(origin + '/api/actions/bulk-update', async route => { await held; await route.fulfill({ status: 409, json: { error: 'Held answer' } }); });
+    await window.getByRole('button', { name: 'Apply to 2 tickets', exact: true }).click();
+    await window.locator('form[aria-busy=true]').waitFor();
+    await page.mouse.click(20, 300);
+    assert.equal(await page.getByRole('alertdialog').count(), 0);
+    answer();
+    await window.getByText('Held answer', { exact: true }).waitFor();
+    await page.unroute(origin + '/api/actions/bulk-update');
     await choose(page.getByRole('combobox', { name: 'New priority', exact: true }), 'urgent');
     await saved(page, page.getByRole('button', { name: 'Apply to 2 tickets', exact: true }));
     const updated = (await database().query('SELECT id,priority FROM tickets WHERE tenant_id=$1 AND id=ANY($2::uuid[])', [fixture.businesses.cedar, [phone, walkUp]])).rows;

@@ -168,7 +168,8 @@ function Sidebar({ rail = false, drawer = false, toggle, close, ...shell }: Shel
         <div data-side-base="">
         {account && (
           <div data-side-account="" data-ui="account">
-            <DropdownMenu.Root modal={false}>
+            {/* In the drawer a click beside this menu closes only the menu. */}
+            <DropdownMenu.Root modal={Boolean(drawer)}>
               <DropdownMenu.Trigger asChild>
                 <button type="button" data-side-person="" data-ui="user-menu" inert={rail}>
                   <Avatar.Root data-ui="avatar" data-avatar="" aria-hidden="true" style={avatarStyle(account.id, person)}>{account.image && <Avatar.Image src={account.image} alt="" />}<Avatar.Fallback>{avatarInitials(person)}</Avatar.Fallback></Avatar.Root>
