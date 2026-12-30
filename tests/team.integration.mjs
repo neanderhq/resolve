@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { after, before, beforeEach, test } from 'node:test';
 import sharp from 'sharp';
-import { changePassword, resetPassword, signIn } from '../lib/auth.ts';
+import { changePassword, invitationState, resetPassword, signIn } from '../lib/auth.ts';
 import { closeDatabase, database, transaction } from '../lib/db.ts';
 import { helpData } from '../lib/knowledge.ts';
 import { runManagedMail } from '../lib/managed-mail-automation.ts';
@@ -66,11 +66,20 @@ test('a new colleague joins from the email, signed in at once, and only the newe
   await rejected(resetPassword({ token: tokenOf(sent[0]), password: 'a-long-first-password' }), 400);
   for (const key of ['agent', 'manager', 'customer']) await rejected(issueInvitation(uses[key], { user_id: nora.id, by: 'email' }), 403);
   await rejected(issueInvitation(uses.otherAdmin, { user_id: nora.id, by: 'email' }), 404);
+  assert.match((await invitationState({ token: tokenOf(sent[0]) })).ended, /already used or replaced/);
+  await rejected(resetPassword({ token: tokenOf(sent[0]), password: 'a-long-first-password', invitation: 'yes' }), 400, /^This invitation was already used/);
+  const [{ company }] = await query('SELECT name company FROM businesses WHERE id=$1', [tenant]);
+  assert.deepEqual(await invitationState({ token: tokenOf(sent[1]) }), { company }, 'Looking does not use the link up');
+  assert.deepEqual(Object.keys(await invitationState({ token: 'a'.repeat(64) })), ['ended']); await rejected(invitationState({ token: '' }), 400);
   const session = await resetPassword({ token: tokenOf(sent[1]), password: 'a-long-first-password' });
   assert.equal((await transaction(client => authorized(client, session))).email, email);
   await rejected(resetPassword({ token: tokenOf(sent[1]), password: 'another-long-password' }), 400);
   await rejected(issueInvitation(uses.admin, { user_id: nora.id, by: 'email' }), 404);
   assert.equal((await person(email)).can_invite, false);
+  assert.match((await invitationState({ token: tokenOf(sent[1]) })).ended, /already used/);
+  const records = await query('SELECT kind,detail,actor_id FROM operation_events WHERE resource_id=$1 ORDER BY id', [nora.id]);
+  assert.deepEqual(records.map(row => row.kind), ['person-add', 'invite-email', 'invite-email']);
+  assert.equal(records[0].detail.role, 'agent'); assert.equal(records[0].actor_id, people.users.admin.id);
   // Then an administrator changes the role.
   await mutate(uses.admin, 'change-role', { id: nora.id, from: 'agent', role: 'manager' });
   assert.equal((await transaction(client => authorized(client, session))).role, 'manager');
@@ -82,10 +91,12 @@ test('an invitation that the mail service refuses, or that is over, says so', as
   assert.equal((await person('wrong@example.invalid')).invite, 'failed');
   refuse = false;
   const { id } = await person('wrong@example.invalid');
-  assert.match(await issueInvitation(uses.admin, { user_id: id, by: 'link' }), /^\/accept#token=/);
+  const path = await issueInvitation(uses.admin, { user_id: id, by: 'link' }), link = path.split('token=')[1];
+  assert.match(path, /^\/accept#token=/);
   assert.equal((await person('wrong@example.invalid')).invite, 'link');
   await query("UPDATE recovery_tokens SET expires_at=expires_at-interval '8 days' WHERE user_id=$1", [id]);
   assert.equal((await person('wrong@example.invalid')).invite, 'over');
+  assert.match((await invitationState({ token: link })).ended, /too old/);
 });
 
 test('roles change only by an administrator, never from an old view, and never for customers', async () => {

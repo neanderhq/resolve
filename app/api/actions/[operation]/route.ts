@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from 'next/server.js';
-import { completeFirstSetup, requestFirstSetupLink, changePassword, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
+import { completeFirstSetup, requestFirstSetupLink, changePassword, invitationState, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
 import { issueInvitation, mutate, slaPolicyData } from '../../../../lib/resolve.ts';
 import { enableManagedAutomation } from '../../../../lib/managed-automation.ts';
 import { markSchedule } from '../../../../lib/schedule-status.ts';
@@ -43,6 +43,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       await requestFirstSetupLink(input);
       return NextResponse.json({ message: 'If this is the publisher’s email, you’ll receive a sign-in link.' }, { headers: { 'Cache-Control': 'no-store' } });
     }
+    else if (operation === 'invitation') return NextResponse.json(await invitationState(input), { headers: { 'Cache-Control': 'no-store' } });
     else if (operation === 'invite') {
       const invitation = await issueInvitation(session, input);
       return NextResponse.json(invitation ? { invitation } : { sent: true }, { headers: { 'Cache-Control': 'no-store' } });

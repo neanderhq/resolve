@@ -105,17 +105,17 @@ export function WorkspaceTitle({ children, afterSetup }: { children: string; aft
   }, [afterSetup]);
   return <h1 ref={title} tabIndex={afterSetup ? -1 : undefined}>{children}</h1>;
 }
-export function ResetForm({ invitation = false }: { invitation?: boolean }) {
+export function ResetForm() {
   const secret = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const incoming = new URLSearchParams(window.location.hash.slice(1)).get('token');
     if (secret.current && incoming) secret.current.value = incoming;
-    window.history.replaceState(null, '', invitation ? '/accept' : '/reset');
-  }, [invitation]);
-  return <ActionForm operation="reset" layout="account" actions={<SubmitButton pending={invitation ? 'Joining…' : undefined}>{invitation ? 'Join' : 'Set new password'}</SubmitButton>}>
+    window.history.replaceState(null, '', '/reset');
+  }, []);
+  return <ActionForm operation="reset" layout="account" actions={<SubmitButton>Set new password</SubmitButton>}>
     <input type="hidden" name="token" ref={secret} />
-    <PasswordField label={invitation ? 'Password' : 'New password'} autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="password-requirements">
-      <p data-auth-hint="" id="password-requirements">{invitation ? 'At least 12 characters.' : 'At least 12 characters. You are signed out everywhere else.'}</p>
+    <PasswordField label="New password" autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="password-requirements">
+      <p data-auth-hint="" id="password-requirements">At least 12 characters. You are signed out everywhere else.</p>
     </PasswordField>
   </ActionForm>;
 }

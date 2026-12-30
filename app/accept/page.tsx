@@ -1,8 +1,3 @@
-import { ResetForm } from '../forms';
-import { AuthFrame } from '../ui';
+import { Join } from '../join';
 
-export default function Accept() {
-  return <AuthFrame title="Welcome" description="Choose a password to join. You are signed in right after.">
-    <ResetForm invitation />
-  </AuthFrame>;
-}
+export default function Accept() { return <Join />; }

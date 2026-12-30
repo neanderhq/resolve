@@ -22,6 +22,7 @@ type Draft = { body: string; version: number; base_version: number; mentions: st
 type CannedReply = { id: string; title: string; body: string };
 
 type Props = { ticketId: string; actorId: string; browser?: string; logoutGeneration: number; openedAt: number; version: number; kind: 'reply' | 'note'; draft?: Draft; submissionId: string; canned?: CannedReply[]; shared?: CannedReply[]; /** False when the customer has no sign-in and so cannot open files. */ filesReach?: boolean; manageCanned?: boolean; mentionChoices?: { id: string; name: string }[]; recoveryOnly?: boolean };
+const lastMessage = () => [...document.querySelectorAll('article.message')].at(-1)?.id ?? '';
 /** After a send the composer starts again with the version, draft and send key of the refreshed conversation. */
 export function TicketComposer(props: Props) {
   const [round, setRound] = useState(0);
@@ -38,6 +39,13 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
   // Ahead of the refresh's own effect, so what runs after a refresh sees the newest draft and conversation.
   const latest = useRef({ draft: draft?.version ?? 0, version });
   useEffect(() => { latest.current = { draft: draft?.version ?? 0, version }; }, [draft?.version, version]);
+  // What stopped the last send: a newer message, or another change. `twice` when the person had just said they had read everything.
+  const confirmed = useRef(false), warning = useRef<HTMLDivElement>(null), [stopped, setStopped] = useState<{ twice: boolean; message: string } | null>(null);
+  useEffect(() => {
+    if (!stopped) return;
+    warning.current?.scrollIntoView({ block: 'nearest' });
+    if (stopped.message) document.getElementById(stopped.message)?.scrollIntoView({ block: 'nearest' });
+  }, [stopped]);
   const redirecting = useRef(false), [, settle] = useSettle();
   const browserAtOpen = useRef(browser);
   const generationAtOpen = useRef(logoutGeneration);
@@ -189,10 +197,13 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
     } catch (error) {
       if (error instanceof Overtaken) {
         // Bring in what is new. The text stays, and the note below says what to do.
+        const twice = confirmed.current, before = lastMessage();
         redirecting.current = true;
         settle(window.location.pathname + window.location.search, () => { redirecting.current = false; locked.current = false; setPending(false);
           const other = latest.current.draft !== draftVersion.current;
           draftVersion.current = latest.current.draft; persist();
+          const newest = lastMessage();
+          setStopped({ twice, message: newest === before ? '' : newest });
           setNotice(other ? 'This draft was also saved in another window. Saving or sending now uses the text you see here.' : '');
         });
         return;
@@ -215,7 +226,7 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
   }
   // Sending again says: I have seen what is new. Anything newer still stops it.
   const stale = !recoveryOnly && recoveryState.mode === 'draft' && recoveryState.baseVersion !== version;
-  function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (stale) review(); void save(true); }
+  function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); confirmed.current = stale; if (stale) review(); void save(true); }
   if (cleared) return null;
   if (recoveryOnly && (!ready || recoveryState.mode !== 'sending')) return null;
   const label = recoveryOnly ? 'Recover previous send result' : stale ? (kind === 'reply' ? 'I have read it, send reply' : 'I have read it, save note') : kind === 'reply' ? 'Send public reply' : 'Save private note';
@@ -238,7 +249,7 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
     </div>}
     {mentions.length > 0 && <p className="text-xs text-muted-foreground">Notifies {mentions.map(id => mentionChoices.find(person => person.id === id)?.name ?? 'someone no longer available').join(', ')}.</p>}
     {mentions.some(id => !mentionChoices.some(person => person.id === id)) && <Notice tone="warning">A recovered mention is no longer available. Review your staff selection before sending. <button type="button" data-text-link="" onClick={() => changeMentions(mentions.filter(id => mentionChoices.some(person => person.id === id)))}>Remove it</button></Notice>}
-    {stale && <Notice tone="warning" role="alert">This ticket changed while you were writing. Your text is still here. Read what is new above, then send.</Notice>}
+    {stale && <div ref={warning}><Notice tone="warning" role="alert">{!stopped?.twice ? 'This ticket changed while you were writing.' : stopped.message ? 'Another answer just arrived, so nothing was sent yet.' : 'This ticket changed once more, so nothing was sent yet.'} Your text is still here. Read what is new above, then send.</Notice></div>}
     <div className="flex flex-wrap items-center gap-2"><Button aria-busy={pending}><PendingLabel busy={pending} label={label} pending="Saving…" /></Button>{!recoveryOnly && <Button type="button" variant="secondary" aria-label={kind === 'reply' ? 'Save draft of the public reply' : 'Save draft of the private note'} onClick={() => void save(false)}>Save draft</Button>}
       {recoveryState.mode === 'sending' && <Button type="button" variant="secondary" onClick={() => { if (!submission.current) return; const originalMentions = JSON.parse(submission.current.mentions ?? '[]'); setBody(submission.current.body); setMentions(originalMentions); persist(submission.current.body, originalMentions); }}>Restore original unconfirmed send</Button>}</div>
   </fieldset>

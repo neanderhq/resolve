@@ -136,20 +136,31 @@ export async function requestRecovery(input: Record<string, unknown>) {
   }
 }
 /** Saves the new password. Somebody who came with an invitation is signed in at once. */
+const invitationOver = 'This invitation was already used or replaced by a newer one. Sign in, or ask your administrator for a new one.';
+/** What the link of an invitation leads to. Only somebody who holds the link gets an answer, and nothing is used up. */
+export async function invitationState(input: Record<string, unknown>): Promise<{ company: string } | { ended: string }> {
+  const secret = text(input.token, 'Invitation', 64, 64), hash = digest(secret);
+  await rateLimit('invitation:global', 300);
+  await rateLimit(`invitation:${hash}`, 30);
+  const found = (await database().query<{ company: string; open: boolean; late: boolean }>(`SELECT b.name company,r.used_at IS NULL AND r.expires_at>now() AND u.active open,r.used_at IS NULL AND r.expires_at<=now() late
+    FROM recovery_tokens r JOIN users u ON u.tenant_id=r.tenant_id AND u.id=r.user_id JOIN businesses b ON b.id=r.tenant_id WHERE r.token_hash IN ($1,$2)`, [hash, INVITATION_TOKEN_PREFIX + hash])).rows[0];
+  if (found?.open) return { company: found.company };
+  return { ended: found?.late ? 'This invitation is too old. Ask your administrator for a new one.' : invitationOver };
+}
 export async function resetPassword(input: Record<string, unknown>) {
-  const secret = text(input.token, 'Recovery token', 64, 64);
+  const secret = text(input.token, 'Recovery token', 64, 64), over = input.invitation === 'yes' ? invitationOver : 'This recovery link is invalid or has expired. Request a new one.';
   await rateLimit('reset:global', 100);
   await rateLimit(`reset:${digest(secret)}`, 5);
   const hashed = await hashPassword(password(input.password));
   return transaction(async client => {
     const hash = digest(secret);
     const found = await client.query('SELECT token_hash,tenant_id,user_id FROM recovery_tokens WHERE token_hash IN ($1,$2,$3)', [hash, INVITATION_TOKEN_PREFIX + hash, RECOVERY_TOKEN_PREFIX + hash]);
-    if (!found.rowCount) throw new AppError('This recovery link is invalid or has expired. Request a new one.');
+    if (!found.rowCount) throw new AppError(over);
     const { token_hash: tokenHash, tenant_id: tenant, user_id: user } = found.rows[0];
     await client.query('SELECT id FROM users WHERE tenant_id=$1 AND id=$2 AND active FOR UPDATE', [tenant, user]);
     const result = await client.query(`UPDATE recovery_tokens SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now()
       AND EXISTS(SELECT 1 FROM users WHERE id=$2 AND tenant_id=$3 AND active) RETURNING user_id`, [tokenHash, user, tenant]);
-    if (!result.rowCount) throw new AppError('This recovery link is invalid or has expired. Request a new one.');
+    if (!result.rowCount) throw new AppError(over);
     await client.query('UPDATE users SET password_hash=$1 WHERE tenant_id=$2 AND id=$3', [hashed, tenant, user]);
     await client.query('UPDATE sessions SET revoked_at=now() WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL', [tenant, user]);
     await client.query('UPDATE recovery_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL', [tenant, user]);

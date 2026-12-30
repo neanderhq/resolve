@@ -704,6 +704,7 @@ export async function mutate(session: string | undefined, operation: string, inp
       const hashed = input.password ? await hashPassword(password(input.password), false) : null;
       const id = randomUUID();
       await client.query(`INSERT INTO users(id,tenant_id,name,email,role,organization_id,password_hash) VALUES($1,$2,$3,$4,$5,$6,$7)`, [id, user.tenant_id, text(input.name, 'Name'), email(input.email), role, organization, hashed]);
+      await auditEvent(client, user, 'person-add', id, { role });
       if (input.invite === 'yes' && !hashed) invited = (await invite(client, user, id, true)).job;
     } else if (operation === 'change-role') {
       await changeRole(client, user, input);
