@@ -280,6 +280,9 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await side.getByRole('link', { name: 'Knowledge base', exact: true }).click();
     await manager.waitForURL(origin + '/manage/knowledge');
     await notifications.waitFor({ state: 'detached' });
+    // The address alone says nothing: the page itself has to be there, without the logo of the wait over it.
+    await manager.locator('[data-page-loader]').waitFor({ state: 'detached' });
+    assert.ok(await manager.getByRole('heading', { name: 'Knowledge base', level: 1 }).isVisible());
     await manager.goBack();
     await manager.waitForURL(origin + '/reports');
     await entry.click();

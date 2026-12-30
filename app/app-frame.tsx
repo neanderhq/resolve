@@ -88,7 +88,8 @@ function Loading({ path, role }: { path: string; role: string }) {
 export function AppFrame({ user, children }: { user: FrameUser | null; children: ReactNode }) {
   const path = usePathname(), page = useSyncExternalStore(subscribe, () => info, () => none);
   // The page somebody asked for. The highlight moves to it at once, and a slow answer shows the logo (the wait is in app.css).
-  const [target, setTarget] = useState<string | null>(null), [shown, setShown] = useState(path);
+  // It counts only on the page it was asked on. Clearing it while drawing is not enough: React can drop that when a press sets it twice.
+  const [asked, setAsked] = useState<{ from: string; to: string } | null>(null), target = asked?.from === path ? asked.to : null;
   const [error, setError] = useState(''), [signingOut, setSigningOut] = useState(false);
   // The server's number counts until the drawer knows better.
   const [unread, setUnread] = useState(user?.unread ?? 0), [counted, setCounted] = useState(user);
@@ -97,11 +98,11 @@ export function AppFrame({ user, children }: { user: FrameUser | null; children:
   const [early, setEarly] = useState(false);
   const router = useRouter(), notes = useAddressedWindow('notifications'), notesOpen = notes.open || early;
   const near = useHeldPages(path);
-  if (shown !== path) { setShown(path); setTarget(null); }
+  useEffect(() => () => setAsked(null), [path]);
 
   useEffect(() => {
     // Back or Forward while a page was loading: what is shown now is what they asked for.
-    const back = () => { setTarget(null); setEarly(false); };
+    const back = () => { setAsked(null); setEarly(false); };
     window.addEventListener('popstate', back);
     return () => window.removeEventListener('popstate', back);
   }, []);
@@ -111,7 +112,7 @@ export function AppFrame({ user, children }: { user: FrameUser | null; children:
   const slug = path.startsWith('/help/') ? path.split('/')[2] : undefined;
   if (!user || ['/login', '/setup', '/accept', '/reset', '/recover', '/help'].includes(path) || (slug && slug !== user.slug)) return children;
 
-  const go = (href: string) => { const next = new URL(href, window.location.href).pathname; setTarget(next === path ? null : next); };
+  const go = (href: string) => { const next = new URL(href, window.location.href).pathname; setAsked(next === path ? null : { from: path, to: next }); };
   function followed(event: MouseEvent<HTMLElement>) {
     const link = (event.target as HTMLElement).closest?.('a[href]');
     if (!(link instanceof HTMLAnchorElement) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !appPage(link)) return;
