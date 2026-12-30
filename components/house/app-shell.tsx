@@ -3,7 +3,7 @@
 // The house shell: one sidebar, header, collapse and phone menu for every template.
 // Copy unchanged. The app passes its own names, icons, links and sign-out, never its own layout.
 // Styles live in standard.css and the gliding highlight in motion.tsx.
-import { useEffect, useState, useSyncExternalStore, type ComponentType, type ElementType, type MouseEvent, type ReactElement, type ReactNode } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ElementType, type MouseEvent, type ReactElement, type ReactNode } from "react"
 import { Avatar, Dialog, DropdownMenu, Tooltip } from "radix-ui"
 import { ChevronsUpDown, CircleUserRound, LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Search, Settings, Sun, X } from "lucide-react"
 import { avatarInitials, avatarStyle } from "./initials-avatar"
@@ -168,8 +168,7 @@ function Sidebar({ rail = false, drawer = false, toggle, close, ...shell }: Shel
         <div data-side-base="">
         {account && (
           <div data-side-account="" data-ui="account">
-            {/* In the drawer a click beside this menu closes only the menu. */}
-            <DropdownMenu.Root modal={Boolean(drawer)}>
+            <DropdownMenu.Root modal={false}>
               <DropdownMenu.Trigger asChild>
                 <button type="button" data-side-person="" data-ui="user-menu" inert={rail}>
                   <Avatar.Root data-ui="avatar" data-avatar="" aria-hidden="true" style={avatarStyle(account.id, person)}>{account.image && <Avatar.Image src={account.image} alt="" />}<Avatar.Fallback>{avatarInitials(person)}</Avatar.Fallback></Avatar.Root>
@@ -205,6 +204,8 @@ export function AppShell(props: ShellProps) {
   // Only a click on the toggle moves the panel. Loading and resizing put it in place at once.
   const [ready, setReady] = useState(false)
   const [open, setOpen] = useState(false)
+  // A press beside the drawer while its user menu is open closes only that menu.
+  const menuOpen = useRef(false)
   useEffect(() => {
     const desktop = matchMedia("(min-width: 901px)")
     const leave = () => { setReady(false); if (desktop.matches) setOpen(false) }
@@ -221,8 +222,9 @@ export function AppShell(props: ShellProps) {
             <Dialog.Root open={open} onOpenChange={setOpen}>
               <Dialog.Trigger asChild><button type="button" data-side-icon="" data-ui="menu-button" aria-label="Open menu"><Menu aria-hidden="true" /></button></Dialog.Trigger>
               <Dialog.Portal>
-                <Dialog.Overlay data-side-overlay="" />
+                <Dialog.Overlay data-side-overlay="" onPointerDownCapture={() => { menuOpen.current = Boolean(document.querySelector("[data-side-menu][data-state=open]")) }} />
                 <Dialog.Content data-side-drawer="" data-ui="drawer" aria-describedby={undefined}
+                  onPointerDownOutside={event => { if (menuOpen.current) event.preventDefault() }}
                   onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement).focus() }}>
                   <Dialog.Title className="sr-only">Workspace menu</Dialog.Title>
                   <Sidebar {...props} drawer close={() => setOpen(false)} />

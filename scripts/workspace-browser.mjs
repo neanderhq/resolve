@@ -79,7 +79,8 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     await bar.getByRole('button', { name: 'Update', exact: true }).click();
     // A click on the dimmed page closes the window, but never while it is saving.
     const window = page.getByRole('dialog');
-    await window.waitFor();
+    const settled = async target => { await target.waitFor(); await target.evaluate(element => Promise.all(element.getAnimations().map(motion => motion.finished))); };
+    await settled(window);
     await page.mouse.click(20, 300);
     await window.waitFor({ state: 'detached' });
     await bar.getByRole('button', { name: 'Update', exact: true }).click();
@@ -94,6 +95,18 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     await page.unroute(origin + '/api/actions/bulk-update');
     await choose(page.getByRole('combobox', { name: 'New priority', exact: true }), 'urgent');
     await saved(page, page.getByRole('button', { name: 'Apply to 2 tickets', exact: true }));
+    // On a phone a click beside the side menu closes only what is on top: first the user menu, then the side menu.
+    const size = page.viewportSize(); await page.setViewportSize({ width: 375, height: 812 });
+    await page.getByRole('button', { name: 'Open menu', exact: true }).click();
+    const side = page.getByRole('dialog', { name: 'Workspace menu', exact: true });
+    await side.getByRole('button', { name: /^User menu/ }).click();
+    await settled(page.getByRole('menu'));
+    await page.mouse.click(340, 400);
+    await page.getByRole('menu').waitFor({ state: 'detached' });
+    assert.equal(await side.count(), 1);
+    await page.mouse.click(340, 400);
+    await side.waitFor({ state: 'detached' });
+    await page.setViewportSize(size);
     const updated = (await database().query('SELECT id,priority FROM tickets WHERE tenant_id=$1 AND id=ANY($2::uuid[])', [fixture.businesses.cedar, [phone, walkUp]])).rows;
     assert.equal(updated.length, 2); assert.ok(updated.every(ticket => ticket.priority === 'urgent'));
     await database().query(`INSERT INTO tickets(id,tenant_id,requester_id,group_id,subject,category)
