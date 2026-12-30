@@ -6,6 +6,7 @@ import { ReportExportButton } from './export-button';
 import { reportData } from '../../lib/reports.ts';
 import { duration } from '../status';
 import { DateLabel, handlePageError, sessionToken } from '../ui';
+import { weekDates, type Week } from '../../lib/weekly.ts';
 import { titled } from '../../lib/page-title.ts';
 
 const counted = [
@@ -15,6 +16,7 @@ const counted = [
   'Resolution is the time until the ticket was last resolved. A ticket that was opened again counts only after it is resolved again.',
   'Service targets use the business hours of the policy. A missed target stays missed. A ticket that is still running is not counted as a success.',
   'Satisfaction is the average of all answers. Without answers there is no average.',
+  'The small lines show the last 8 weeks, up to and including today. A week is seven whole days in UTC. New tickets count in the week they were created, times in the week of the reply or the solution, and ratings in the week of the answer. A week without any is left out of an average.',
   'Reports cover up to 10,000 tickets.',
 ];
 
@@ -33,16 +35,18 @@ export default async function Reports() {
   const time = (value: number | null) => value === null ? 'None yet' : duration(value);
   const over = (count: number, nothing: string) => count ? `Average of ${count.toLocaleString('en-US')} ${count === 1 ? 'ticket' : 'tickets'}` : nothing;
   const aging = ['Less than a day', '1 to 7 days', '7 to 30 days', '30 days or more'], pages = Math.max(1, Math.ceil(data.total / 100)), rated = data.satisfaction.mean !== null;
+  const trend = (weeks: Week[], value: (week: Week) => number | null, text: (week: Week) => string) => weeks.map(week => ({ value: value(week), text: `${weekDates(week)}: ${text(week)}` }));
+  const averages = (weeks: Week[], none: string, text: (mean: number) => string) => trend(weeks, week => week.mean, week => week.mean === null ? none : text(week.mean));
   const nothing = (text: string) => <p className="text-muted-foreground">{text}</p>;
   return <>
     <PageHeading title="Reports" description={<>The tickets you can open now, as of <DateLabel date={data.at} time />.</>}>
       <ReportExportButton url="/api/reports/export?kind=summary" filename="resolve-summary.csv">Download report</ReportExportButton>
     </PageHeading>
     <section data-panel="" aria-label="At a glance" className="mb-4 overflow-clip"><Numbers items={[
-      { name: 'Visible tickets', value: data.total.toLocaleString('en-US'), note: `${data.backlog.toLocaleString('en-US')} still open` },
-      { name: 'First response', value: time(data.response.mean_minutes), note: over(data.response.count, 'No reply from staff yet') },
-      { name: 'Resolution', value: time(data.resolution.mean_minutes), note: over(data.resolution.count, 'No resolved ticket yet') },
-      { name: 'Satisfaction', value: rated ? `${data.satisfaction.mean!.toFixed(1)} of 5` : 'None yet', note: `${data.satisfaction.answered} of ${data.satisfaction.invited} answered` },
+      { name: 'Visible tickets', value: data.total.toLocaleString('en-US'), note: `${data.backlog.toLocaleString('en-US')} still open`, trend: trend(data.trends.created, week => week.count, week => `${week.count.toLocaleString('en-US')} new ${week.count === 1 ? 'ticket' : 'tickets'}`) },
+      { name: 'First response', value: time(data.response.mean_minutes), note: over(data.response.count, 'No reply from staff yet'), trend: averages(data.trends.response, 'no first replies', mean => `${duration(mean)} on average`) },
+      { name: 'Resolution', value: time(data.resolution.mean_minutes), note: over(data.resolution.count, 'No resolved ticket yet'), trend: averages(data.trends.resolution, 'nothing resolved', mean => `${duration(mean)} on average`) },
+      { name: 'Satisfaction', value: rated ? `${data.satisfaction.mean!.toFixed(1)} of 5` : 'None yet', note: `${data.satisfaction.answered} of ${data.satisfaction.invited} answered`, trend: averages(data.trends.satisfaction, 'no answers', mean => `${mean.toFixed(1)} of 5`) },
     ]} /></section>
     <div className="grid gap-4 lg:grid-cols-2">
       <section data-panel=""><PanelHeading title="Open tickets by age" description={`Reopened ${data.reopens} ${data.reopens === 1 ? 'time' : 'times'} so far.`} /><div className="px-6 pb-6">{data.backlog ? <Bars label="Open tickets by age" whole={data.backlog} rows={aging.map((name, index) => ({ key: name, name, value: data.aging[index] }))} /> : nothing('No open tickets.')}</div></section>

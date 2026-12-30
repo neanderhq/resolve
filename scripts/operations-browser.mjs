@@ -48,6 +48,14 @@ export async function browserOperations({ browser, fixture, origin }) {
     await reportsLink.click();
     await agent.getByRole('heading', { name: 'Reports', exact: true }).waitFor();
     await agent.getByText('How these numbers are counted', { exact: true }).waitFor();
+    // The line beside a number says each week in words, with the keyboard as well as the mouse.
+    const trend = agent.getByRole('img', { name: /^Visible tickets over the last 8 weeks\. .+ new tickets?\.$/ }), week = agent.locator('[data-trend-value]');
+    await trend.hover(); await week.waitFor(); await agent.mouse.move(0, 0); await week.waitFor({ state: 'detached' });
+    await trend.focus(); await agent.keyboard.press('End');
+    const { rows: [recent] } = await database().query("SELECT count(*)::int count FROM tickets WHERE tenant_id=$1 AND group_id=$2 AND merged_into IS NULL AND archived_at IS NULL AND created_at>=date_trunc('day',now(),'UTC')-interval '6 days'", [fixture.businesses.cedar, fixture.groups.cedar]);
+    const said = agent.getByRole('status').filter({ hasText: / new tickets?$/ }); await said.waitFor();
+    assert.ok(Number((await said.innerText()).match(/: ([\d,]+) new/)[1].replace(',', '')) >= recent.count);
+    await agent.keyboard.press('Home'); await agent.keyboard.press('Escape'); await week.waitFor({ state: 'detached' });
     const exportButtons = agent.getByRole('button', { name: /^Download ticket(s| page \d+)$/ });
     const exportCount = await exportButtons.count();
     assert.ok(exportCount > 0);
