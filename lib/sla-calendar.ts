@@ -20,7 +20,7 @@ function offsetFormatter(timezone: string) {
 
 export function validateCalendar(value: Calendar) {
   try { new Intl.DateTimeFormat('en', { timeZone: value.timezone }).format(); }
-  catch { throw new AppError('Choose a valid IANA time zone.'); }
+  catch { throw new AppError('Enter a valid time zone, for example Europe/Paris.'); }
   if (!Array.isArray(value.weekly) || value.weekly.length !== 7) throw new AppError('Business hours need seven days, Sunday first.');
   let windows = 0;
   for (const day of value.weekly) {

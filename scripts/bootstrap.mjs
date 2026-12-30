@@ -8,6 +8,6 @@ try {
   let password = '';
   for await (const part of process.stdin) { password += part; if (password.length > 130) throw new AppError('Password is too long.'); }
   await bootstrap({ workspace: process.env.BOOTSTRAP_WORKSPACE, business: process.env.BOOTSTRAP_BUSINESS, name: process.env.BOOTSTRAP_NAME, email: process.env.BOOTSTRAP_EMAIL, password: password.replace(/\r?\n$/, '') });
-  console.log('Resolve business and first administrator created. Sign in with your configured workspace and email.');
+  console.log('Resolve business and first administrator created. Sign in with your email address and password.');
 } catch (error) { console.error(error instanceof AppError ? error.message : 'Bootstrap failed. Check database setup; existing accounts have not been overwritten.'); process.exitCode = 1; }
 finally { await closeDatabase(); }

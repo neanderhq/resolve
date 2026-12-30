@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 export function ReportExportButton({ url, filename, children }: { url: string; filename: string; children: string }) {
@@ -26,6 +27,6 @@ export function ReportExportButton({ url, filename, children }: { url: string; f
     }
   }
 
-  return <div><Button type="button" variant="outline" className="report-export-control min-h-11" disabled={busy} onClick={download}>{children}</Button>
-    {failed && <p role="alert">Could not download the report. Try again.</p>}</div>;
+  return <div className="grid gap-1"><Button type="button" variant="secondary" disabled={busy} aria-busy={busy} onClick={download}><Download aria-hidden="true" />{children}</Button>
+    {failed && <p role="alert" className="text-xs text-destructive">Could not download the report. Try again.</p>}</div>;
 }

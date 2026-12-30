@@ -1,3 +1,4 @@
+import { choose, saved, signOut, unfold } from './page-actions.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync,spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,6 +17,7 @@ import { browserWorkspace } from './workspace-browser.mjs';
 import { browserCollaboration } from './collaboration-browser.mjs';
 import { browserSla } from './sla-browser.mjs';
 import { browserKnowledge } from './knowledge-browser.mjs';
+import { browserTitles } from './title-browser.mjs';
 import { browserAttachments } from './attachment-browser.mjs';
 import { browserOperations } from './operations-browser.mjs';
 import { openSetup, openSetupClaim } from './gallery-journeys.mjs';
@@ -24,9 +26,9 @@ import project from '../project.json' with { type:'json' };
 async function verifyNativeCredentialForms(browser, origin) {
   const password = `synthetic-${randomUUID()}`;
   const journeys = [
-    { path: '/login', button: 'Sign in', fields: { workspace: 'synthetic-cedar', email: 'native-form@example.invalid', password } },
+    { path: '/login', button: 'Sign in', fields: { email: 'native-form@example.invalid', password } },
     { path: '/reset', button: 'Set new password', fields: { password } },
-    { path: '/accept', button: 'Set new password', fields: { password } },
+    { path: '/accept', button: 'Join', fields: { password } },
   ];
   const context = await browser.newContext({ javaScriptEnabled: false });
   try {
@@ -34,6 +36,7 @@ async function verifyNativeCredentialForms(browser, origin) {
       const page = await context.newPage();
       await page.goto(origin + path);
       const form = page.locator('form').filter({ has: page.locator('input[name="password"]') });
+      assert.equal(await form.getByRole('button', { name: button, exact: true }).isDisabled(), true, `${path} takes no click before it can answer`);
       assert.equal(await form.getAttribute('method'), 'post', `${path} declares a native POST before entering credentials`);
       for (const [name, value] of Object.entries(fields)) {
         await form.locator(`input[name="${name}"]`).fill(value);
@@ -46,7 +49,8 @@ async function verifyNativeCredentialForms(browser, origin) {
       const [request] = await Promise.all([
         page.waitForRequest(request => request.isNavigationRequest() && request.frame() === page.mainFrame()),
         page.waitForEvent('framenavigated', frame => frame === page.mainFrame()),
-        form.getByRole('button', { name: button, exact: true }).click(),
+        // The button waits for the scripts, so the browser's own way of sending is used here.
+        form.evaluate(element => element.submit()),
       ]);
       await page.waitForLoadState();
       assert.equal(request.method(), 'POST', `${path} submits a native POST`);
@@ -113,19 +117,21 @@ try {
   await verifyNativeCredentialForms(browser, origin);
   const setupPage=await browser.newPage({viewport:{width:375,height:812}});
   await openSetup(setupPage, origin);
-  const setupCard=setupPage.locator('[data-slot="card"]');
-  assert.equal(await setupCard.locator('[data-slot="label"]').count(),1);
-  assert.equal(await setupCard.locator('[data-slot="input"]').count(),1);
+  const setupCard=setupPage.locator('[data-auth-card]');
+  assert.equal(await setupCard.locator('label').count(),1);
+  assert.equal(await setupCard.locator('input:not([type=hidden])').count(),1);
   await openSetupClaim(setupPage, origin);
   const setupInput=setupPage.getByLabel('Business name',{exact:true});
   await setupInput.focus();
+  const border=label=>setupPage.getByLabel(label,{exact:true}).evaluate(input=>getComputedStyle(input).borderColor);
   await setupPage.keyboard.press('Tab');
-  assert.ok(await setupPage.getByLabel('Workspace ID',{exact:true}).evaluate(input=>
-    input === document.activeElement && input.matches(':focus-visible') && getComputedStyle(input).boxShadow !== 'none'));
-  assert.equal(await setupCard.locator('[data-slot="label"]').count(),5);
-  assert.equal(await setupCard.locator('[data-slot="input"]').count(),5);
+  assert.ok(await setupPage.getByLabel('Your name',{exact:true}).evaluate(input=>
+    input === document.activeElement && input.matches(':focus-visible')));
+  assert.notEqual(await border('Your name'),await border('Email address'),'The field in use has its own edge');
+  assert.equal(await setupCard.locator('label').count(),4);
+  assert.equal(await setupCard.locator('input:not([type=hidden])').count(),4);
   await setupPage.evaluate(()=>document.fonts.ready);
-  assert.ok(await setupCard.evaluate(card=>{const family=getComputedStyle(card).fontFamily;return family.includes('Inter');}));
+  assert.ok(await setupCard.evaluate(card=>{const family=getComputedStyle(card).fontFamily;return family.includes('system-ui');}));
   assert.ok(await setupPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   const submit=setupPage.getByRole('button',{name:'Create workspace',exact:true});
   assert.equal(await submit.getAttribute('data-slot'),'button');
@@ -139,7 +145,7 @@ try {
   const page=await browser.newPage();const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(origin,{waitUntil:'load'});
-  assert.equal(await page.title(),project.name);await page.getByRole('heading',{name:'Welcome back'}).waitFor();
+  assert.equal(await page.title(),'Sign in · '+project.name);await page.getByRole('heading',{name:'Welcome back'}).waitFor();
   const assets=await page.locator('script[src]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('src')));
   assert.ok(assets.some(s=>s.startsWith('/_next/static/')));
   for(const asset of assets){const r=await fetch(new URL(asset,origin));assert.equal(r.status,200);}
@@ -172,7 +178,7 @@ try {
     if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/actions/create-ticket')createRequests.push(request);
   };
   page.on('request',recordCreate);
-  await page.getByRole('link',{name:'＋ New ticket'}).click();
+  await page.getByRole('button',{name:'New ticket'}).click();
   const subject=page.getByRole('textbox',{name:'Subject',exact:true});
   await subject.fill('Synthetic browser request');
   assert.equal(await subject.getAttribute('name'),'subject');
@@ -201,6 +207,9 @@ try {
   } else if(process.argv.includes('--operations-only')) {
     await browserOperations({ browser, fixture, origin });
     assert.deepEqual(errors,[]);
+  } else if(process.argv.includes('--titles-only')) {
+    await browserTitles({ browser, fixture, origin });
+    assert.deepEqual(errors,[]);
   } else if(process.argv.includes('--knowledge-only')) {
     await browserKnowledge({ browser, fixture, origin });
     assert.deepEqual(errors,[]);
@@ -208,26 +217,24 @@ try {
     await browserSla({ browser, fixture, origin, restartWeb, runJob:()=>JSON.parse(execFileSync('docker',['exec',name,'node','scripts/run-automation.mjs','--confirm-automation'],{encoding:'utf8'})) });
     assert.deepEqual(errors,[]);
   } else {
-    await page.getByLabel('Public reply').fill('<script>window.resolveXss=true</script> Customer follow-up.');
+    await page.getByLabel(/^Public reply/).fill('<script>window.resolveXss=true</script> Customer follow-up.');
     await page.getByRole('button',{name:'Send public reply'}).click();
     await page.locator('article.message').getByText('<script>window.resolveXss=true</script> Customer follow-up.',{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>window.resolveXss),undefined);
-    await page.getByRole('button', { name: /Account menu/ }).click();
-    await page.getByRole('menuitem', { name: 'Sign out' }).click();await page.waitForURL(origin+'/login');
+    await page.setViewportSize({width:1280,height:800});
+    await signOut(page);await page.waitForURL(origin+'/login');
     assert.equal((await post('create-ticket',{subject:'Revoked',body:'No access'},{cookie:`resolve_session=${sessionCookie.value}`})).status,401);
     await login('admin');await page.goto(ticketUrl);
-    await page.locator('select[name="group_id"]').selectOption(fixture.groups.cedar);
-    await page.locator('select[name="assignee_id"]').selectOption(fixture.users.agent.id);
-    const [assignmentResponse]=await Promise.all([
-      page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/actions/assign'),
-      page.waitForNavigation({waitUntil:'domcontentloaded'}),
-      page.getByRole('button',{name:'Save details'}).click()
-    ]);
+    await page.getByRole('button',{name:'Edit details',exact:true}).click();
+    await choose(page.getByRole('dialog').getByRole('combobox',{name:'Group',exact:true}), fixture.groups.cedar);
+    await choose(page.getByRole('dialog').getByRole('combobox',{name:'Assigned to',exact:true}), fixture.users.agent.id);
+    const assignmentResponse=await saved(page,page.getByRole('button',{name:'Save details'}));
     assert.equal(assignmentResponse.status(),200);
     assert.equal(page.url(),ticketUrl);
     const assignedInput=new URLSearchParams(assignmentResponse.request().postData());
     assert.equal(assignedInput.get('group_id'),fixture.groups.cedar);
     assert.equal(assignedInput.get('assignee_id'),fixture.users.agent.id);
+    await page.getByRole('button',{name:'Edit details',exact:true}).click();
     assert.equal(await page.locator('select[name="group_id"]').inputValue(),fixture.groups.cedar);
     assert.equal(await page.locator('select[name="assignee_id"]').inputValue(),fixture.users.agent.id);
     const assignment=(await database().query('SELECT group_id,assignee_id FROM tickets WHERE id=$1',[new URL(ticketUrl).pathname.split('/').pop()])).rows[0];
@@ -237,25 +244,27 @@ try {
       console.log('PASS: Save details returned success, completed navigation and persisted the selected group/assignee in the UI and database.');
     } else {
       await login('agent');await page.goto(ticketUrl);
-      await page.getByText('Add a private note',{exact:true}).click();
+      await unfold(page.getByText('Add a private note',{exact:true}));
       await page.getByLabel('Private note',{exact:true}).fill('SYNTHETIC-PRIVATE-STAFF-ONLY');
       await page.getByRole('button',{name:'Save private note'}).click();await page.locator('article.message').getByText('SYNTHETIC-PRIVATE-STAFF-ONLY',{exact:true}).waitFor();
-      await page.getByLabel('Public reply').fill('Synthetic durable account draft');
-      await page.getByRole('button',{name:'Save public draft',exact:true}).click();await page.getByText('Draft saved to your account.',{exact:true}).waitFor();
-      await page.reload();assert.equal(await page.getByLabel('Public reply').inputValue(),'Synthetic durable account draft');
-      await page.getByLabel('Public reply').fill('A helpful agent reply.');await page.getByRole('button',{name:'Send public reply'}).click();await page.locator('article.message').getByText('A helpful agent reply.',{exact:true}).waitFor();
-      await page.getByLabel('Resolution details',{exact:true}).first().fill('Synthetic production resolution.');
-      await page.getByRole('button',{name:'Resolve ticket',exact:false}).click();await page.getByRole('button',{name:'Reopen ticket',exact:false}).waitFor();
+      await page.getByLabel(/^Public reply/).fill('Synthetic durable account draft');
+      await page.getByRole('button',{name:'Save draft of the public reply',exact:true}).click();await page.getByText('Draft saved to your account.',{exact:true}).waitFor();
+      await page.reload();assert.equal(await page.getByLabel(/^Public reply/).inputValue(),'Synthetic durable account draft');
+      await page.getByLabel(/^Public reply/).fill('A helpful agent reply.');await page.getByRole('button',{name:'Send public reply'}).click();await page.locator('article.message').getByText('A helpful agent reply.',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Resolve ticket',exact:true}).click();
+      await page.getByRole('dialog').getByLabel('Resolution details',{exact:true}).fill('Synthetic production resolution.');
+      await page.getByRole('dialog').getByRole('button',{name:'Resolve ticket',exact:true}).click();await page.getByRole('button',{name:'Reopen ticket',exact:false}).waitFor();
       await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:'test-results/ticket-desktop.png',fullPage:true});
       await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:'test-results/ticket-mobile.png',fullPage:true});
-      await page.goto(origin+'/');await page.getByRole('link',{name:/Resolved/}).click();
-      await page.locator('select[name="group"]').selectOption(fixture.groups.cedar);
-      await page.getByRole('button',{name:'Apply group'}).click();await page.waitForURL(/group=/);
+      await page.goto(origin+'/');await page.locator('[data-queue="resolved"]').click();await page.waitForURL(/queue=resolved/);
+      await page.getByRole('button',{name:'Filters',exact:true}).click();
+      await choose(page.getByRole('combobox',{name:'Group queue',exact:true}), fixture.groups.cedar);await page.waitForURL(/group=/);
+      await page.keyboard.press('Escape');
       await page.setViewportSize({width:320,height:740});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.setViewportSize({width:390,height:844});
       await page.screenshot({path:'test-results/inbox-mobile.png',fullPage:true});
       await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:'test-results/inbox-desktop.png',fullPage:true});
-      await login('admin');await page.goto(origin+'/manage');await page.getByRole('heading',{name:'People, all connected.'}).waitFor();
+      await login('admin');await page.goto(origin+'/manage');await page.waitForURL(origin+'/settings/people');await page.getByRole('heading',{name:'People',exact:true}).waitFor();
       await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:'test-results/people-mobile.png',fullPage:true});
       await login('customer');const directoryDenied=await page.goto(origin+'/manage');assert.equal(directoryDenied.status(),404);await page.goto(ticketUrl);
       assert.equal(await page.getByText('SYNTHETIC-PRIVATE-STAFF-ONLY',{exact:true}).count(),0);
@@ -280,47 +289,49 @@ try {
       await browserCollaboration({ browser, fixture, origin });
       await browserSla({ browser, fixture, origin, restartWeb, runJob:()=>JSON.parse(execFileSync('docker',['exec',name,'node','scripts/run-automation.mjs','--confirm-automation'],{encoding:'utf8'})) });
       await browserKnowledge({ browser, fixture, origin });
+      await browserTitles({ browser, fixture, origin });
       await browserOperations({ browser, fixture, origin });
       await browserAttachments({ browser, fixture, origin });
       await login('admin');
-      await page.goto(origin+'/manage');
-      const invites=page.locator('form').filter({has:page.getByLabel('Initial password (optional)',{exact:true})});
+      await page.goto(origin+'/settings/people');
+      await page.getByRole('button',{name:'Add person',exact:true}).click();
+      const invites=page.locator('form').filter({has:page.getByLabel('Full name',{exact:true})});
       const inviteEmail='invitation-browser@example.invalid';
       await invites.getByLabel('Full name',{exact:true}).fill('Invited browser customer');
       await invites.getByLabel('Email',{exact:true}).fill(inviteEmail);
       await invites.getByRole('button',{name:/Add person/}).press('Enter');
-      const inviteRecord=page.locator('details.person').filter({hasText:inviteEmail});
+      const inviteRecord=page.locator('tr[data-person]').filter({hasText:inviteEmail});
       await inviteRecord.waitFor();
       const legacyInvitation=randomBytes(32).toString('hex');
       await database().query(`INSERT INTO recovery_tokens(token_hash,tenant_id,user_id,expires_at)
         SELECT $1,tenant_id,id,now()+interval '30 minutes' FROM users WHERE tenant_id=$2 AND email=$3`,
       [createHash('sha256').update(legacyInvitation).digest('hex'),fixture.businesses.cedar,inviteEmail]);
-      await inviteRecord.locator('summary').press('Enter');
-      const issue=inviteRecord.getByRole('button',{name:'Create setup link',exact:true});
+      await inviteRecord.getByRole('button',{name:'Invited browser customer',exact:true}).press('Enter');
+      const person=page.getByRole('dialog',{name:'Invited browser customer',exact:true});
+      const issue=person.getByRole('button',{name:'Create setup link',exact:true});
       assert.equal(await issue.getAttribute('data-slot'),'button');
       await issue.press('Enter');
-      const setupLink=inviteRecord.getByLabel('Private setup link',{exact:true});
+      const setupLink=person.getByLabel('Private setup link',{exact:true});
       await setupLink.waitFor();
-      assert.equal(await setupLink.getAttribute('data-slot'),'input');
       assert.equal(await setupLink.getAttribute('type'),'password');
       assert.ok(await setupLink.evaluate(input=>input.readOnly));
       assert.equal((await post('reset',{token:legacyInvitation,password:fixture.password})).status,400);
       const invitePage=await browser.newPage({viewport:{width:375,height:812}});
       await invitePage.goto(await setupLink.inputValue());
-      await invitePage.getByRole('heading',{name:'Accept your Neander Customer Help Desk invitation',exact:true}).waitFor();
-      const newPassword=invitePage.getByLabel('New password',{exact:true});
-      assert.equal(await newPassword.getAttribute('data-slot'),'input');
+      await invitePage.getByRole('heading',{name:/^Join /}).waitFor();
+      const newPassword=invitePage.getByLabel('Password',{exact:true});
       assert.ok(await invitePage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await invitePage.screenshot({path:'test-results/invitation-mobile.png',fullPage:true});
       await newPassword.fill(fixture.password);
       await newPassword.press('Tab');
-      const setPassword=invitePage.getByRole('button',{name:'Set new password',exact:true});
+      await invitePage.keyboard.press('Tab');
+      const setPassword=invitePage.getByRole('button',{name:'Join',exact:true});
       assert.equal(await setPassword.getAttribute('data-slot'),'button');
       assert.ok(await setPassword.evaluate(button=>button===document.activeElement && button.matches(':focus-visible')));
       await invitePage.keyboard.press('Enter');
-      await invitePage.waitForURL(origin+'/login?reset=done');
+      await invitePage.waitForURL(origin+'/');
       await invitePage.close();
-      console.log('PASS: built-image shared setup and invitation controls, Inter font, 375px layout, keyboard focus, masked invite link and invite redemption.');
+      console.log('PASS: built-image shared setup and invitation controls, 375px layout, keyboard focus, masked invite link and invite redemption.');
       assert.deepEqual(errors,[]);
       console.log('PASS: built-container health/404/static assets, real Postgres sign-in/intake/replies/notes/resolve/reopen, server isolation, origin checks, session revocation, restart persistence and responsive Chromium smoke. Email delivery simulated separately; no live provider, managed preview or actual phone certified.');
     }

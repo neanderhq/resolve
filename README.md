@@ -36,11 +36,11 @@ pnpm db:seed:template
 pnpm dev
 ```
 
-Open http://127.0.0.1:3000. Sign in to **juniper-support** with admin@example.invalid (administrator), manager@example.invalid, agent@example.invalid or one of the three customer addresses (alex@example.invalid, jordan@example.invalid and bailey@example.invalid). Each account uses the password configured for that address. The .invalid addresses do not receive mail. Replace fictional accounts and rotate credentials before accepting real customer data. Rerunning initialization preserves all edited records and password hashes; it refuses an unrelated populated database.
+Open http://127.0.0.1:3000. Sign in with admin@example.invalid (administrator), manager@example.invalid, agent@example.invalid or one of the three customer addresses (alex@example.invalid, jordan@example.invalid and bailey@example.invalid). Each account uses the password configured for that address. The .invalid addresses do not receive mail. Replace fictional accounts and rotate credentials before accepting real customer data. Rerunning initialization preserves all edited records and password hashes; it refuses an unrelated populated database.
 
-Publish Neander Customer Help Desk in Neander and select **Set up Neander Customer Help Desk** on its sign-in page. Enter the email address you used to publish, then open the sign-in link to create the first administrator. In **People & teams**, add a staff or customer record with no initial password, then create a setup link on the person’s record. Share the link, workspace ID and recipient email through a private channel. The link expires after 30 minutes, and issuing a replacement invalidates the previous one.
+Publish Neander Customer Help Desk in Neander and select **Set up Neander Customer Help Desk** on its sign-in page. Enter the email address you used to publish, then open the sign-in link to create the first administrator. In **Settings → People**, add a person. They get an invitation by email and choose their own password. You can also create a setup link on the person’s record and send it to them through a private channel. An invitation works once, for seven days, and a new one replaces it.
 
-For scripted initialization without fictional fixtures, use `pnpm db:bootstrap` with BOOTSTRAP_WORKSPACE, BOOTSTRAP_BUSINESS, BOOTSTRAP_NAME and BOOTSTRAP_EMAIL; pipe the initial password on standard input. Bootstrap refuses an existing business database. Never use test fixtures or bootstrap to overwrite existing accounts.
+For scripted initialization without fictional fixtures, use `pnpm db:bootstrap` with BOOTSTRAP_BUSINESS, BOOTSTRAP_NAME and BOOTSTRAP_EMAIL (BOOTSTRAP_WORKSPACE sets the help centre address, which otherwise comes from the business name); pipe the initial password on standard input. Bootstrap refuses an existing business database. Never use test fixtures or bootstrap to overwrite existing accounts.
 
 ## Production and migrations
 
@@ -66,6 +66,6 @@ The integration and recovery suites own disposable loopback PostgreSQL container
 
 From a clean checkout with the project dependencies, Docker and Playwright Chromium available, run `pnpm gallery` to generate the ordered PNGs in `.neander/screenshots` from fictional data. `pnpm gallery --verify` captures twice using fresh app processes, databases and browser sessions, then compares their pixels without writing the checked-in PNGs.
 
-An administrator can enable Neander’s five-minute SLA routing, escalation and reminder checks under **People & teams → SLA policies & scheduled checks**. Neander Customer Help Desk can finish deferred SLA calculations in the background after ticket activity, even with scheduled checks disabled. Outbound dispatch and inbound mail still use the existing optional mail setup.
+An administrator can enable Neander’s five-minute SLA routing, escalation and reminder checks under **Settings → SLA policies → Scheduled checks**. Neander Customer Help Desk can finish deferred SLA calculations in the background after ticket activity, even with scheduled checks disabled. Outbound dispatch and inbound mail still use the existing optional mail setup.
 
 See [security](SECURITY.md), [limitations](docs/limitations.md), [permissions](docs/permissions.md), [operations](docs/operations.md) and [verification coverage](docs/testing.md). MIT licensed; starter provenance remains in docs/starter-provenance.json.

@@ -17,7 +17,7 @@ export async function openSetupClaim(page, origin) {
 }
 
 export const templateInbox = {
-  path: '/', heading: 'Your inbox. A little clearer.', content: tickets[0].subject, file: 'cover.png',
+  path: '/', heading: 'Tickets', content: tickets[0].subject, file: 'cover.png',
 };
 export const templateViews = [
   { path: `/tickets/${tickets[0].id}`, heading: tickets[0].subject, content: tickets[0].body, file: 'conversation.png' },

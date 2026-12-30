@@ -119,7 +119,7 @@ export async function lifecycleCases(fixture, sessions) {
   assert.equal(followupData.ticket.group_id, null);
   assert.equal(followupData.messages.length, 1);
   await rejected(ticketData(sessions.colleague, followup), 404);
-  await rejected(ticketData(sessions.agent, followup), 404);
+  assert.equal((await ticketData(sessions.agent, followup)).ticket.id, followup);
   assert.equal((await data('customer')).ticket.status, 'closed');
   await database().query('DELETE FROM rate_limits');
 }

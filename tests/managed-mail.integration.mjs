@@ -112,7 +112,9 @@ before(async () => {
   for (const key of ['admin', 'agent', 'customer', 'colleague', 'otherCustomer']) {
     uses[key] = await signIn({ ...people.users[key], password: people.password });
   }
-  legacyTicket = await createTicket('Legacy conversation');
+  // The tables are still old here, so this ticket is written the way they were.
+  legacyTicket = randomUUID();
+  await db.query('INSERT INTO tickets(id,tenant_id,requester_id,group_id,subject) VALUES($1,$2,$3,$4,$5)', [legacyTicket, tenant, people.users.customer.id, people.groups.cedar, 'Legacy conversation']);
   legacyRoute = 'f'.repeat(48);
   await db.query('INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id) VALUES($1,$2,$3,$4)',
     [legacyRoute, tenant, legacyTicket, people.users.customer.id]);
@@ -199,7 +201,7 @@ test('outbound persists the same signed request across a killed worker, competin
   const route = (await database().query('SELECT token,managed_alias FROM mail_reply_routes WHERE ticket_id=$1', [activeTicket])).rows[0];
   assert.equal(route.token, legacyRoute);
   assert.ok(replyAddress.includes('+' + route.managed_alias + '@'));
-  assert.equal(sent.subject, 'Neander Customer Help Desk: Legacy conversation');
+  assert.equal(sent.subject, 'Cedar Support (synthetic): Legacy conversation');
   assert.ok(sent.text.includes('/api/files/' + publicFile) && sent.html.includes('/api/files/' + publicFile));
   assert.ok(!JSON.stringify(sent).includes(privateFile) && !JSON.stringify(sent).includes('PRIVATE STAFF NOTE'));
   assert.equal((await downloadFile(uses.customer, publicFile)).filename, 'public.txt');
@@ -301,12 +303,14 @@ test('signed inbox advances empty pages, enforces route scope and sender authori
   const saved = await ticketData(uses.customer, activeTicket);
   assert.equal(saved.ticket.id, legacyTicket);
   assert.equal(saved.messages.filter(item => item.body === 'Persisted\uFFFDnative plain-text reply').length, 1);
-  assert.ok(!saved.messages.some(item => page.slice(1).some(mail => mail.text === item.body)));
+  assert.ok(!saved.messages.some(item => [page[1], page[2], page[3], page[5]].some(mail => mail.text === item.body)));
+  const notes = (await ticketData(uses.agent, activeTicket)).mailNotes;
+  assert.deepEqual(notes.map(note => note.shortened).sort(), [false, true]);
   assert.equal(saved.files.length, 1);
   await assert.rejects(ticketData(uses.otherCustomer, activeTicket), { status: 404 });
   assert.deepEqual((await database().query("SELECT outcome FROM mail_received WHERE provider_id LIKE 'ses:%' ORDER BY provider_id")).rows.map(row => row.outcome),
-    ['imported', 'triage', 'triage', 'suppressed-automatic', 'triage']);
-  assert.equal((await database().query('SELECT count(*)::int AS n FROM mail_intake WHERE tenant_id=$1', [tenant])).rows[0].n, 3);
+    ['imported', 'triage', 'imported', 'suppressed-automatic', 'imported']);
+  assert.equal((await database().query('SELECT count(*)::int AS n FROM mail_intake WHERE tenant_id=$1', [tenant])).rows[0].n, 1);
 });
 
 test('a configured workspace owns new bare-address mail while reply aliases keep their original tenant', async () => {
@@ -433,10 +437,10 @@ test('scheduled inbox rejects invalid addresses and retries a page after transie
     assert.equal((await tick()).status, 200);
     assert.deepEqual(await receipts(), page.map((mail, index) => ({
       provider_id: 'ses:' + mail.receipt_id, tenant_id: index === 3 ? null : tenant,
-      outcome: index === 1 ? 'imported' : 'rejected-address',
+      outcome: index === 1 || index === 2 ? 'imported' : 'rejected-address',
     })));
-    assert.deepEqual(await tickets(), [{ subject: page[1].subject }]);
-    assert.deepEqual(await messages(), [{ body: page[1].text }]);
+    assert.deepEqual((await tickets()).map(row => row.subject).sort(), [page[1].subject, page[2].subject]);
+    assert.deepEqual((await messages()).map(row => row.body).sort(), [page[1].text, page[2].text]);
     assert.equal((await db.query('SELECT 1 FROM mail_intake WHERE provider_id=ANY($1)',
       [page.map(mail => 'ses:' + mail.receipt_id)])).rowCount, 0);
   } finally {

@@ -1,5 +1,5 @@
 export type ComposerInput = Record<string, string>;
-export type ComposerRecovery = { body: string; mentions: string[]; baseVersion: number; draftVersion: number; submission: ComposerInput | null; saveAttempt: ComposerInput | null };
+export type ComposerRecovery = { body: string; mentions: string[]; files: { id: string; name: string; size: number }[]; baseVersion: number; draftVersion: number; submission: ComposerInput | null; saveAttempt: ComposerInput | null };
 const validId = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
 export function recoverComposer(raw: string | null, ticket: string, actor: string, kind: string): ComposerRecovery | null {
   if (!raw || raw.length > 150000) return null;
@@ -15,6 +15,9 @@ export function recoverComposer(raw: string | null, ticket: string, actor: strin
       if (!Array.isArray(mentions) || mentions.length > 20 || !mentions.every(validId) || new Set(mentions).size !== mentions.length) return null;
       if (field === 'saveAttempt' && !/^\d+$/.test(input.draft_version)) return null;
     }
-    return { body: saved.body, mentions: saved.mentions.sort(), baseVersion: saved.baseVersion, draftVersion: saved.draftVersion, submission: saved.submission, saveAttempt: saved.saveAttempt };
+    // Notes from before files could wait here have none.
+    const files = saved.files ?? [];
+    if (!Array.isArray(files) || files.length > 5 || !files.every(file => file && validId(file.id) && typeof file.name === 'string' && file.name.length <= 80 && Number.isSafeInteger(file.size))) return null;
+    return { body: saved.body, mentions: saved.mentions.sort(), files: files.map(({ id, name, size }) => ({ id, name, size })), baseVersion: saved.baseVersion, draftVersion: saved.draftVersion, submission: saved.submission, saveAttempt: saved.saveAttempt };
   } catch { return null; }
 }

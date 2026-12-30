@@ -147,7 +147,8 @@ test('authorized inbound mail creates SLA history, resumes pending clocks, and s
     assert.equal(await receiveWebhook(reply.raw, reply.headers, async () => assert.fail('Replay must not retrieve mail')), 'duplicate');
     assert.equal((await deliver({ ...incoming, id: randomUUID(), headers: { 'auto-submitted': 'auto-replied' } })).result, 'suppressed-automatic');
     assert.equal((await database().query('SELECT count(*)::int count FROM sla_events WHERE ticket_id=$1', [id])).rows[0].count, count);
-    assert.equal((await deliver({ ...incoming, id: randomUUID(), from: fixture.users.otherCustomer.email })).result, 'triage');
+    assert.equal((await deliver({ ...incoming, id: randomUUID(), from: fixture.users.otherCustomer.email })).result, 'imported');
+    assert.ok(!(await ticketData(sessions.admin, id)).messages.some(message => message.author_id !== fixture.users.customer.id));
     assert.equal((await ticketData(sessions.admin, id)).sla.responseAt, null);
   } finally { for (const name of names) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; } }
 });

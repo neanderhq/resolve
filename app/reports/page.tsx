@@ -1,21 +1,60 @@
+import type { ReactNode } from 'react';
+import { PageHeading, PanelHeading } from '@/components/house/app-shell';
+import { InitialsAvatar } from '@/components/house/initials-avatar';
+import { Fold, Notice, Numbers, ProgressBar } from '@/components/ui/display';
 import { ReportExportButton } from './export-button';
-import { reportData, reportDefinitions } from '../../lib/reports.ts';
-import { Shell, handlePageError, sessionToken } from '../ui';
+import { reportData } from '../../lib/reports.ts';
+import { duration } from '../status';
+import { DateLabel, handlePageError, sessionToken } from '../ui';
+import { titled } from '../../lib/page-title.ts';
 
+const counted = [
+  'Only tickets you can open now are counted, whenever they were created. Merged and archived tickets are left out.',
+  'Open means new, open or waiting for the customer. Age is the time since the ticket was created.',
+  'First response is the time until a person on staff first replied to the customer. Automatic messages and private notes do not count.',
+  'Resolution is the time until the ticket was last resolved. A ticket that was opened again counts only after it is resolved again.',
+  'Service targets use the business hours of the policy. A missed target stays missed. A ticket that is still running is not counted as a success.',
+  'Satisfaction is the average of all answers. Without answers there is no average.',
+  'Reports cover up to 10,000 tickets.',
+];
+
+const share = (part: number, whole: number) => whole ? part / whole * 100 : 0;
+/** A name, its bar and its number. The number says what the bar shows, so color is never needed. */
+function Bars({ label, whole, rows, tone = 'neutral' }: { label: string; whole: number; rows: { key: string; name: ReactNode; value: number }[]; tone?: 'neutral' | 'critical' }) {
+  return <ul aria-label={label} className="grid gap-3">{rows.map(row => <li key={row.key} className="grid gap-1.5">
+    <div className="flex justify-between gap-3"><span className="min-w-0 [overflow-wrap:anywhere]">{row.name}</span><span className="shrink-0 tabular-nums"><strong className="font-medium">{row.value}</strong> <span className="text-muted-foreground">of {whole}</span></span></div>
+    <ProgressBar percent={share(row.value, whole)} tone={tone} />
+  </li>)}</ul>;
+}
+export const metadata = titled('Reports');
 export default async function Reports() {
   const data = await reportData(await sessionToken()).catch(handlePageError);
-  if (data.oversized !== null) {
-    return <Shell user={data.user} active="reports"><div className="page-heading"><h1>Reports</h1></div><p role="alert">{data.oversized}</p></Shell>;
-  }
-  const mean = (value: number | null) => value === null ? 'Not available' : value.toFixed(2);
-  return <Shell user={data.user} active="reports"><div className="page-heading"><div><p className="eyebrow">Neander Customer Help Desk reports</p><h1>Reports</h1><p>Only conversations your account can currently access. As of <time dateTime={data.at.toISOString()}>{data.at.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' })} UTC</time>.</p></div><div className="report-summary-export max-sm:mt-4"><ReportExportButton url="/api/reports/export?kind=summary" filename="resolve-summary.csv">Download report CSV ↗</ReportExportButton></div></div>
-    <div className="report-sections">
-    <section className="panel"><h2>Ticket counts</h2><dl><dt>Visible tickets</dt><dd>{data.total}</dd><dt>Backlog</dt><dd>{data.backlog}</dd><dt>Reopen transitions</dt><dd>{data.reopens}</dd></dl><h3>Backlog aging (days)</h3><ul>{['Less than 1', '1 to less than 7', '7 to less than 30', '30 or more'].map((label, index) => <li key={label}>{label}: {data.aging[index]} / {data.backlog}</li>)}</ul><h3>Current workload</h3><ul>{data.workload.map(item => <li key={item.id}>{item.assignee}: {item.count} / {data.backlog}</li>)}</ul></section>
-    <section className="panel"><h2>Response and resolution</h2><p>First human public response: {mean(data.response.mean_minutes)} wall-clock minutes; {data.response.count} tickets; sum {mean(data.response.total_minutes)} minutes.</p><p>Latest completed resolution: {mean(data.resolution.mean_minutes)} wall-clock minutes; {data.resolution.count} tickets; sum {mean(data.resolution.total_minutes)} minutes.</p></section>
-    <section className="panel"><h2>SLA results</h2><p>Applied policy: {data.sla.eligible} / {data.total} visible tickets.</p><p>Response breached: {data.sla.response_breached} / {data.sla.eligible} eligible; response completed: {data.sla.response_completed} / {data.sla.eligible}.</p><p>Resolution breached: {data.sla.resolution_breached} / {data.sla.eligible} eligible; resolution completed: {data.sla.resolution_completed} / {data.sla.eligible}.</p><p>Eligible minus breached is not a pass count: it includes targets still in progress.</p></section>
-    <section className="panel"><h2>Satisfaction</h2><p>Answered: {data.satisfaction.answered} / {data.satisfaction.invited} invitations across resolution cycles.</p><p>Mean rating: {mean(data.satisfaction.mean)} / 5; rating sum {data.satisfaction.rating_sum} / {data.satisfaction.answered} answers. Positive (4–5): {data.satisfaction.positive} / {data.satisfaction.answered} answers.</p></section>
-    <section className="panel"><h2>Definitions and denominators</h2><ul>{reportDefinitions.map(definition => <li key={definition}>{definition}</li>)}</ul></section>
-    <section className="panel"><h2>Scoped ticket exports</h2><p>100 tickets per CSV page, ordered by ticket number. No private messages, file content, contact emails or feedback comments are exported. Each download rechecks access; do not combine pages across a changing dataset as an atomic snapshot.</p><nav aria-label="Ticket export pages" className="flex flex-wrap gap-2">{Array.from({ length: Math.max(1, Math.ceil(data.total / 100)) }, (_, index) => <ReportExportButton key={index} url={`/api/reports/export?page=${index + 1}`} filename="resolve-tickets.csv">{`Download ticket page ${index + 1}`}</ReportExportButton>)}</nav></section>
+  if (data.oversized !== null) return <><PageHeading title="Reports" /><Notice tone="warning" role="alert">{data.oversized}</Notice></>;
+  const time = (value: number | null) => value === null ? 'None yet' : duration(value);
+  const over = (count: number, nothing: string) => count ? `Average of ${count.toLocaleString('en-US')} ${count === 1 ? 'ticket' : 'tickets'}` : nothing;
+  const aging = ['Less than a day', '1 to 7 days', '7 to 30 days', '30 days or more'], pages = Math.max(1, Math.ceil(data.total / 100)), rated = data.satisfaction.mean !== null;
+  const nothing = (text: string) => <p className="text-muted-foreground">{text}</p>;
+  return <>
+    <PageHeading title="Reports" description={<>The tickets you can open now, as of <DateLabel date={data.at} time />.</>}>
+      <ReportExportButton url="/api/reports/export?kind=summary" filename="resolve-summary.csv">Download report</ReportExportButton>
+    </PageHeading>
+    <section data-panel="" aria-label="At a glance" className="mb-4 overflow-clip"><Numbers items={[
+      { name: 'Visible tickets', value: data.total.toLocaleString('en-US'), note: `${data.backlog.toLocaleString('en-US')} still open` },
+      { name: 'First response', value: time(data.response.mean_minutes), note: over(data.response.count, 'No reply from staff yet') },
+      { name: 'Resolution', value: time(data.resolution.mean_minutes), note: over(data.resolution.count, 'No resolved ticket yet') },
+      { name: 'Satisfaction', value: rated ? `${data.satisfaction.mean!.toFixed(1)} of 5` : 'None yet', note: `${data.satisfaction.answered} of ${data.satisfaction.invited} answered` },
+    ]} /></section>
+    <div className="grid gap-4 lg:grid-cols-2">
+      <section data-panel=""><PanelHeading title="Open tickets by age" description={`Reopened ${data.reopens} ${data.reopens === 1 ? 'time' : 'times'} so far.`} /><div className="px-6 pb-6">{data.backlog ? <Bars label="Open tickets by age" whole={data.backlog} rows={aging.map((name, index) => ({ key: name, name, value: data.aging[index] }))} /> : nothing('No open tickets.')}</div></section>
+      <section data-panel=""><PanelHeading title="Open tickets by person" description="Who they are assigned to now." /><div className="px-6 pb-6">{data.workload.length ? <Bars label="Open tickets by person" whole={data.backlog} rows={data.workload.map(item => ({ key: String(item.id), name: item.id !== 'unassigned' ? <span className="inline-flex items-center gap-2"><InitialsAvatar id={String(item.id)} name={item.assignee} size="tiny" />{item.assignee}</span> : item.assignee, value: item.count }))} /> : nothing('No open tickets.')}</div></section>
+      <section data-panel=""><PanelHeading title="Service targets" description={`${data.sla.eligible} of ${data.total} tickets have a policy. Those still running are in neither list.`} /><div className="grid gap-4 px-6 pb-6">{data.sla.eligible ? <>
+        <Bars label="Finished" whole={data.sla.eligible} rows={[{ key: 'response', name: 'First response given', value: data.sla.response_completed }, { key: 'resolution', name: 'Resolved', value: data.sla.resolution_completed }]} />
+        <Bars label="Missed" tone="critical" whole={data.sla.eligible} rows={[{ key: 'response', name: 'First response target missed', value: data.sla.response_breached }, { key: 'resolution', name: 'Resolution target missed', value: data.sla.resolution_breached }]} /></> : nothing('No ticket has a policy yet.')}</div></section>
+      <section data-panel=""><PanelHeading title="Satisfaction" description="Answers after a ticket was resolved." /><div className="px-6 pb-6">{data.satisfaction.invited ? <Bars label="Satisfaction answers" whole={data.satisfaction.invited} rows={[{ key: 'answered', name: 'Answered', value: data.satisfaction.answered }, { key: 'positive', name: 'Satisfied or very satisfied', value: data.satisfaction.positive }]} /> : nothing('Customers are asked once a ticket is resolved.')}</div></section>
     </div>
-  </Shell>;
+    <section data-panel="" className="mt-4 divide-y divide-edge">
+      <div><PanelHeading title="Ticket exports" description="A CSV file for every 100 tickets, in order of number. Private notes, files, email addresses and comments are left out." />
+        <nav aria-label="Ticket export pages" className="flex flex-wrap gap-2 px-6 pb-6">{Array.from({ length: pages }, (_, index) => <ReportExportButton key={index} url={`/api/reports/export?page=${index + 1}`} filename="resolve-tickets.csv">{pages === 1 ? 'Download tickets' : `Download ticket page ${index + 1}`}</ReportExportButton>)}</nav></div>
+      <Fold title="How these numbers are counted"><ul className="grid list-disc gap-1.5 ps-5 text-muted-foreground">{counted.map(line => <li key={line}>{line}</li>)}</ul></Fold></section>
+  </>;
 }

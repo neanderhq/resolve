@@ -1,3 +1,4 @@
+import { choose, chosen, saved } from './page-actions.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { database } from '../lib/db.ts';
@@ -25,8 +26,8 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     return response.json();
   }
   async function saveEditor(status) {
-    if (status) await admin.getByRole('combobox', { name: 'Publication state', exact: true }).selectOption(status);
-    await Promise.all([admin.waitForNavigation({ waitUntil: 'load' }), admin.getByRole('button', { name: 'Save article', exact: true }).click()]);
+    if (status) await choose(admin.getByRole('combobox', { name: 'Status', exact: true }), status);
+    await saved(admin, admin.getByRole('button', { name: 'Save article', exact: true }));
   }
   async function absent(page, path, secrets) {
     const response = await page.request.get(origin + path);
@@ -39,12 +40,16 @@ export async function browserKnowledge({ browser, fixture, origin }) {
   try {
     await login(admin, 'admin'); await login(customer, 'customer'); await login(foreign, 'otherAdmin'); await login(colleague, 'colleague');
     await admin.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Knowledge base', exact: false }).click();
+    await admin.getByRole('tab', { name: /^Categories/ }).click();
+    await admin.getByRole('button', { name: 'Add category', exact: true }).click();
     await admin.getByRole('textbox', { name: 'Category name', exact: true }).fill(marker);
-    await Promise.all([admin.waitForNavigation({ waitUntil: 'load' }), admin.getByRole('button', { name: 'Add category', exact: true }).click()]);
+    await saved(admin, admin.getByRole('dialog').getByRole('button', { name: 'Add category', exact: true }));
+    await admin.getByRole('tab', { name: /^Articles/ }).click();
+    await admin.getByRole('button', { name: 'New article', exact: true }).click();
     await admin.getByRole('textbox', { name: 'Article title', exact: true }).fill(marker + ' original');
-    await admin.getByRole('combobox', { name: 'Category', exact: true }).selectOption({ label: marker });
-    await admin.getByRole('combobox', { name: 'Owner', exact: true }).selectOption(fixture.users.agent.id);
-    await admin.getByRole('combobox', { name: 'Visibility', exact: true }).selectOption('public');
+    await choose(admin.getByRole('combobox', { name: 'Category', exact: true }), { label: marker });
+    await choose(admin.getByRole('combobox', { name: 'Owner', exact: true }), fixture.users.agent.id);
+    await choose(admin.getByRole('combobox', { name: 'Visibility', exact: true }), 'public');
     const unsafe = '<script>window.knowledgeUnsafe=1</script> Plain text, not executable.';
     await admin.getByRole('textbox', { name: 'Article text', exact: true }).fill(unsafe);
     await saveEditor();
@@ -57,8 +62,8 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     await anonymous.goto(origin + '/help');
     await anonymous.getByRole('textbox', { name: 'Business workspace', exact: true }).fill('synthetic-cedar');
     await Promise.all([anonymous.waitForURL(origin + root), anonymous.getByRole('button', { name: 'Open help centre', exact: true }).click()]);
-    await anonymous.getByRole('textbox', { name: 'Search help', exact: true }).fill(marker);
-    await Promise.all([anonymous.waitForNavigation({ waitUntil: 'load' }), anonymous.getByRole('button', { name: 'Search articles', exact: true }).click()]);
+    await anonymous.getByRole('searchbox', { name: 'Search help', exact: true }).fill(marker);
+    await anonymous.waitForURL(/[?&]q=/);
     await anonymous.getByRole('link', { name: marker + ' original', exact: true }).click();
     await anonymous.locator('.help-article').getByText(unsafe, { exact: true }).waitFor();
     assert.equal(await anonymous.locator('.help-article script').count(), 0);
@@ -88,14 +93,14 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     assert.equal((await anonymous.request.get(origin + '/help/synthetic-harbor/' + id)).status(), 404);
     await action(customer, 'customer', 'knowledge-restore', { id, version: '3', revision: '1' }, 403);
     await action(admin, 'admin', 'knowledge-save', { ...base, id, version: '3', title: marker + ' concurrent', body: unsafe });
-    await admin.locator('summary').filter({ hasText: /^Revision 1 ·/ }).click();
-    await admin.getByRole('button', { name: 'Restore revision 1 as draft', exact: true }).click();
+    await admin.locator('summary').filter({ hasText: /^Version 1 ·/ }).click();
+    await admin.getByRole('button', { name: 'Restore version 1 as draft', exact: true }).click();
     await admin.getByRole('alert').getByText('This article changed. Reload before saving.', { exact: true }).waitFor();
     await admin.reload();
-    await admin.locator('summary').filter({ hasText: /^Revision 1 ·/ }).click();
-    await Promise.all([admin.waitForNavigation({ waitUntil: 'load' }), admin.getByRole('button', { name: 'Restore revision 1 as draft', exact: true }).click()]);
+    await admin.locator('summary').filter({ hasText: /^Version 1 ·/ }).click();
+    await saved(admin, admin.getByRole('button', { name: 'Restore version 1 as draft', exact: true }));
     assert.equal(await admin.getByRole('textbox', { name: 'Article title', exact: true }).inputValue(), marker + ' original');
-    assert.equal(await admin.getByRole('combobox', { name: 'Publication state', exact: true }).inputValue(), 'draft');
+    assert.equal(await chosen(admin.getByRole('combobox', { name: 'Status', exact: true })), 'draft');
     assert.equal((await anonymous.request.get(origin + root + '/' + id)).status(), 404);
     await saveEditor('archived');
     assert.equal((await customer.request.get(origin + root + '/' + id)).status(), 404);
@@ -119,9 +124,9 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     assert.equal(await colleague.locator('.satisfaction').count(), 0);
     await action(colleague, 'colleague', 'satisfaction-answer', { invitation_id: first.id, rating: '5' }, 404);
     const comment = marker + ' private feedback';
-    await customer.getByRole('combobox', { name: 'Rating', exact: true }).selectOption('5');
+    await choose(customer.getByRole('combobox', { name: 'Rating', exact: true }), '5');
     await customer.getByRole('textbox', { name: 'Comment (optional)', exact: true }).fill(comment);
-    await Promise.all([customer.waitForNavigation({ waitUntil: 'load' }), customer.getByRole('button', { name: 'Send satisfaction response', exact: true }).click()]);
+    await saved(customer, customer.getByRole('button', { name: 'Send satisfaction response', exact: true }));
     await customer.getByText('Thank you · 5/5', { exact: true }).waitFor();
     await customer.reload();
     assert.equal(await customer.getByRole('button', { name: 'Send satisfaction response', exact: true }).count(), 0);
@@ -133,8 +138,8 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     await customer.reload();
     await customer.getByRole('heading', { name: 'Resolution 2', exact: true }).waitFor();
     await customer.getByText('Thank you · 5/5', { exact: true }).waitFor();
-    await customer.getByRole('combobox', { name: 'Rating', exact: true }).selectOption('3');
-    await Promise.all([customer.waitForNavigation({ waitUntil: 'load' }), customer.getByRole('button', { name: 'Send satisfaction response', exact: true }).click()]);
+    await choose(customer.getByRole('combobox', { name: 'Rating', exact: true }), '3');
+    await saved(customer, customer.getByRole('button', { name: 'Send satisfaction response', exact: true }));
     await customer.getByText('Thank you · 3/5', { exact: true }).waitFor();
     const invitations = (await database().query('SELECT * FROM satisfaction_invitations WHERE ticket_id=$1 ORDER BY cycle', [ticket])).rows;
     assert.equal(invitations.length, 2); assert.deepEqual(invitations[0], recorded); assert.equal(invitations[1].comment, '');
@@ -143,6 +148,13 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     await customer.setViewportSize({ width: 390, height: 844 });
     await customer.goto(origin + root);
     assert.ok(await customer.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Responsive help has no horizontal overflow');
+    await admin.goto(origin + '/manage/knowledge'); await admin.locator('tbody a').first().click(); await admin.waitForURL(/knowledge\/[a-f0-9-]{36}/);
+    // Text that is not saved is never lost without a question.
+    const text = admin.getByRole('textbox', { name: 'Article text', exact: true }), kept = await text.inputValue(), address = admin.url();
+    await text.fill('Not saved yet'); await admin.getByRole('link', { name: 'Reports', exact: true }).click();
+    await admin.getByRole('button', { name: 'Keep editing', exact: true }).click(); assert.equal(await text.inputValue(), 'Not saved yet'); assert.equal(admin.url(), address);
+    await admin.getByRole('link', { name: 'Reports', exact: true }).click(); await admin.getByRole('button', { name: 'Leave', exact: true }).click(); await admin.waitForURL(origin + '/reports');
+    await admin.goto(address); assert.equal(await text.inputValue(), kept);
     assert.deepEqual(errors, []);
     console.log('PASS: knowledge Chromium covers anonymous/customer/staff/business HTML/RSC isolation, plain-text safety, categories/owners, draft/review/publish/archive, immutable restore/conflicts and requester-only satisfaction cycles/replay/privacy without queued mail.');
   } finally { await Promise.all(contexts.map(context => context.close())); }

@@ -1,3 +1,4 @@
+import { choose } from './page-actions.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -90,9 +91,13 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
     const triageResponse = await post('customer', 'create-ticket', { subject: 'HTTP triage scope', body: 'Ungrouped customer intake' });
     assert.equal(triageResponse.status(), 200);
     const triagePath = (await triageResponse.json()).redirect;
-    for (const key of ['agent', 'manager', 'outsideAgent', 'outsideManager']) {
+    // Without a group it waits for all staff. In a group only its members can open it.
+    const waiting = { ...recordInput, ticket_id: triagePath.split('/').pop() };
+    for (const key of ['agent', 'manager', 'outsideAgent', 'outsideManager']) await navigate(key, origin + triagePath, 200);
+    assert.equal((await post('agent', 'assign', waiting)).status(), 200);
+    for (const key of ['outsideAgent', 'outsideManager']) {
       await navigate(key, origin + triagePath, 404);
-      for (const operation of ['reply', 'note', 'status', 'assign']) assert.equal((await post(key, operation, { ...recordInput, ticket_id: triagePath.split('/').pop() })).status(), 404);
+      for (const operation of ['reply', 'note', 'status', 'assign']) assert.equal((await post(key, operation, waiting)).status(), 404);
     }
     const unavailable = async key => {
       const { page } = roles[key];
@@ -102,8 +107,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
         await navigate(key, `${origin}/?queue=${queue}`);
         assert.equal(await page.locator(`a[href="/tickets/${ticketId}"]`).count(), 0, `${key} queue ${queue}`);
         assert.ok(!(await page.content()).includes('SYNTHETIC-PRIVATE-STAFF-ONLY'));
-        assert.equal(await page.locator('.stat-card strong').nth(0).innerText(), '0');
-        assert.equal(await page.locator('.stat-card strong').nth(1).innerText(), '0');
+        for (const tab of ['open', fixture.users[key].role === 'customer' ? 'resolved' : 'mine']) assert.equal(await page.locator(`[data-queue="${tab}"] [data-count-badge]`).innerText(), '0');
       }
       for (const operation of ['reply', 'note', 'status', 'assign']) {
         const expected = fixture.users[key].role === 'customer' && ['note', 'assign'].includes(operation) ? 403 : 404;
@@ -117,7 +121,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
       await hiddenContact(key, '/tickets/new', fixture.users.customer);
       assert.equal(await page.locator(`option[value="${fixture.users.customer.id}"]`).count(), 0);
       if (fixture.users[key].role !== 'customer') {
-        await hiddenContact(key, '/manage', fixture.users.customer, key === 'otherAdmin' ? fixture.users.otherCustomer : undefined);
+        await hiddenContact(key, '/settings/people', fixture.users.customer, key === 'otherAdmin' ? fixture.users.otherCustomer : undefined);
       }
     }
     for (const key of ['agent', 'manager', 'outsideAgent', 'outsideManager', 'customer', 'colleague', 'otherOrg', 'otherAgent', 'otherManager', 'otherCustomer']) {
@@ -130,7 +134,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
       for (const operation of ['reply', 'note', 'status', 'assign']) assert.equal((await post(key, operation, recordInput)).status(), 200, `${key} authorized ${operation}`);
       assert.equal((await post(key, 'assign', { ...recordInput, group_id: fixture.groups.restricted })).status(), 403);
       assert.equal((await post(key, 'assign', { ...recordInput, group_id: '' })).status(), 403);
-      await hiddenContact(key, '/manage', fixture.users.outsideAgent);
+      await hiddenContact(key, '/settings/people', fixture.users.outsideAgent);
       await navigate(key, origin + '/tickets/new');
       assert.equal(await page.locator(`option[value="${fixture.groups.restricted}"]`).count(), 0);
       assert.equal((await post(key, 'create-ticket', { subject: 'No foreign requester', body: 'Denied', requester_id: fixture.users.otherCustomer.id, group_id: fixture.groups.cedar })).status(), 400);
@@ -139,11 +143,18 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
       assert.equal((await post(key, 'create-ticket', { subject: 'No outside group intake', body: 'Denied', requester_id: fixture.users.customer.id, group_id: fixture.groups.restricted })).status(), 404);
     }
     const adminPage = roles.admin.page;
-    await navigate('admin', origin + '/manage');
+    await navigate('admin', origin + '/settings/people');
+    await adminPage.getByRole('button', { name: 'Add person', exact: true }).click();
     assert.equal(await adminPage.locator('select[name="role"] option[value="manager"]').count(), 1);
     await navigate('admin', ticketUrl);
-    await adminPage.getByRole('combobox', { name: 'Grant organization', exact: true }).selectOption(fixture.orgs.atlas);
+    const access = adminPage.locator('summary').filter({ hasText: /^Ticket access/ });
+    await access.click();
+    await choose(adminPage.getByRole('combobox', { name: 'Grant organization', exact: true }), fixture.orgs.atlas);
     await adminPage.getByRole('button', { name: 'Grant organization access', exact: true }).click();
+    const granted = adminPage.locator('details').filter({ has: adminPage.locator('summary').filter({ hasText: 'Ticket access (1)' }) });
+    await granted.waitFor();
+    // It stays open after saving. Only a closed one needs a click.
+    if (!await granted.evaluate(fold => fold.open)) await granted.locator('summary').first().click();
     await adminPage.getByRole('button', { name: 'Revoke Atlas Studio (synthetic)', exact: true }).waitFor();
     await screenshot(adminPage, 'test-results/ticket-explicit-grants.png');
     const colleaguePage = roles.colleague.page;
@@ -159,7 +170,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
       await navigate(key, ticketUrl);
       const content = await roles[key].page.content();
       assert.equal(content.includes('SYNTHETIC-PRIVATE-STAFF-ONLY'), fixture.users[key].role !== 'customer');
-      assert.equal(await roles[key].page.locator('select[name="assignee_id"]').count(), 0);
+      assert.equal(await roles[key].page.getByRole('button', { name: 'Edit details', exact: true }).count(), 0);
       for (const operation of ['reply', 'status']) assert.equal((await post(key, operation, recordInput)).status(), 200);
       assert.equal((await post(key, 'note', recordInput)).status(), fixture.users[key].role === 'customer' ? 403 : 200);
       assert.equal((await post(key, 'assign', recordInput)).status(), fixture.users[key].role === 'customer' ? 403 : 404);
@@ -169,7 +180,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
     for (const key of ['agent', 'manager']) {
       assert.equal((await post('admin', 'membership', { group_id: fixture.groups.cedar, user_id: fixture.users[key].id, remove: 'yes' })).status(), 200);
       await unavailable(key);
-      await hiddenContact(key, '/manage', fixture.users.customer);
+      await hiddenContact(key, '/settings/people', fixture.users.customer);
       assert.equal((await post('admin', 'membership', { group_id: fixture.groups.cedar, user_id: fixture.users[key].id })).status(), 200);
     }
     for (const [kind, target] of [['user', fixture.users.otherCustomer.id], ['organization', fixture.orgs.harbor]]) assert.equal((await post('admin', 'ticket-grant', { ticket_id: ticketId, kind, target_id: target })).status(), 404);
@@ -178,7 +189,7 @@ export async function browserPermissions({ browser, fixture, origin, ticketUrl }
     try {
       assert.equal((await post('admin', 'deactivate-contact', { id: fixture.users.manager.id })).status(), 200);
       for (const operation of ['reply', 'note', 'status', 'assign', 'ticket-grant', 'contact', 'organization', 'group', 'membership', 'update-contact', 'deactivate-contact', 'create-ticket']) assert.equal((await post('manager', operation, recordInput)).status(), 401);
-      for (const path of ['/', '/manage', '/tickets/new', '/tickets/' + ticketId]) {
+      for (const path of ['/', '/settings/people', '/tickets/new', '/tickets/' + ticketId]) {
         await navigate('manager', origin + path);
         assert.ok(roles.manager.page.url().includes('/login'));
       }

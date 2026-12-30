@@ -1,9 +1,11 @@
 import { type NextRequest, NextResponse } from 'next/server.js';
-import { completeFirstSetup, requestFirstSetupLink, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
+import { completeFirstSetup, requestFirstSetupLink, changePassword, invitationState, signIn, signOut, requestRecovery, resetPassword } from '../../../../lib/auth.ts';
 import { issueInvitation, mutate, slaPolicyData } from '../../../../lib/resolve.ts';
 import { enableManagedAutomation } from '../../../../lib/managed-automation.ts';
+import { markSchedule } from '../../../../lib/schedule-status.ts';
 import { AppError, cookieOptions, SESSION_COOKIE, validateOrigin } from '../../../../lib/security.ts';
 import { COMPOSER_BROWSER_COOKIE, bindComposerBrowser, composerBrowserMaxAge, composerBrowserToken } from '../../../../lib/composer-logout-server.ts';
+import { Overtaken } from '../../../../lib/overtaken.ts';
 import { transaction } from '../../../../lib/db.ts';
 
 export const runtime = 'nodejs';
@@ -42,14 +44,16 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       await requestFirstSetupLink(input);
       return NextResponse.json({ message: 'If this is the publisher’s email, you’ll receive a sign-in link.' }, { headers: { 'Cache-Control': 'no-store' } });
     }
+    else if (operation === 'invitation') return NextResponse.json(await invitationState(input), { headers: { 'Cache-Control': 'no-store' } });
     else if (operation === 'invite') {
       const invitation = await issueInvitation(session, input);
-      return NextResponse.json({ invitation }, { headers: { 'Cache-Control': 'no-store' } });
+      return NextResponse.json(invitation ? { invitation } : { sent: true }, { headers: { 'Cache-Control': 'no-store' } });
     }
     else if (operation === 'enable-schedule') {
       const { user } = await slaPolicyData(session);
       await enableManagedAutomation(user.tenant_id);
-      return NextResponse.json({ message: 'Scheduled SLA checks enabled. Neander runs them every five minutes.' }, { headers: { 'Cache-Control': 'no-store' } });
+      await markSchedule(user.tenant_id, 'enabled');
+      redirect = '/settings/sla';
     }
     else if (operation === 'logout') {
       const composerLogout = await signOut(session, browser, input.composer_actor_id ?? null, pageBrowser);
@@ -63,7 +67,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       return response;
     }
     else if (operation === 'recover') { await requestRecovery(input); return NextResponse.json({ message: 'If an active account matches, a recovery email has been requested. Check your inbox; delivery depends on your mail provider.' }, { headers: { 'Cache-Control': 'no-store' } }); }
-    else if (operation === 'reset') { await resetPassword(input); redirect = '/login?reset=done'; }
+    else if (operation === 'reset') { newSession = await resetPassword(input); redirect = newSession ? '/' : '/login?reset=done'; }
+    else if (operation === 'own-password') { await changePassword(session, input); redirect = '/settings/profile'; }
     else {
       redirect = await mutate(session, operation, input);
       if (operation === 'save-draft') return NextResponse.json({ message: 'Draft saved to your account.', version: Number(input.draft_version) + 1 }, { headers: { 'Cache-Control': 'no-store' } });
@@ -76,12 +81,12 @@ export async function POST(request: NextRequest, context: { params: Promise<{ op
       response.cookies.set(SESSION_COOKIE, issuedSession, options);
       if (boundBrowser) response.cookies.set(COMPOSER_BROWSER_COOKIE, boundBrowser, { ...options, maxAge: composerBrowserMaxAge });
     }
-    if (operation === 'reset') response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });
+    if (operation === 'reset' && !newSession) response.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 });
     return response;
   } catch (error) {
     const duplicate = typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
     const status = error instanceof AppError ? error.status : duplicate ? 409 : 503;
     const message = error instanceof AppError ? error.message : duplicate ? 'That name or email already exists in this business.' : 'Neander Customer Help Desk could not complete this request. Ask your administrator to check the database connection and migrations.';
-    return NextResponse.json({ error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ error: message, ...(error instanceof Overtaken ? { next: error.next, what: error.what } : {}) }, { status, headers: { 'Cache-Control': 'no-store' } });
   }
 }

@@ -16,16 +16,42 @@ submits them. New managed replies can reuse the same ticket and recipient throug
 a separate inbox alias. Links addressed to a historical provider domain still
 require that domain and route.
 
-An administrator enables scheduled checks in **People & teams → SLA policies &
-local automation**. Each invocation processes a bounded batch of outgoing mail
+An administrator enables scheduled checks in **Settings → SLA policies**. Each invocation processes a bounded batch of outgoing mail
 and one inbox page for that business. The poll saves its cursor transactionally
 even when the page is empty. It starts again when the cursor reaches the end.
 Resolve checks business, sender authentication, recipient and ticket access
 before appending an inbound reply. A bare inbox address creates new requests
 in the only business on a single-business install. On a multi-business install,
-set the optional `RESOLVE_INBOUND_WORKSPACE` to the workspace ID for new inbox
-requests. Ticket-specific reply aliases keep their original business routing. Unknown or unauthenticated senders
-reaching a known route go to staff triage. Duplicate receipts are ignored.
+set the optional `RESOLVE_INBOUND_WORKSPACE` to the workspace ID (**Settings → Company → Help centre address**) for new inbox
+requests. Ticket-specific reply aliases keep their original business routing.
+
+### Email that becomes a ticket
+
+Apply additive migration `018_open_email_intake.sql`. From then on:
+
+- Any sender opens a ticket. A new sender becomes a customer contact without a
+  sign-in. A message joins an existing ticket only when it uses that person's own
+  reply address, the sender is confirmed and the person can still open the ticket.
+  Everything else opens a ticket of its own, and staff see why.
+- These wait in **Email triage** for an administrator: email from a staff address,
+  from an inactive account, an unconfirmed email that names a customer who has a
+  sign-in, and more than 20 new requests from one sender in an hour.
+- Automatic replies, bounces, bulk email and the app's own addresses are ignored.
+  The same receipt, the same Message-ID, or the same words from one sender within
+  an hour when an email has no Message-ID, make one ticket.
+- A confirmed sender gets "We got your request" with the ticket number and no
+  request text, at most three times in 24 hours. Unconfirmed senders and
+  addresses that belong to machines get none.
+- **Mark as spam** takes a ticket out of lists, reports and automation and keeps
+  later email from that address in the Spam tab. **Not spam** undoes both.
+  Marking an unconfirmed email never affects confirmed email from the address.
+- A new ticket is announced to its group's members, or to all staff when it has no
+  group. Administrators hear of it when nobody works in the group. People also hear of tickets assigned to them and of customer
+  answers. Everyone can switch each kind off in their profile. Access and the
+  choice are checked again right before sending.
+
+**Settings → SLA policies** shows whether checks really run: On, Starting,
+Problem, Stopped or Off, with the time of the last finished check.
 
 Ticket replies and password-reset requests use an immutable envelope and one
 idempotency key per logical message. Resolve encrypts the retry envelope with the
@@ -45,6 +71,18 @@ copies. Dashboard indicators carry no guarantee of inbox delivery. Recovery
 links still expire after 30 minutes and remain single use. Recovery requests use
 a generic acknowledgement for matching and nonmatching accounts.
 
+Invitations go out the same way, from **Settings → People**. They are valid for
+seven days and work once; a new one ends the earlier ones, and accepting signs the
+person in. An administrator can also create a link and pass it on. The list shows
+whether an invitation is waiting, sent, refused or over.
+
+The company name and logo from **Settings → Company** stand in every email. The logo
+is public under an address that changes with each picture; mail programs may block
+pictures, so the name is always there as text. The sender name itself comes from the
+email binding. A requester who has never set a password gets answers without links
+into the app. When one sender opens more than three tickets by email in 24 hours,
+administrators get one summary for the rest.
+
 The published inbox supplies plain text and limited headers. The managed email
 API has no inbound attachment bytes or attachment inventory, and no application
 feed for delivered, delayed, bounced or complained events. Its receipts expire
@@ -60,8 +98,8 @@ Public files present at the first attempt get per-file links; every new payload
 also links to the signed-in conversation, including files uploaded later.
 Downloading requires a current session and current ticket/file access. Private
 notes/files never enter email or customer file lists. Previously snapshotted
-payloads are not rewritten. Validated UTF-8 TXT, PDF, JPEG and PNG files are supported (256 KiB each;
-five/message; 100/ticket). Apply additive migration `011_attachment_formats.sql`
+payloads are not rewritten. Validated UTF-8 TXT, PDF, JPEG and PNG files are supported (10 MB each;
+five/message; 100/ticket; 200 MB per person and day). Apply additive migration `011_attachment_formats.sql`
 explicitly with `pnpm db:migrate` before enabling the new formats; existing bytes
 and relations are retained. PDF.js parses every page and Sharp fully decodes images
 on the server; extensions, MIME declarations and contents must agree. Malformed,
@@ -156,3 +194,28 @@ changed retries conflict. Only the current original requester may read/answer,
 not shared customers or staff. Answers are separate from public messages/mail.
 **Delivery is portal-only:** no invitation email or extra outbox item is generated;
 live email delivery is not claimed. Scoped satisfaction reporting is available in Reports.
+
+## Files, search and team replies
+
+A file is sent to the server as soon as it is added to a message and waits in
+`pending_files`, where only its author can use or remove it. Sending the message
+moves its files to the ticket in the same transaction. Files that are never sent
+are deleted after one day. Pictures also get a small copy without camera data for
+the conversation; the download stays the original. Files are stored in PostgreSQL:
+plan database storage and backups for them, and keep request bodies of 10 MB plus
+form overhead possible in front of the app.
+
+Migration `020_search_replies_files.sql` adds the word index for messages. Creating
+it reads every message once, so allow time for it on a large database. Searching
+uses the same visibility rule as the ticket list, and never shows customers that a
+private note matched. Replies for the whole team are under **Settings → Team
+replies**; administrators and managers change them.
+
+## Sign-in
+
+People sign in with their email address and password. One app holds one company, so
+the server finds it by itself and ignores a workspace that an old form or saved
+bookmark still sends. If a database ever holds more than one company, the sign-in
+and recovery pages ask for the business workspace as well, and the server refuses a
+request without it. It never guesses a company. First setup makes the help centre
+address from the business name, or takes `RESOLVE_INBOUND_WORKSPACE` when that is set.
