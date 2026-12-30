@@ -2,20 +2,22 @@
 import { startTransition, useEffect, useLayoutEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type SyntheticEvent } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { AtSign, BarChart3, BookOpen, Inbox, LifeBuoy, MailWarning, Settings, X } from 'lucide-react';
+import { BarChart3, Bell, BookOpen, Inbox, LifeBuoy, MailWarning, Settings, X } from 'lucide-react';
 import { AppShell, type Destination } from '@/components/house/app-shell';
-import { LogoLoader } from '@/components/house/loader';
 import { PageEnter } from '@/components/house/motion';
 import { ProductIcon, productName } from '@/components/house/shell';
 import { Button } from '@/components/ui/button';
+import { openWindow } from '@/components/ui/dialog';
 import { notifyComposerLogout, storedComposerBrowser } from '../lib/composer-logout.ts';
 import { forgetPages, held } from './held.ts';
+import { NotificationsDrawer } from './notifications-drawer';
+import { ProductLoader } from './product-loader';
 import { SettingsFrame } from './settings-frame';
 import { settingsMenu } from './settings-menu.ts';
 import { roleLabel } from './status';
 import { Toast } from './toast';
 
-type FrameUser = { id: string; name: string; email: string; role: string; business: string; slug: string; logo: string | null };
+type FrameUser = { id: string; name: string; email: string; role: string; business: string; slug: string; logo: string | null; unread: number };
 
 // What one page tells the frame around it: the record's name, and the browser its composer belongs to.
 type Info = { label?: string; composerBrowser?: string };
@@ -29,19 +31,21 @@ export function PageInfo({ label, composerBrowser }: Info) {
   return null;
 }
 
-function destinations(user: FrameUser): { caption: string; items: Destination[] }[] {
+function destinations(user: FrameUser, unread: number): { caption: string; items: Destination[] }[] {
   const staff = user.role !== 'customer', admin = user.role === 'admin';
   const help = { href: `/help/${user.slug}`, label: 'Help centre', icon: LifeBuoy }, tickets = { href: '/', label: 'Tickets', icon: Inbox };
-  return [{ caption: 'Workspace', items: staff ? [tickets, { href: '/notifications', label: 'Mentions', icon: AtSign }, ...(admin ? [{ href: '/intake', label: 'Email triage', icon: MailWarning }] : []),
+  return [{ caption: 'Workspace', items: staff ? [tickets, { href: notifications, label: 'Notifications', icon: Bell, count: unread || undefined }, ...(admin ? [{ href: '/intake', label: 'Email triage', icon: MailWarning }] : []),
     help, { href: '/manage/knowledge', label: 'Knowledge base', icon: BookOpen }, { href: '/reports', label: 'Reports', icon: BarChart3 }] : [tickets, help] }];
 }
+// No page: it opens a drawer over the one that is there. The address works for a new tab.
+const notifications = '/notifications';
 const manage: Destination[] = [{ href: '/settings/profile', label: 'Settings', icon: Settings }];
 const inSettings = (path: string) => path.startsWith('/settings');
 const inside = (path: string, href: string) => path === href || (href === '/' ? path.startsWith('/tickets/') : href === '/settings/profile' ? inSettings(path) : path.startsWith(href + '/'));
 
 const appPage = (link: HTMLAnchorElement) => {
   const url = new URL(link.href);
-  return !link.target && !link.hasAttribute('download') && url.origin === window.location.origin && !/^\/(api|samples|login)(\/|$)/.test(url.pathname) ? url : null;
+  return !link.target && !link.hasAttribute('download') && url.origin === window.location.origin && !/^\/(api|samples|login|notifications)(\/|$)/.test(url.pathname) ? url : null;
 };
 /** Pages come ahead on hover and focus. One that was open before shows at once and is checked again quietly. */
 function useHeldPages(path: string) {
@@ -75,7 +79,7 @@ function useHeldPages(path: string) {
 
 /** The page that is still coming: the product's logo in the middle of its place. */
 function Loading({ path, role }: { path: string; role: string }) {
-  const logo = <LogoLoader label="Loading page" mark={<span className="grid size-full place-items-center bg-[var(--product-mark)] text-white [&>svg]:size-6"><ProductIcon /></span>} />;
+  const logo = <ProductLoader label="Loading page" />;
   // Inside Settings the title and the menu are already right; only the part beside them is still coming.
   return inSettings(path) ? <div data-page-loader=""><SettingsFrame role={role} target={path}><div className="grid min-h-80 place-items-center">{logo}</div></SettingsFrame></div>
     : <div data-page-loader="whole">{logo}</div>;
@@ -86,6 +90,9 @@ export function AppFrame({ user, children }: { user: FrameUser | null; children:
   // The page somebody asked for. The highlight moves to it at once, and a slow answer shows the logo (the wait is in app.css).
   const [target, setTarget] = useState<string | null>(null), [shown, setShown] = useState(path);
   const [error, setError] = useState(''), [signingOut, setSigningOut] = useState(false);
+  // The server's number counts until the drawer knows better.
+  const [unread, setUnread] = useState(user?.unread ?? 0), [counted, setCounted] = useState(user);
+  if (counted !== user) { setCounted(user); setUnread(user?.unread ?? 0); }
   const near = useHeldPages(path);
   if (shown !== path) { setShown(path); setTarget(null); }
 
@@ -121,7 +128,7 @@ export function AppFrame({ user, children }: { user: FrameUser | null; children:
     }
   }
 
-  const groups = destinations(user), all = [...groups[0].items, ...manage];
+  const groups = destinations(user, unread), all = [...groups[0].items, ...manage];
   const at = all.find(item => inside(path, item.href)), going = target ? all.find(item => inside(target, item.href)) : undefined;
   // Group / Page / Record. While the next page is on its way, the path already names it.
   const here = target ?? path, shownPage = going ?? at, part = inSettings(here) ? settingsMenu(user.role).flatMap(group => group.items).find(item => item.href === here) : undefined;
@@ -129,12 +136,13 @@ export function AppFrame({ user, children }: { user: FrameUser | null; children:
     : [{ label: groups[0].caption }, { label: shownPage.label, href: shownPage.href }, ...(shownPage.href === here || going ? [] : [{ label: page.label ?? (path === '/tickets/new' ? 'New ticket' : path.startsWith('/tickets/') ? 'Ticket' : 'Article') }])];
   return <div className="contents" onPointerOver={near} onFocus={near}><AppShell link={Link} brand={{ name: productName, href: '/', mark: <ProductIcon /> }} workspace={{ name: user.business, logo: user.logo }} groups={groups} manage={manage}
     account={{ id: user.id, name: user.name, role: roleLabel(user.role), email: user.email, signOut, signingOut }}
-    current={shownPage?.href ?? ''} crumbs={crumbs} onNavigate={(_, href) => go(href)}>
+    current={shownPage?.href ?? ''} crumbs={crumbs} onNavigate={(event, href) => { if (href !== notifications) return go(href); event.preventDefault(); openWindow('notifications'); }}>
     <div data-page-stack="" data-leaving={Boolean(target)}>
       <div onClick={followed}><PageEnter page={inSettings(path) ? '/settings' : path}>{children}</PageEnter></div>
       {target && <Loading path={target} role={user.role} />}
     </div>
     {error && <div role="alert" data-content-enter="" className="fixed right-4 bottom-4 z-50 flex max-w-sm items-start gap-2 rounded-xl border border-edge bg-popover p-3 ps-4 shadow-lg"><p className="py-2">{error}</p><Button type="button" variant="ghost" size="icon" aria-label="Dismiss" onClick={() => setError('')}><X aria-hidden="true" /></Button></div>}
+    {user.role !== 'customer' && <NotificationsDrawer onUnread={setUnread} onGo={go} />}
     <Toast />
   </AppShell></div>;
 }

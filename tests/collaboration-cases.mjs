@@ -80,7 +80,15 @@ export async function collaborationCases(fixture, sessions) {
   const sends = await Promise.allSettled([mutate(sessions.agent, 'note', { ...concurrent, submission_id: randomUUID() }), mutate(sessions.agent, 'note', { ...concurrent, submission_id: randomUUID() })]);
   assert.equal(sends.filter(result => result.status === 'fulfilled').length, 1);
   assert.equal(sends.find(result => result.status === 'rejected').reason.status, 409);
-  assert.equal((await notificationData(sessions.manager)).notifications.filter(item => item.ticket_id === id).length, 2);
+  const mine = async () => (await notificationData(sessions.manager)).notifications, all = await mine();
+  assert.equal(all.filter(item => item.ticket_id === id).length, 2);
+  await rejected(mutate(sessions.agent, 'read-all-notifications', { newest: all[0].id }), 404);
+  await rejected(mutate(sessions.customer, 'read-all-notifications', { newest: all[0].id }), 403);
+  const older = all.find(item => item.read_at);
+  await mutate(sessions.manager, 'read-all-notifications', { newest: older.id });
+  assert.equal((await mine())[0].read_at, null, 'A newer one stays unread');
+  await mutate(sessions.manager, 'read-all-notifications', { newest: all[0].id });
+  assert.ok((await mine()).every(item => item.read_at));
   await database().query('DELETE FROM rate_limits');
 }
 export async function draftRecoveryCases(fixture, sessions) {

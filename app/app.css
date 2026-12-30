@@ -146,3 +146,6 @@ body:has([data-bulk-bar][data-open="true"]) [data-toast-place] { bottom: calc(88
   [data-side-panel][data-above="true"]::before, [data-side-panel][data-below="true"]::after { opacity: 1; }
 }
 @media (prefers-reduced-motion: no-preference) { [data-side-panel]::before, [data-side-panel]::after { transition: opacity 160ms ease-out; } }
+
+/* Like a page, a drawer shows its loader only when it takes longer than a moment. */
+[data-drawer-loader] { animation: app-arrive 160ms ease-out 140ms both; }

@@ -28,6 +28,26 @@ export function openWindow(at: string) {
   openedHere = at; go("pushState", url)
 }
 
+/** A window without a button of its own, opened by `openWindow(at)` or by its address. */
+export function useAddressedWindow(at: string) {
+  const search = useSearchParams(), wanted = useSyncExternalStore(watchAddress, () => new URLSearchParams(window.location.search).get("open"), () => search.get("open"))
+  return {
+    open: wanted === at,
+    close() {
+      const url = new URL(window.location.href)
+      if (url.searchParams.get("open") !== at) return
+      if (openedHere === at) { openedHere = null; return window.history.back() }
+      url.searchParams.delete("open"); go("replaceState", url)
+    },
+    /** Before another page opens: whether that page may take this window's own step in the history. Otherwise the address just loses the window. */
+    replaceable() {
+      if (openedHere === at) { openedHere = null; return true }
+      const url = new URL(window.location.href); url.searchParams.delete("open"); go("replaceState", url)
+      return false
+    },
+  }
+}
+
 /** A button and the window it opens. `drawer` floats at the right, for creating and for short records.
  *  `at` gives the window its own address, so a link or a reload opens it again and Back closes it. */
 export function Modal({ label, ariaLabel, icon, look = "secondary", size, title, description, drawer = false, wide = false, at, className, disabled, children }: {

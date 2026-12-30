@@ -246,8 +246,18 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await login(manager, 'manager');
     await manager.goto(origin + source);
     await manager.getByRole('status').filter({ hasText: 'Also viewing: Avery Admin' }).waitFor();
+    // The old address opens the start page with the drawer. A press marks it as read and opens the note.
     await manager.goto(origin + '/notifications');
-    assert.equal(await manager.getByRole('link', { name: marker + ' secondary', exact: true }).count(), 1);
+    assert.equal(manager.url(), origin + '/?open=notifications');
+    const notifications = manager.getByRole('dialog', { name: 'Notifications', exact: true }), mention = notifications.getByRole('link').filter({ hasText: marker + ' secondary' });
+    await mention.waitFor();
+    assert.equal(await mention.count(), 1);
+    await mention.click();
+    await manager.waitForURL(origin + source + '#message-' + messages[0].id);
+    await notifications.waitFor({ state: 'detached' });
+    await manager.locator('#message-' + messages[0].id).getByText(privateText, { exact: true }).waitFor();
+    for (let i = 0; i < 40 && !(await database().query('SELECT read_at FROM staff_notifications WHERE message_id=$1', [messages[0].id])).rows[0].read_at; i++) await manager.waitForTimeout(100);
+    assert.ok((await database().query('SELECT read_at FROM staff_notifications WHERE message_id=$1', [messages[0].id])).rows[0].read_at);
     await page.reload();
     await page.getByText('Merge duplicate conversation', { exact: true }).click();
     await choose(page.getByRole('combobox', { name: 'Primary conversation', exact: true }), primary.split('/').pop());
@@ -294,6 +304,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.ok(!html.includes(privateText)); assert.ok(!html.includes(file.id)); assert.ok(!html.includes('Notify staff privately')); assert.ok(!html.includes('Personal canned'));
     assert.equal((await customer.request.get(origin + '/api/files/' + file.id)).status(), 404);
     assert.equal((await customer.request.get(origin + '/notifications')).status(), 404);
+    assert.equal((await customer.request.get(origin + '/api/notifications')).status(), 403);
 
     const unbound = await browser.newContext();
     try {

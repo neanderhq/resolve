@@ -102,6 +102,12 @@ export async function collaborationData(session: string | undefined, id: string)
     return { presence };
   });
 }
+/** How many of the listed notifications are new to this person. Customers have none. */
+export async function unreadNotifications(client: PoolClient, user: Actor): Promise<number> {
+  if (user.role === 'customer') return 0;
+  return (await client.query<{ count: number }>(`SELECT count(*)::int count FROM (SELECT n.read_at FROM staff_notifications n JOIN tickets t ON t.tenant_id=n.tenant_id AND t.id=n.ticket_id
+    WHERE n.tenant_id=$1 AND n.recipient_id=$3 AND ${visibility} ORDER BY n.created_at DESC,n.id LIMIT 100) listed WHERE read_at IS NULL`, scope(user))).rows[0].count;
+}
 export async function notificationData(session: string | undefined) {
   return transaction(async client => {
     const user = await authorized(client, session); staff(user);
@@ -485,6 +491,15 @@ export async function mutate(session: string | undefined, operation: string, inp
       if (!notification) throw new AppError('Notification not found.', 404);
       await accessibleTicket(client, user, notification.ticket_id);
       await client.query('UPDATE staff_notifications SET read_at=COALESCE(read_at,clock_timestamp()) WHERE tenant_id=$1 AND recipient_id=$2 AND id=$3', [user.tenant_id, user.id, input.id]);
+      return '/notifications';
+    }
+    if (operation === 'read-all-notifications') {
+      staff(user);
+      // Only up to the newest one on their screen: what arrived since stays new.
+      const seen = await client.query(`UPDATE staff_notifications n SET read_at=clock_timestamp() FROM staff_notifications newest,tickets t
+        WHERE newest.tenant_id=$1 AND newest.recipient_id=$3 AND newest.id=$5 AND n.tenant_id=$1 AND n.recipient_id=$3 AND n.read_at IS NULL AND n.created_at<=newest.created_at
+          AND t.tenant_id=n.tenant_id AND t.id=n.ticket_id AND ${visibility} RETURNING n.id`, [...scope(user), uuid(input.newest)]);
+      if (!seen.rowCount && !(await client.query('SELECT 1 FROM staff_notifications WHERE tenant_id=$1 AND recipient_id=$2 AND id=$3', [user.tenant_id, user.id, input.newest])).rowCount) throw new AppError('Notification not found.', 404);
       return '/notifications';
     }
     if (operation === 'presence') {
