@@ -9,12 +9,14 @@ import { keepsReplies, teamReplyData, type TeamReply } from '../../../lib/team-r
 import { FilterTable } from '../../filter-table';
 import { ActionForm, ConfirmSubmit, SubmitButton } from '../../forms';
 import { DateLabel, handlePageError, sessionToken } from '../../ui';
+import { titled } from '../../../lib/page-title.ts';
 
 const Fields = ({ reply }: { reply?: TeamReply }) => <>
   {reply && <><input type="hidden" name="id" value={reply.id} /><input type="hidden" name="reply_version" value={reply.version} /></>}
   <Field label="Title" hint={reply ? undefined : 'What your team looks for in the list.'}><Input name="title" maxLength={100} defaultValue={reply?.title} required /></Field>
   <Field label="Text"><Textarea name="body" rows={10} maxLength={20000} defaultValue={reply?.body} required /></Field></>;
 
+export const metadata = titled('Team replies');
 export default async function TeamRepliesPage() {
   const { user, replies } = await teamReplyData(await sessionToken()).catch(handlePageError), keeper = keepsReplies(user.role);
   return <SettingsSection title="Team replies" description={keeper ? 'Answers the whole team can insert into a reply. Inserting never sends.' : 'Answers you can insert into a reply. Administrators and managers change them.'}

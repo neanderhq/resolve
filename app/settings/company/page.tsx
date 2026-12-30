@@ -7,7 +7,9 @@ import { authorized } from '../../../lib/resolve.ts';
 import { LogoField } from '../../logo-field';
 import { SavingText } from '../../saving-text';
 import { handlePageError, sessionToken } from '../../ui';
+import { titled } from '../../../lib/page-title.ts';
 
+export const metadata = titled('Company');
 export default async function CompanyPage() {
   const session = await sessionToken(), user = await transaction(client => authorized(client, session)).catch(handlePageError);
   if (user.role !== 'admin') notFound();

@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { cookies } from 'next/headers';
 import { COMPOSER_BROWSER_COOKIE, composerBrowserToken } from '../../../lib/composer-logout-server.ts';
 import { notFound, redirect } from 'next/navigation';
-import { ticketData } from '../../../lib/resolve.ts';
+import { notFoundTitle, titled } from '../../../lib/page-title.ts';
+import { ticketData, ticketName } from '../../../lib/resolve.ts';
 import { TicketGrants } from '../../ticket-grants';
 import { TicketComposer } from '../../ticket-composer';
 import { FileUpload } from '../../file-upload';
@@ -43,7 +44,10 @@ const managedReceiptLabel: Record<string, string> = {
   conflict: 'Not sent: check this ticket and reply again',
 };
 
-export default async function TicketPage({ params }: { params: Promise<{ id: string }> }) {
+type Props = { params: Promise<{ id: string }> };
+// The tab names a ticket only to somebody who can open it.
+export const generateMetadata = async ({ params }: Props) => ticketName(await sessionToken(), (await params).id).then(name => titled(name), () => titled(notFoundTitle));
+export default async function TicketPage({ params }: Props) {
   const { id } = await params, session = await sessionToken();
   const browser = composerBrowserToken((await cookies()).get(COMPOSER_BROWSER_COOKIE)?.value);
   const data = await ticketData(session, id, browser ?? null).catch(error => { if (error instanceof AppError && error.status === 401) redirect(`/login?session=ended&return_to=${encodeURIComponent(`/tickets/${id}`)}`); if (error instanceof AppError && [400, 404].includes(error.status)) notFound(); return handlePageError(error); });
@@ -113,7 +117,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
         {staff && <section className={section} aria-labelledby="requester-history-heading">
           <SectionHeading id="requester-history-heading" title="Requester history" />
           {data.requesterHistory.length ? <ul className="grid gap-3">{data.requesterHistory.map(prior => <li key={prior.id} className="flex items-start justify-between gap-3">
-            <Link className="min-w-0 underline-offset-4 [overflow-wrap:anywhere] hover:underline" href={`/tickets/${prior.id}`}>#{prior.number} {prior.subject}</Link><Status status={prior.status} />
+            <Link className="min-w-0 underline-offset-4 [overflow-wrap:anywhere] hover:underline" prefetch={false} href={`/tickets/${prior.id}`}>#{prior.number} {prior.subject}</Link><Status status={prior.status} />
           </li>)}</ul> : <p className="text-muted-foreground">No other conversations.</p>}
         </section>}
         {staff && data.automation.length > 0 && <section className={section}><SectionHeading title="Automation activity" /><ul className="grid gap-2">{data.automation.map(action => <li key={action.id}><p>{action.detail}</p><p className="text-xs text-muted-foreground"><DateLabel date={action.created_at} time /></p></li>)}</ul></section>}

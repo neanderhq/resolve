@@ -73,6 +73,8 @@ export async function accessibleTicket(client: PoolClient, user: Actor, id: stri
   if (!found.rowCount) throw new AppError('Ticket not found or unavailable to your account.', 404);
   return found.rows[0];
 }
+/** What a browser tab calls a ticket, under the same rule as opening it. It only reads, since lists may load it ahead. */
+export const ticketName = (session: string | undefined, id: string) => transaction(async client => { const { number, subject } = await accessibleTicket(client, await authorized(client, session), id); return `#${number} ${subject}`; });
 async function ticketStaff(client: PoolClient, user: Actor, id: string) {
   staff(user);
   const candidateVisibility = ticketVisibility('u.role', 'u.id', 'u.organization_id');

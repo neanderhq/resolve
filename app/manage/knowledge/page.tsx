@@ -14,8 +14,10 @@ import { FilterTable } from '../../filter-table';
 import { ActionForm, SubmitButton } from '../../forms';
 import { KnowledgeEditor } from '../../knowledge-editor';
 import { DateLabel, handlePageError, sessionToken } from '../../ui';
+import { titled } from '../../../lib/page-title.ts';
 
 const audience: Record<string, string> = { public: 'Anyone', customer: 'Customers and staff', staff: 'Staff only' };
+export const metadata = titled('Knowledge base');
 export default async function KnowledgePage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const { user, categories, owners, articles } = await knowledgeEditorData(await sessionToken()).catch(handlePageError);
   const { tab } = await searchParams;
@@ -26,7 +28,7 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Pr
         filters={[{ key: 'status', label: 'Status', any: 'All statuses', options: articleStatuses.map(value => ({ value, label: articleStatus(value) })) }, { key: 'category', label: 'Category', any: 'All categories', options: categories.map(category => ({ value: category.id, label: category.name })) }]}
         head={<tr><th>Article</th><th className="max-sm:hidden">Status</th><th className="max-md:hidden">Visible to</th><th className="max-lg:hidden">Owner</th><th className="max-lg:hidden">Updated</th><th className="w-12"><span className="sr-only">Open</span></th></tr>}
         rows={articles.map(article => { const owner = owners.find(person => person.id === article.owner_id); return { id: article.id, text: article.title, facets: { status: article.status, category: article.category_id }, row: <tr key={article.id} data-row="">
-          <td className="w-full"><Link data-row-link="" href={`/manage/knowledge/${article.id}`} className="[overflow-wrap:anywhere]">{article.title}</Link><p className="text-xs text-muted-foreground">{categories.find(category => category.id === article.category_id)?.name}</p><div className="mt-2 sm:hidden"><ArticleStatus status={article.status} /></div></td>
+          <td className="w-full"><Link prefetch={false} data-row-link="" href={`/manage/knowledge/${article.id}`} className="[overflow-wrap:anywhere]">{article.title}</Link><p className="text-xs text-muted-foreground">{categories.find(category => category.id === article.category_id)?.name}</p><div className="mt-2 sm:hidden"><ArticleStatus status={article.status} /></div></td>
           <td className="max-sm:hidden"><ArticleStatus status={article.status} /></td><td className="whitespace-nowrap max-md:hidden">{audience[article.visibility]}</td><td className="max-lg:hidden">{owner ? <Person id={owner.id} name={owner.name} /> : <span className="text-muted-foreground">Nobody</span>}</td><td className="text-muted-foreground max-lg:hidden"><DateLabel date={article.updated_at} /></td><td><ChevronRight aria-hidden="true" className="ms-auto size-4 text-muted-foreground" /></td></tr> }; })} /> },
       { value: 'categories', label: 'Categories', count: categories.length, content: <><div className="mb-3 flex min-h-9 items-center justify-between gap-3"><p className="text-muted-foreground">Customers filter the help centre by category.</p>
         <Modal drawer at="category" look="default" label="Add category" icon={<Plus aria-hidden="true" />} title="Add a category"><ActionForm operation="knowledge-category" layout="window" actions={<SubmitButton pending="Adding…">Add category</SubmitButton>}><input type="hidden" name="actor_id" value={user.id} /><Field label="Category name"><Input name="name" maxLength={100} required /></Field></ActionForm></Modal></div>

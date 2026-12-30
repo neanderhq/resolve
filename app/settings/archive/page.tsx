@@ -7,8 +7,10 @@ import { operationsData } from '../../../lib/operations.ts';
 import { Pager, pageCount } from '../../pager';
 import { RowActions } from '../../row-actions';
 import { Status, handlePageError, sessionToken } from '../../ui';
+import { titled } from '../../../lib/page-title.ts';
 
 const Kept = ({ archived }: { archived: boolean }) => <Badge tone={archived ? 'neutral' : 'success'}>{archived ? 'Archived' : 'In use'}</Badge>;
+export const metadata = titled('Archive');
 export default async function ArchivePage({ searchParams }: { searchParams: Promise<{ page?: string; tab?: string }> }) {
   const query = await searchParams, data = await operationsData(await sessionToken(), query.page).catch(handlePageError);
   const pager = (tab: string, label: string, total: number) => <Pager label={label} page={data.page} pages={pageCount(total)} href={page => `/settings/archive?tab=${tab}&page=${page}`} />;

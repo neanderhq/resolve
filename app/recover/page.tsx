@@ -1,6 +1,8 @@
 import { ActionForm, SubmitButton } from '../forms';
 import { AuthFrame } from '../ui';
+import { titled } from '../../lib/page-title.ts';
 
+export const metadata = titled('Reset your password');
 export default function Recover() {
   return <AuthFrame title="Reset your password" description="We’ll email you a link that works once.">
     <ActionForm operation="recover" layout="account" actions={<SubmitButton pending="Sending…">Send recovery link</SubmitButton>}>

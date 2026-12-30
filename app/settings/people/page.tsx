@@ -15,6 +15,7 @@ import { SavingSelect } from '../../saving-select';
 import { SavingText } from '../../saving-text';
 import { amount, roleLabel } from '../../status';
 import { sessionToken, handlePageError } from '../../ui';
+import { titled } from '../../../lib/page-title.ts';
 
 const roles = ['customer', 'agent', 'manager', 'admin'].map(value => ({ value, label: roleLabel(value) }));
 
@@ -26,6 +27,7 @@ function standing(person: Contact): [string, Tone, string] {
   return ['invited', person.invite === 'failed' ? 'critical' : 'warning', { failed: 'Invitation not sent', over: 'Invitation expired' }[person.invite as string] ?? 'Invited'];
 }
 
+export const metadata = titled('People');
 export default async function PeoplePage() {
   const { user, contacts, organizations, work, emailInvites } = await directory(await sessionToken()).catch(handlePageError);
   const admin = user.role === 'admin', orgs = organizations.map(org => ({ value: org.id, label: org.name }));

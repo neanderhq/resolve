@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AuthFrame, PasswordField } from '@/components/house/auth';
+import { TabTitle } from './tab-title';
 import { ActionForm, SubmitButton } from './forms';
 
 const missing = 'It works until you have chosen a password. If you already have one, sign in.';
@@ -20,9 +21,11 @@ export function Join() {
       .then(async reply => { const said = await reply.json(); if (active && reply.ok) { setCompany(said.company ?? ''); setEnded(said.ended ?? ''); } }).catch(() => {});
     return () => { active = false; };
   }, []);
-  if (ended) return <AuthFrame title={ended === missing ? 'Open the link in your invitation' : 'This invitation no longer works'} description={ended} footer="Need help? Ask your workspace administrator."
-    options={<Link data-action="secondary" href="/login">Sign in</Link>}>{null}</AuthFrame>;
+  const over = ended === missing ? 'Open the link in your invitation' : 'This invitation no longer works';
+  if (ended) return <AuthFrame title={over} description={ended} footer="Need help? Ask your workspace administrator."
+    options={<Link data-action="secondary" href="/login">Sign in</Link>}><TabTitle page={over} /></AuthFrame>;
   return <AuthFrame title={company ? `Join ${company}` : 'Join your team'} description="Choose a password. You are signed in right after." footer={<Link href="/login">Back to sign in</Link>}>
+    {company && <TabTitle page={`Join ${company}`} />}
     <ActionForm operation="reset" layout="account" actions={<SubmitButton pending="Joining…">Join</SubmitButton>}>
       <input type="hidden" name="token" ref={secret} /><input type="hidden" name="invitation" value="yes" />
       <PasswordField label="Password" autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="password-requirements">

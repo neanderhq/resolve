@@ -16,6 +16,7 @@ import { FilterTable } from '../filter-table';
 import { ActionForm, SubmitButton } from '../forms';
 import { MailNotes } from '../mail-notes';
 import { DateLabel, handlePageError, sessionToken } from '../ui';
+import { titled } from '../../lib/page-title.ts';
 
 const states: Record<string, [label: string, tone: Tone]> = { pending: ['To check', 'warning'], ticket: ['Ticket created', 'success'], reviewed: ['Reviewed', 'success'], dismissed: ['Dismissed', 'neutral'], spam: ['Spam', 'neutral'] };
 const State = ({ state }: { state: string }) => <Badge tone={states[state][1]}>{states[state][0]}</Badge>;
@@ -30,6 +31,7 @@ const Text = ({ children }: { children: string }) => <section className={part}><
 const Back = ({ kind, id, sender }: { kind: string; id: string; sender: string }) => <section className={part}><SectionHeading title="Not spam?" /><p className="text-muted-foreground">{kind === 'ticket' ? 'The ticket goes back to the lists' : 'The email goes back to “To check”'}. New email from {sender} becomes a ticket again.</p>
   <ActionForm operation="not-spam" stay done="Not spam any more" actions={<SubmitButton variant="secondary">Not spam</SubmitButton>}><input type="hidden" name="kind" value={kind} /><input type="hidden" name="id" value={id} /></ActionForm></section>;
 
+export const metadata = titled('Email triage');
 export default async function IntakePage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const session = await sessionToken(), { tab } = await searchParams;
   const { items, spam, customers, schedule } = await transaction(async client => {

@@ -1,17 +1,22 @@
+import { cache } from 'react';
 import Link from 'next/link';
 import { PageHeading, PanelHeading } from '@/components/house/app-shell';
 import { Button } from '@/components/ui/button';
 import { Fold } from '@/components/ui/display';
 import { knowledgeEditorData } from '../../../../lib/knowledge.ts';
+import { notFoundTitle, titled } from '../../../../lib/page-title.ts';
 import { PageInfo } from '../../../app-frame';
 import { ArticleStatus, articleStatus } from '../../../article-status';
 import { ActionForm, SubmitButton } from '../../../forms';
 import { KnowledgeEditor } from '../../../knowledge-editor';
 import { DateLabel, handlePageError, sessionToken } from '../../../ui';
 
-export default async function ArticleEditorPage({ params }: { params: Promise<{ id: string }> }) {
+type Props = { params: Promise<{ id: string }> };
+const load = cache(async (id: string) => knowledgeEditorData(await sessionToken(), id));
+export const generateMetadata = async ({ params }: Props) => load((await params).id).then(({ article }) => titled(article!.title), () => titled(notFoundTitle));
+export default async function ArticleEditorPage({ params }: Props) {
   const { id } = await params;
-  const { user, article, categories, owners, revisions } = await knowledgeEditorData(await sessionToken(), id).catch(handlePageError);
+  const { user, article, categories, owners, revisions } = await load(id).catch(handlePageError);
   const publish = ['admin', 'manager'].includes(user.role);
   return <><PageInfo label={article!.title} />
     <PageHeading title={article!.title} status={<ArticleStatus status={article!.status} />} description={<>Version {article!.version} · Updated <DateLabel date={article!.updated_at} /></>}>{article!.status === 'published' && <Button variant="secondary" asChild><Link href={`/help/${user.slug}/${id}`}>View published article</Link></Button>}</PageHeading>

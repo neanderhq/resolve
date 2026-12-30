@@ -6,6 +6,7 @@ import { ReportExportButton } from './export-button';
 import { reportData } from '../../lib/reports.ts';
 import { duration } from '../status';
 import { DateLabel, handlePageError, sessionToken } from '../ui';
+import { titled } from '../../lib/page-title.ts';
 
 const counted = [
   'Only tickets you can open now are counted, whenever they were created. Merged and archived tickets are left out.',
@@ -25,6 +26,7 @@ function Bars({ label, whole, rows, tone = 'neutral' }: { label: string; whole: 
     <div aria-hidden="true" data-progress-track="" className="h-1.5 overflow-hidden rounded-full bg-muted"><div data-progress-fill={tone} className="h-full rounded-full" style={{ width: `${share(row.value, whole)}%` }} /></div>
   </li>)}</ul>;
 }
+export const metadata = titled('Reports');
 export default async function Reports() {
   const data = await reportData(await sessionToken()).catch(handlePageError);
   if (data.oversized !== null) return <><PageHeading title="Reports" /><Notice tone="warning" role="alert">{data.oversized}</Notice></>;

@@ -13,7 +13,9 @@ import { SavingText } from '../../saving-text';
 import { FilterTable } from '../../filter-table';
 import { ActionForm, SubmitButton } from '../../forms';
 import { sessionToken, handlePageError } from '../../ui';
+import { titled } from '../../../lib/page-title.ts';
 
+export const metadata = titled('Organizations');
 export default async function OrganizationsPage() {
   const { user, contacts, organizations } = await directory(await sessionToken()).then(data => { admin(data.user); return data; }).catch(handlePageError);
   const add = <Modal at="organization" look="default" label="Add organization" icon={<Plus aria-hidden="true" />} title="Add an organization"><ActionForm operation="organization" stay layout="window" actions={<SubmitButton pending="Adding…">Add organization</SubmitButton>}><Field label="Organization name"><Input name="name" maxLength={200} required /></Field></ActionForm></Modal>;

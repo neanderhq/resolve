@@ -9,6 +9,7 @@ import { ActionForm, SubmitButton } from '../../forms';
 import { duration, words } from '../../status';
 import { DateLabel, handlePageError, sessionToken } from '../../ui';
 import { PolicyForm } from './policy-form';
+import { titled } from '../../../lib/page-title.ts';
 
 const checks: Record<string, [label: string, tone: Tone]> = { on: ['On', 'success'], waiting: ['Starting', 'info'], failing: ['Problem', 'critical'], stopped: ['Stopped', 'critical'], off: ['Off', 'neutral'] };
 const checksHelp: Record<string, string> = {
@@ -16,6 +17,7 @@ const checksHelp: Record<string, string> = {
   stopped: 'No check has run for a while, so no email comes in or goes out. Turn them on again.', off: 'No email comes in or goes out until you turn them on.',
 };
 
+export const metadata = titled('SLA policies');
 export default async function SlaPolicies() {
   const { policies, groups, schedule } = await slaPolicyData(await sessionToken()).catch(handlePageError);
   const scope = (policy: (typeof policies)[number]) => [policy.priority === '*' ? 'Any priority' : words(policy.priority), policy.tier || 'any tier', groups.find(group => group.id === policy.group_id)?.name ?? 'any group'].join(' · ');

@@ -4,7 +4,9 @@ import { serviceCheckManagement } from '../../../lib/resolve.ts';
 import { SavingSelect } from '../../saving-select';
 import { SavingText } from '../../saving-text';
 import { handlePageError, sessionToken } from '../../ui';
+import { titled } from '../../../lib/page-title.ts';
 
+export const metadata = titled('Service check');
 export default async function ServiceCheckSettings() {
   const { groups, settings } = await serviceCheckManagement(await sessionToken()).catch(handlePageError);
   const label = settings?.label ?? 'Service check', group = settings?.specialist_group_id ?? '';

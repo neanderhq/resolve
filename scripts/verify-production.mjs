@@ -17,6 +17,7 @@ import { browserWorkspace } from './workspace-browser.mjs';
 import { browserCollaboration } from './collaboration-browser.mjs';
 import { browserSla } from './sla-browser.mjs';
 import { browserKnowledge } from './knowledge-browser.mjs';
+import { browserTitles } from './title-browser.mjs';
 import { browserAttachments } from './attachment-browser.mjs';
 import { browserOperations } from './operations-browser.mjs';
 import { openSetup, openSetupClaim } from './gallery-journeys.mjs';
@@ -144,7 +145,7 @@ try {
   const page=await browser.newPage();const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(origin,{waitUntil:'load'});
-  assert.equal(await page.title(),project.name);await page.getByRole('heading',{name:'Welcome back'}).waitFor();
+  assert.equal(await page.title(),'Sign in · '+project.name);await page.getByRole('heading',{name:'Welcome back'}).waitFor();
   const assets=await page.locator('script[src]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('src')));
   assert.ok(assets.some(s=>s.startsWith('/_next/static/')));
   for(const asset of assets){const r=await fetch(new URL(asset,origin));assert.equal(r.status,200);}
@@ -205,6 +206,9 @@ try {
     assert.deepEqual(errors,[]);
   } else if(process.argv.includes('--operations-only')) {
     await browserOperations({ browser, fixture, origin });
+    assert.deepEqual(errors,[]);
+  } else if(process.argv.includes('--titles-only')) {
+    await browserTitles({ browser, fixture, origin });
     assert.deepEqual(errors,[]);
   } else if(process.argv.includes('--knowledge-only')) {
     await browserKnowledge({ browser, fixture, origin });
@@ -285,6 +289,7 @@ try {
       await browserCollaboration({ browser, fixture, origin });
       await browserSla({ browser, fixture, origin, restartWeb, runJob:()=>JSON.parse(execFileSync('docker',['exec',name,'node','scripts/run-automation.mjs','--confirm-automation'],{encoding:'utf8'})) });
       await browserKnowledge({ browser, fixture, origin });
+      await browserTitles({ browser, fixture, origin });
       await browserOperations({ browser, fixture, origin });
       await browserAttachments({ browser, fixture, origin });
       await login('admin');

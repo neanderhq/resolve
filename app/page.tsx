@@ -1,9 +1,11 @@
+import { titled } from '../lib/page-title.ts';
 import { workspaceData } from '../lib/resolve.ts';
 import { InboxView } from './inbox-view';
 import { NewTicketForm } from './new-ticket-form';
 import { SignIn, sessionToken, handlePageError } from './ui';
 
 export const dynamic = 'force-dynamic';
+export const generateMetadata = async () => titled(await sessionToken() ? 'Tickets' : 'Sign in');
 export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const session = await sessionToken();
   if (!session) return <SignIn />;

@@ -63,6 +63,8 @@ export async function knowledgeEditorData(session: string | undefined, id?: stri
     return { user, article, categories, owners, articles, revisions };
   });
 }
+/** Whose help centre this is. Public, like the help centre itself. */
+export const helpOwner = (slug: string) => transaction(async client => (await client.query<{ name: string }>('SELECT name FROM businesses WHERE slug=$1', [workspace(slug)])).rows[0]?.name);
 export async function helpData(session: string | undefined, slug: string, options: { id?: string; query?: string; category?: string; page?: string } = {}) {
   return transaction(async client => {
     const business = (await client.query<{ id: string; name: string; slug: string; logo: string | null }>('SELECT b.id,b.name,b.slug,l.version logo FROM businesses b LEFT JOIN business_logos l ON l.tenant_id=b.id WHERE b.slug=$1', [workspace(slug)])).rows[0];

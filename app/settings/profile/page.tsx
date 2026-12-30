@@ -12,6 +12,7 @@ import { SavingSwitch } from '../../saving-switch';
 import { SavingText } from '../../saving-text';
 import { roleLabel } from '../../status';
 import { handlePageError, sessionToken } from '../../ui';
+import { titled } from '../../../lib/page-title.ts';
 
 const choices = [
   ['new', 'New tickets', 'A ticket came in for your group. Administrators also hear of tickets without a group.'],
@@ -19,6 +20,7 @@ const choices = [
   ['answered', 'Customer answers', 'A customer wrote again on your ticket, or on one of your group that nobody has.'],
 ] as const;
 
+export const metadata = titled('Profile');
 export default async function ProfilePage() {
   const session = await sessionToken();
   const { user, muted } = await transaction(async client => {

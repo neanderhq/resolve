@@ -13,7 +13,9 @@ import { FilterTable } from '../../filter-table';
 import { ActionForm, SubmitButton } from '../../forms';
 import { RowActions } from '../../row-actions';
 import { sessionToken, handlePageError } from '../../ui';
+import { titled } from '../../../lib/page-title.ts';
 
+export const metadata = titled('Groups');
 export default async function GroupsPage() {
   const { user, contacts, groups, members } = await directory(await sessionToken()).catch(handlePageError);
   const admin = user.role === 'admin';

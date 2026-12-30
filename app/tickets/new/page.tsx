@@ -2,7 +2,9 @@ import { PageHeading } from '@/components/house/app-shell';
 import { workspaceData } from '../../../lib/resolve.ts';
 import { NewTicketForm } from '../../new-ticket-form';
 import { handlePageError, sessionToken } from '../../ui';
+import { titled } from '../../../lib/page-title.ts';
 
+export const metadata = titled('New ticket');
 export default async function NewTicket() {
   const session = await sessionToken(), { user, groups } = await workspaceData(session).catch(handlePageError);
   return <>
