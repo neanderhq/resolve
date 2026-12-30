@@ -1,4 +1,4 @@
-import { choose, saved, unfold } from './page-actions.mjs';
+import { choose, saved, signOut, unfold } from './page-actions.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync,spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -222,7 +222,7 @@ try {
     await page.locator('article.message').getByText('<script>window.resolveXss=true</script> Customer follow-up.',{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>window.resolveXss),undefined);
     await page.setViewportSize({width:1280,height:800});
-    await page.getByRole('button', { name: 'Sign out', exact: true }).click();await page.waitForURL(origin+'/login');
+    await signOut(page);await page.waitForURL(origin+'/login');
     assert.equal((await post('create-ticket',{subject:'Revoked',body:'No access'},{cookie:`resolve_session=${sessionCookie.value}`})).status,401);
     await login('admin');await page.goto(ticketUrl);
     await page.getByRole('button',{name:'Edit details',exact:true}).click();

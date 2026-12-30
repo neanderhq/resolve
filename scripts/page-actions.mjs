@@ -38,3 +38,8 @@ export async function offered(list) {
 export async function unfold(title) {
   if (!await title.evaluate(element => element.closest('details').open)) await title.click();
 }
+/** Sign out is the last entry of the person's own menu. */
+export async function signOut(page) {
+  await page.getByRole('button', { name: /^User menu/ }).click();
+  await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
+}

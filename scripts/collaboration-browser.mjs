@@ -1,4 +1,4 @@
-import { choose, offered, saved, unfold } from './page-actions.mjs';
+import { choose, offered, saved, signOut, unfold } from './page-actions.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { database } from '../lib/db.ts';
@@ -330,7 +330,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       const legacySignOut = await legacyContext.newPage(), dormant = await legacyContext.newPage();
       await legacyContext.route('**/api/composer-logout', route => route.fulfill({ status: 409, json: {} }));
       await legacySignOut.goto(origin + '/');
-      await legacySignOut.getByRole('button', { name: 'Sign out', exact: true }).waitFor();
+      await legacySignOut.getByRole('button', { name: /^User menu/ }).waitFor();
       await dormant.goto(origin + '/login');
       await dormant.evaluate(entries => {
         for (const [key, record] of entries) sessionStorage.setItem(key, JSON.stringify(record));
@@ -344,7 +344,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
         status = answer.status(); result = await answer.json();
         await route.fulfill({ response: answer });
       });
-      await legacySignOut.getByRole('button', { name: 'Sign out', exact: true }).click();
+      await signOut(legacySignOut);
       await legacySignOut.waitForURL(origin + '/login');
       assert.equal(status, 200);
       assert.deepEqual(result.composerLogouts, []);
@@ -389,9 +389,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await unfold(open.getByText('Add a private note', { exact: true }));
     await open.getByRole('button', { name: 'Restore original unconfirmed send', exact: true }).waitFor();
     const logoutPath = '**/api/actions/logout';
-    async function clickSignOut() {
-      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-    }
+    const clickSignOut = () => signOut(page);
     await page.route(logoutPath, route => route.fulfill({ status: 503, json: { error: 'Synthetic sign-out failure' } }));
     await clickSignOut();
     await page.getByRole('alert').filter({ hasText: 'Synthetic sign-out failure' }).waitFor();
@@ -491,7 +489,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       assert.notEqual(await newTab.evaluate(() => sessionStorage.getItem('resolve:composer-browser')), oldRecord.logoutBrowser);
       const [reboundLogout] = await Promise.all([
         newTab.waitForResponse(origin + '/api/actions/logout'),
-        newTab.getByRole('button', { name: 'Sign out', exact: true }).click(),
+        signOut(newTab),
       ]);
       assert.equal(reboundLogout.status(), 200);
       await newTab.waitForURL(origin + '/login');
