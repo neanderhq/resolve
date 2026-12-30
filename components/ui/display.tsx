@@ -35,6 +35,11 @@ export function Notice({ tone = "neutral", className, children, ...props }: { to
   return <p data-content-enter="" className={cn("rounded-lg px-3 py-2.5 text-sm [overflow-wrap:anywhere]", notices[tone], className)} {...props}>{children}</p>
 }
 
+/** A bar beside a text that says the same. The one thickness for every progress bar. */
+export function ProgressBar({ percent, tone = "neutral" }: { percent: number; tone?: "neutral" | "critical" }) {
+  return <div aria-hidden="true" data-progress-track="" className="h-2 overflow-hidden rounded-full bg-muted"><div data-progress-fill={tone} className="h-full rounded-full" style={{ width: `${Math.min(100, percent)}%` }} /></div>
+}
+
 export function Empty({ icon: Icon, title, children, action }: { icon: LucideIcon; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div data-empty-state="" className="grid justify-items-center gap-2 px-6 py-12 text-center">

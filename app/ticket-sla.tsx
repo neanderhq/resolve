@@ -1,13 +1,13 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { Notice, Properties, SectionHeading } from '@/components/ui/display';
+import { Notice, Properties, SectionHeading, ProgressBar } from '@/components/ui/display';
 import type { ticketData } from '../lib/resolve.ts';
 import { duration } from './status';
 import { DateLabel } from './ui';
 
 function Target({ name, elapsed, limit, breached }: { name: string; elapsed: number; limit: number; breached: boolean }) {
   return <div className="grid gap-1.5"><p>{`${name}: ${duration(elapsed / 60000, true)} of ${duration(limit, true)}`}</p>
-    <div aria-hidden="true" data-progress-track="" className="h-1.5 overflow-hidden rounded-full bg-muted"><div data-progress-fill={breached ? 'critical' : 'neutral'} className="h-full rounded-full" style={{ width: `${Math.min(100, elapsed / 60000 / limit * 100)}%` }} /></div></div>;
+    <ProgressBar percent={elapsed / 60000 / limit * 100} tone={breached ? 'critical' : 'neutral'} /></div>;
 }
 
 export function TicketSla({ state, admin, tier, tierName }: { state: Awaited<ReturnType<typeof ticketData>>['sla']; admin: boolean; tier: ReactNode; tierName?: string }) {

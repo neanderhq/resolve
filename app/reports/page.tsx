@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { PageHeading, PanelHeading } from '@/components/house/app-shell';
 import { InitialsAvatar } from '@/components/house/initials-avatar';
-import { Fold, Notice, Numbers } from '@/components/ui/display';
+import { Fold, Notice, Numbers, ProgressBar } from '@/components/ui/display';
 import { ReportExportButton } from './export-button';
 import { reportData } from '../../lib/reports.ts';
 import { duration } from '../status';
@@ -23,7 +23,7 @@ const share = (part: number, whole: number) => whole ? part / whole * 100 : 0;
 function Bars({ label, whole, rows, tone = 'neutral' }: { label: string; whole: number; rows: { key: string; name: ReactNode; value: number }[]; tone?: 'neutral' | 'critical' }) {
   return <ul aria-label={label} className="grid gap-3">{rows.map(row => <li key={row.key} className="grid gap-1.5">
     <div className="flex justify-between gap-3"><span className="min-w-0 [overflow-wrap:anywhere]">{row.name}</span><span className="shrink-0 tabular-nums"><strong className="font-medium">{row.value}</strong> <span className="text-muted-foreground">of {whole}</span></span></div>
-    <div aria-hidden="true" data-progress-track="" className="h-1.5 overflow-hidden rounded-full bg-muted"><div data-progress-fill={tone} className="h-full rounded-full" style={{ width: `${share(row.value, whole)}%` }} /></div>
+    <ProgressBar percent={share(row.value, whole)} tone={tone} />
   </li>)}</ul>;
 }
 export const metadata = titled('Reports');
