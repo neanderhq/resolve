@@ -1,7 +1,8 @@
 import type { ReactNode } from "react"
-import { ChevronDown, type LucideIcon } from "lucide-react"
+import { ChevronDown, X, type LucideIcon } from "lucide-react"
 import { InitialsAvatar } from "../house/initials-avatar"
 import { cn } from "../../lib/utils"
+import { Trend, type TrendPoint } from "./trend"
 
 export type Tone = "neutral" | "info" | "success" | "warning" | "critical"
 export function Badge({ tone = "neutral", children }: { tone?: Tone; children: ReactNode }) {
@@ -11,15 +12,19 @@ export function Badge({ tone = "neutral", children }: { tone?: Tone; children: R
 export function Chip({ children }: { children: ReactNode }) {
   return <span className="inline-flex h-6 w-fit max-w-full items-center gap-1 rounded-full bg-muted px-2.5 text-xs font-medium [&>svg]:size-3">{children}</span>
 }
-/** Somebody's picture and name, the same in every list. */
-export function Person({ id, name }: { id?: string | null; name: string }) {
-  return <span data-person-chip="" className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-muted ps-1 pe-2.5 text-xs font-medium"><InitialsAvatar id={id} name={name} size="tiny" /><span className="truncate">{name}</span></span>
+/** Somebody's picture and name, the same in every list. Without a name it stands for somebody who is gone. `remove` adds a small x. */
+export function Person({ id, name, remove }: { id?: string | null; name?: string; remove?: { label: string; run: () => void } }) {
+  return <span data-person-chip="" className={cn("inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-muted text-xs font-medium", name ? "ps-1" : "ps-2.5 text-muted-foreground", remove ? "pe-0.5" : "pe-2.5")}>
+    {name && <InitialsAvatar id={id} name={name} size="tiny" />}<span className="truncate" title={remove && name}>{name ?? "No longer available"}</span>
+    {remove && <button type="button" aria-label={remove.label} onClick={remove.run} className="-ms-1 grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring"><X aria-hidden="true" className="size-3" /></button>}
+  </span>
 }
-/** Numbers side by side over the whole panel, with a thin line between them. */
-export function Numbers({ items }: { items: { name: string; value: ReactNode; note?: ReactNode }[] }) {
+/** Numbers side by side over the whole panel, with a thin line between them. A trend sits beside the number where there is room, otherwise below it. */
+export function Numbers({ items }: { items: { name: string; value: ReactNode; note?: ReactNode; trend?: TrendPoint[] }[] }) {
   return (
     <dl className="grid grid-cols-2 gap-px overflow-clip bg-edge lg:grid-cols-4">
-      {items.map(item => <div key={item.name} data-stat="" className="grid content-start gap-1 bg-card px-6 py-5 max-sm:px-4"><dt className="text-muted-foreground">{item.name}</dt><dd className="text-2xl leading-8 font-semibold tracking-tight tabular-nums">{item.value}</dd>{item.note && <dd className="text-xs text-muted-foreground">{item.note}</dd>}</div>)}
+      {items.map(item => { const room = item.trend && "@min-[226px]:pe-24"; return <div key={item.name} data-stat="" className="@container relative grid content-start gap-1 bg-card px-6 py-5 max-sm:px-4"><dt className="text-muted-foreground">{item.name}</dt><dd className={cn("text-2xl leading-8 font-semibold tracking-tight tabular-nums", room)}>{item.value}</dd>{item.note && <dd className={cn("text-xs text-muted-foreground", room)}>{item.note}</dd>}
+        {item.trend && <dd className="mt-2 h-7 empty:hidden @min-[226px]:absolute @min-[226px]:end-6 @min-[226px]:bottom-5 @min-[226px]:mt-0 @min-[226px]:h-8 @min-[226px]:w-22"><Trend name={item.name} points={item.trend} /></dd>}</div> })}
     </dl>
   )
 }

@@ -83,6 +83,12 @@ test('reports scope tickets before aggregates and reconcile counts, age, workloa
   assert.deepEqual(data.response, { count: 2, total_minutes: 90, mean_minutes: 45 });
   assert.deepEqual(data.resolution, { count: 1, total_minutes: 120, mean_minutes: 120 });
   assert.equal(data.reopens, 1); assert.deepEqual(data.satisfaction, { invited: 3, answered: 2, rating_sum: 6, positive: 1, mean: 3 });
+  // The hidden tickets are 40 and 50 days old: they are in the administrator's weeks only.
+  const created = (await reportData(sessions.admin)).trends.created.map(week => week.count);
+  assert.equal(data.trends.created.reduce((sum, week) => sum + week.count, 0), 3); assert.equal(created.reduce((sum, count) => sum + count, 0), 5);
+  assert.deepEqual([data.trends.created.slice(0, 6), data.trends.resolution.slice(0, 6)].map(weeks => weeks.some(week => week.count)), [false, false]);
+  assert.equal(data.trends.satisfaction.at(-1).mean, 3); assert.equal(data.trends.satisfaction[0].mean, null);
+  assert.equal(data.trends.response.reduce((sum, week) => sum + week.count * (week.mean ?? 0), 0), 90);
   assert.equal(data.sla.eligible, 0);
   const admin = await reportData(sessions.admin); assert.equal(admin.total, 5); assert.equal(admin.backlog, 3); assert.deepEqual(admin.aging, [1, 1, 0, 1]);
   assert.deepEqual(admin.resolution, { count: 2, total_minutes: 360, mean_minutes: 180 });

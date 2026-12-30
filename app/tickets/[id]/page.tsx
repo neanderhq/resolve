@@ -65,7 +65,7 @@ export default async function TicketPage({ params }: Props) {
       {people && writable && ticket.channel === 'email' && <SpamButton ticketId={ticket.id} version={ticket.version} sender={recipients.find(person => person.kind === 'To')?.email ?? ticket.requester} />}
       {writable && (completed
         ? <ActionForm operation="status" actions={<SubmitButton variant="secondary" pending="Reopening…">Reopen ticket</SubmitButton>}>{fields}<input type="hidden" name="status" value="open" /></ActionForm>
-        : <Modal at="resolve" look="secondary" label="Resolve ticket" title="Resolve this ticket?" description="The requester sees the resolution details.">
+        : <Modal at="resolve" look="strong" label="Resolve ticket" title="Resolve this ticket?" description="The requester sees the resolution details.">
           <ActionForm operation="status" layout="window" actions={<SubmitButton pending="Resolving…">Resolve ticket</SubmitButton>}>{fields}<input type="hidden" name="status" value="resolved" /><Field label="Resolution details"><Textarea name="resolution_details" rows={4} maxLength={4000} required /></Field></ActionForm></Modal>)}
     </PageHeading>
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">

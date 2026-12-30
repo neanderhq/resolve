@@ -6,6 +6,7 @@ import { ticketVisibility } from './collaboration.ts';
 import { AppError } from './security.ts';
 import { replaySla, type SlaEvent } from './sla-clock.ts';
 import { csvDocument } from './csv.ts';
+import { weekly, trendWeeks } from './weekly.ts';
 
 type ReportTicket = { id: string; number: string; subject: string; status: string; assignee_id: string | null; assignee: string | null; created_at: Date; resolved_at: Date | null; first_response_at: Date | null };
 type ReportEvent = SlaEvent & { id: string; ticket_id: string };
@@ -39,6 +40,9 @@ async function readReport(client: PoolClient, user: Actor) {
   const ids = tickets.map(ticket => ticket.id);
   const feedback = (await client.query<Feedback>(`SELECT count(*)::int invited,count(answered_at)::int answered,COALESCE(sum(rating),0)::int rating_sum,count(*) FILTER(WHERE rating>=4)::int positive
     FROM satisfaction_invitations WHERE tenant_id=$1 AND ticket_id=ANY($2::uuid[])`, [user.tenant_id, ids])).rows[0];
+  // One row for each day is enough for the weekly averages. One spare day covers a report that runs over midnight.
+  const ratings = (await client.query<{ day: Date; total: number; count: number }>(`SELECT date_trunc('day',answered_at,'UTC') AS day,sum(rating)::int total,count(*)::int count
+    FROM satisfaction_invitations WHERE tenant_id=$1 AND ticket_id=ANY($2::uuid[]) AND answered_at>=date_trunc('day',clock_timestamp(),'UTC')-$3*interval '1 day' GROUP BY 1`, [user.tenant_id, ids, trendWeeks * 7])).rows;
   const history = new Map<string, ReportEvent[]>();
   let remaining = reportSlaWorkLimit;
   let afterTicket = '00000000-0000-0000-0000-000000000000', afterEvent = '0';
@@ -60,10 +64,10 @@ async function readReport(client: PoolClient, user: Actor) {
     afterEvent = rows[rows.length - 1].id;
   }
   const at = (await client.query<{ at: Date }>('SELECT clock_timestamp() at')).rows[0].at;
-  return { at, tickets, feedback, history, remaining };
+  return { at, tickets, feedback, ratings, history, remaining };
 }
 
-function summarizeReport({ at, tickets, feedback, history, remaining }: Awaited<ReturnType<typeof readReport>>) {
+function summarizeReport({ at, tickets, feedback, ratings, history, remaining }: Awaited<ReturnType<typeof readReport>>) {
   function run<T>(work: Generator<void, T>) {
     // The replay yields for each event and for calendar work, even on cache hits.
     let step = work.next();
@@ -102,10 +106,13 @@ function summarizeReport({ at, tickets, feedback, history, remaining }: Awaited<
     const key = ticket.assignee_id ?? 'unassigned', item = workload.get(key) ?? { id: key, assignee: ticket.assignee ?? 'Unassigned', count: 0 }; item.count++; workload.set(key, item);
   }
   const durations = (values: number[]) => ({ count: values.length, total_minutes: values.reduce((total, value) => total + value, 0), mean_minutes: values.length ? values.reduce((total, value) => total + value, 0) / values.length : null });
-  const response = durations(tickets.filter(ticket => ticket.first_response_at).map(ticket => Math.max(0, ticket.first_response_at!.getTime() - ticket.created_at.getTime()) / 60000));
-  const resolution = durations(tickets.filter(ticket => completedStatuses.includes(ticket.status) && ticket.resolved_at).map(ticket => Math.max(0, ticket.resolved_at!.getTime() - ticket.created_at.getTime()) / 60000));
+  // The number and its trend read the same tickets.
+  const waits = (end: (ticket: ReportTicket) => Date | null) => tickets.flatMap(ticket => { const at = end(ticket); return at ? [{ at, count: 1, total: Math.max(0, at.getTime() - ticket.created_at.getTime()) / 60000 }] : []; });
+  const responses = waits(ticket => ticket.first_response_at), resolutions = waits(ticket => completedStatuses.includes(ticket.status) ? ticket.resolved_at : null);
+  const response = durations(responses.map(item => item.total)), resolution = durations(resolutions.map(item => item.total));
+  const trends = { created: weekly(at, tickets.map(ticket => ({ at: ticket.created_at, count: 1, total: 0 }))), response: weekly(at, responses), resolution: weekly(at, resolutions), satisfaction: weekly(at, ratings.map(({ day, ...sums }) => ({ at: day, ...sums }))) };
   const reportTickets = tickets.map(ticket => ({ ...ticket, reopens: reopens.get(ticket.id) ?? 0 }));
-  return { at, tickets: reportTickets, total: tickets.length, backlog: backlog.length, aging, workload: [...workload.values()], response, resolution, reopens: reportTickets.reduce((total, ticket) => total + ticket.reopens, 0), sla, satisfaction: { ...feedback, mean: feedback.answered ? feedback.rating_sum / feedback.answered : null } };
+  return { at, tickets: reportTickets, total: tickets.length, backlog: backlog.length, aging, workload: [...workload.values()], response, resolution, trends, reopens: reportTickets.reduce((total, ticket) => total + ticket.reopens, 0), sla, satisfaction: { ...feedback, mean: feedback.answered ? feedback.rating_sum / feedback.answered : null } };
 }
 
 async function reportSnapshot(session: string | undefined) {
