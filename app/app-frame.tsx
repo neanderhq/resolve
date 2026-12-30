@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { AtSign, BarChart3, BookOpen, Inbox, LifeBuoy, MailWarning, Settings, X } from 'lucide-react';
 import { AppShell, type Destination } from '@/components/house/app-shell';
-import { PageEnter, PageSkeleton, Shimmer } from '@/components/house/motion';
+import { LogoLoader } from '@/components/house/loader';
+import { PageEnter } from '@/components/house/motion';
 import { ProductIcon, productName } from '@/components/house/shell';
 import { Button } from '@/components/ui/button';
 import { notifyComposerLogout, storedComposerBrowser } from '../lib/composer-logout.ts';
@@ -72,22 +73,17 @@ function useHeldPages(path: string) {
   };
 }
 
-/** The coming page's title, and a shimmer in the shape of what follows. */
-function Loading({ title, path, role }: { title?: string; path: string; role: string }) {
-  const record = /^\/(tickets|manage\/knowledge)\/./.test(path), bar = (width: string, key: number) => <Shimmer key={key} className={`h-5 rounded-md ${width}`} />;
+/** The page that is still coming: the product's logo in the middle of its place. */
+function Loading({ path, role }: { path: string; role: string }) {
+  const logo = <LogoLoader label="Loading page" mark={<span className="grid size-full place-items-center bg-[var(--product-mark)] text-white [&>svg]:size-6"><ProductIcon /></span>} />;
   // Inside Settings the title and the menu are already right; only the part beside them is still coming.
-  if (inSettings(path)) return <PageSkeleton label="Loading page"><SettingsFrame role={role} target={path}><Shimmer className="mb-2 h-6 w-40 rounded-md" /><Shimmer className="mb-5 h-5 w-80 max-w-full rounded-md" /><div data-panel="" className="divide-y divide-edge">{['w-2/5', 'w-3/5', 'w-1/2', 'w-2/3'].map((width, key) => <div key={key} className="px-6 py-5">{bar(width, key)}</div>)}</div></SettingsFrame></PageSkeleton>;
-  return <PageSkeleton label="Loading page">
-    {title && !record ? <h1 className="mb-7 text-2xl leading-8 font-semibold tracking-tight">{title}</h1> : <Shimmer className="mb-7 h-8 w-72 max-w-full rounded-lg" />}
-    {record ? <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]"><div data-panel="" className="grid gap-5 p-6">{['w-1/3', 'w-4/5', 'w-3/5', 'w-1/3', 'w-2/3'].map(bar)}</div><div data-panel="" className="grid content-start gap-5 p-6">{['w-1/2', 'w-3/4', 'w-2/3', 'w-3/5'].map(bar)}</div></div>
-      : path === '/reports' ? <div className="grid gap-4"><div className="grid grid-cols-2 gap-4 lg:grid-cols-4">{[0, 1, 2, 3].map(key => <div key={key} data-panel="" className="grid gap-3 p-5">{['w-1/2', 'w-1/3'].map(bar)}</div>)}</div><div className="grid gap-4 lg:grid-cols-2">{[0, 1].map(key => <div key={key} data-panel="" className="grid gap-5 p-6">{['w-2/5', 'w-full', 'w-full', 'w-full'].map(bar)}</div>)}</div></div>
-      : <><Shimmer className="mb-4 h-9 w-80 max-w-full rounded-lg" /><div data-panel="" className="divide-y divide-edge">{['w-2/5', 'w-3/5', 'w-1/2', 'w-2/3', 'w-2/5', 'w-1/2'].map((width, key) => <div key={key} className="px-4 py-5">{bar(width, key)}</div>)}</div></>}
-  </PageSkeleton>;
+  return inSettings(path) ? <div data-page-loader=""><SettingsFrame role={role} target={path}><div className="grid min-h-80 place-items-center">{logo}</div></SettingsFrame></div>
+    : <div data-page-loader="whole">{logo}</div>;
 }
 
 export function AppFrame({ user, children }: { user: FrameUser | null; children: ReactNode }) {
   const path = usePathname(), page = useSyncExternalStore(subscribe, () => info, () => none);
-  // The page somebody asked for. The highlight moves to it at once, and a slow answer shows the skeleton (the wait is in app.css).
+  // The page somebody asked for. The highlight moves to it at once, and a slow answer shows the logo (the wait is in app.css).
   const [target, setTarget] = useState<string | null>(null), [shown, setShown] = useState(path);
   const [error, setError] = useState(''), [signingOut, setSigningOut] = useState(false);
   const near = useHeldPages(path);
@@ -136,7 +132,7 @@ export function AppFrame({ user, children }: { user: FrameUser | null; children:
     current={shownPage?.href ?? ''} crumbs={crumbs} onNavigate={(_, href) => go(href)}>
     <div data-page-stack="" data-leaving={Boolean(target)}>
       <div onClick={followed}><PageEnter page={inSettings(path) ? '/settings' : path}>{children}</PageEnter></div>
-      {target && <Loading title={going?.label} path={target} role={user.role} />}
+      {target && <Loading path={target} role={user.role} />}
     </div>
     {error && <div role="alert" data-content-enter="" className="fixed right-4 bottom-4 z-50 flex max-w-sm items-start gap-2 rounded-xl border border-edge bg-popover p-3 ps-4 shadow-lg"><p className="py-2">{error}</p><Button type="button" variant="ghost" size="icon" aria-label="Dismiss" onClick={() => setError('')}><X aria-hidden="true" /></Button></div>}
     <Toast />

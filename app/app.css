@@ -44,11 +44,15 @@ article.message:target { box-shadow: inset 2px 0 var(--primary); }
   tr[data-row] { transition: background 120ms ease-out; }
 }
 
-/* The next page is on its way. A page that is already here changes nothing; otherwise its title and skeleton take the old page's place at once. */
+/* The next page is on its way. A page that is already here changes nothing; otherwise the logo takes the old page's place after a short wait. */
 [data-page-stack] { display: grid; grid-template-columns: minmax(0, 1fr); }
 [data-page-stack] > * { grid-area: 1 / 1; min-width: 0; }
-[data-leaving="true"] > :first-child { animation: app-leave 1ms linear 60ms both; }
-[data-page-stack] > [data-page-loader] { animation: app-arrive 120ms ease-out 60ms both; }
+[data-leaving="true"] > :first-child { animation: app-leave 1ms linear 140ms both; }
+[data-page-stack] > [data-page-loader] { animation: app-arrive 160ms ease-out 140ms both; }
+/* In the middle of what is on screen, also when the old page was scrolled down. */
+[data-page-loader="whole"] { position: sticky; top: 80px; display: grid; align-self: start; place-items: center; height: calc(100dvh - 128px); }
+:root { --heart-color: var(--product-mark); }
+.dark { --heart-color: #a3a3a3; }
 @keyframes app-leave { from { visibility: visible; } to { visibility: hidden; } }
 @keyframes app-arrive { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
 
