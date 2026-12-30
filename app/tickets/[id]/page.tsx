@@ -21,6 +21,7 @@ import { SpamButton } from '../../spam-button';
 import { channelLabel, words } from '../../status';
 import { TicketClassification } from '../../ticket-classification';
 import { CannedReplies, MergeTicket } from '../../ticket-collaboration';
+import { SidePanel } from '../../side-panel';
 import { TicketPresence } from '../../ticket-presence';
 import { TicketSla } from '../../ticket-sla';
 import { TicketSatisfaction } from '../../ticket-satisfaction';
@@ -92,7 +93,7 @@ export default async function TicketPage({ params }: Props) {
         </section>}
         {!writable && <><TicketComposer key={user.id + ticket.id + ':reply'} {...composer} kind="reply" submissionId={randomUUID()} recoveryOnly />{staff && <TicketComposer key={user.id + ticket.id + ':note'} {...composer} kind="note" submissionId={randomUUID()} recoveryOnly />}</>}
       </div>
-      <aside data-panel="" aria-label="Ticket details" className="min-w-0 divide-y divide-edge">
+      <SidePanel label="Ticket details">
         {staff && writable && <TicketPresence ticketId={ticket.id} actorId={user.id} />}
         {staff && writable && <section className={section}><SectionHeading title="Status" />
           <TicketState ticketId={ticket.id} actorId={user.id} version={ticket.version} status={ticket.status} /></section>}
@@ -133,7 +134,7 @@ export default async function TicketPage({ params }: Props) {
         {staff && writable && <CannedReplies ticketId={ticket.id} actorId={user.id} replies={canned} />}
         {writable && ['admin', 'manager'].includes(user.role) && <MergeTicket ticketId={ticket.id} actorId={user.id} version={ticket.version} choices={mergeChoices} />}
         {staff && events.length > 0 && <Fold title={`Ticket change history (${events.length})`}><ol className="grid gap-4">{events.map(event => <li key={event.id} className="grid gap-1"><p><strong className="font-medium">{event.actor}</strong> · {event.kind.replaceAll('-', ' ')}</p><p className="text-xs text-muted-foreground"><DateLabel date={event.created_at} time /></p><ul className="grid gap-0.5 text-xs [overflow-wrap:anywhere]">{Object.entries(event.after_data).filter(([key, value]) => key !== 'version' && JSON.stringify(value) !== JSON.stringify(event.before_data[key])).map(([key, value]) => <li key={key}><span className="text-muted-foreground">{words(key)}:</span> {String(event.before_data[key] ?? 'none')} → {String(value ?? 'none')}</li>)}</ul></li>)}</ol></Fold>}
-      </aside>
+      </SidePanel>
     </div>
   </>;
 }

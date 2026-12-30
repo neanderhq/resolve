@@ -111,3 +111,21 @@ body:has([data-bulk-bar][data-open="true"]) [data-toast-place] { bottom: calc(88
   [data-toast-place] { transition: bottom 200ms ease-in-out 200ms; }
   body:has([data-bulk-bar][data-open="true"]) [data-toast-place] { transition: none; }
 }
+
+/* The column beside a long page: 24 px below the top bar and 24 px above the end of the window, with its frame always complete. */
+@media screen and (min-width: 1024px) and (min-height: 440px) {
+  [data-side-panel] { --panel-top: 80px; position: sticky; top: var(--panel-top); display: flex; flex-direction: column; max-height: calc(100dvh - max(var(--panel-top), var(--panel-place, 160px)) - 24px); overflow: clip;
+    /* It fills the window but never makes the page longer. */
+    margin-bottom: -20px; }
+  [data-side-scroll] { min-height: 0; overflow: hidden auto; scroll-padding-block: 36px; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--foreground) 24%, transparent) transparent; outline: none; }
+  /* At its end it does not pass the wheel on to the page. */
+  [data-side-scroll][data-scrolls="true"] { overscroll-behavior: contain; }
+  /* The scrollbar lies over the empty edge, so nothing moves when it appears. */
+  [data-side-scroll] > div { width: 338px; }
+  [data-side-scroll]:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-soft); border-radius: 13px; }
+  [data-side-panel]::before, [data-side-panel]::after { content: ""; position: absolute; inset-inline: 0 12px; z-index: 1; height: 32px; opacity: 0; pointer-events: none; }
+  [data-side-panel]::before { top: 0; background: linear-gradient(var(--card), transparent); }
+  [data-side-panel]::after { bottom: 0; background: linear-gradient(transparent, var(--card)); }
+  [data-side-panel][data-above="true"]::before, [data-side-panel][data-below="true"]::after { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) { [data-side-panel]::before, [data-side-panel]::after { transition: opacity 160ms ease-out; } }

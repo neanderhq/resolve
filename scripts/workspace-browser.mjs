@@ -64,7 +64,26 @@ export async function browserWorkspace({ browser, fixture, origin }) {
     await page.waitForURL(/\?view=/);
     const savedUrl = page.url();
     assert.equal(await page.locator('.ticket-row').count(), 1);
+    // The column beside a ticket stays in view and scrolls inside. The end of it never moves the page.
+    const wide = page.viewportSize(); await page.setViewportSize({ width: 1280, height: 520 });
+    await page.goto(origin + '/tickets/' + phone);
+    const panel = page.getByRole('complementary', { name: 'Ticket details', exact: true }), inside = panel.locator('[data-side-scroll]');
+    await page.waitForFunction(() => document.querySelector('[data-side-scroll]')?.dataset.scrolls === 'true');
+    const place = () => panel.evaluate(element => { const box = element.getBoundingClientRect(); return { top: Math.round(box.top), below: Math.round(innerHeight - box.bottom) }; });
+    // The page comes in with a short motion; afterwards the panel ends 24 px above the bottom, and stays there.
+    await page.waitForFunction(() => document.getAnimations().every(motion => motion.playState !== 'running' || motion.effect?.getTiming().iterations === Infinity));
+    assert.equal((await place()).below, 24);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await page.waitForFunction(() => Math.round(document.querySelector('[data-side-panel]').getBoundingClientRect().top) === 80);
+    assert.deepEqual(await place(), { top: 80, below: 24 });
+    await inside.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    assert.ok(await inside.evaluate(element => element.scrollTop > 0 && getComputedStyle(element).overscrollBehaviorY === 'contain'));
+    await page.setViewportSize({ width: 900, height: 700 });
+    assert.equal(await inside.evaluate(element => getComputedStyle(element).overflowY), 'visible');
+    await page.setViewportSize({ width: 1024, height: 700 });
     await page.goto(origin + '/');
+    assert.ok(await page.locator('[data-table-scroll]').evaluate(element => element.scrollWidth <= element.clientWidth), 'The ticket table fits');
+    await page.setViewportSize(wide);
     await page.getByRole('link', { name: marker, exact: true }).click();
     await page.waitForURL(savedUrl);
     await filter();

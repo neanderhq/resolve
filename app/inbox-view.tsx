@@ -127,13 +127,13 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
 
       <div data-refreshing={waiting} aria-busy={waiting}><PanelEnter order={order}>
         <p role="status" className="sr-only">{heading}</p>
-        <TableFrame label="Tickets" after={!tickets.length && (narrowed
+        <div className="@container"><TableFrame label="Tickets" after={!tickets.length && (narrowed
           ? more > 0 ? <Empty icon={SearchX} title="Nothing in this list" action={<Button type="button" variant="secondary" onClick={lookEverywhere}>{`Show ${more} in All tickets`}</Button>}>The search found {more === 1 ? 'one ticket' : `${more} tickets`} elsewhere.</Empty>
           : <Empty icon={SearchX} title="No matching tickets" action={<Button type="button" variant="secondary" onClick={() => { setText(''); setSent(''); go(inboxLink(cleared), filters.queue); }}>Clear filters</Button>}>Try another search or clear your filters.</Empty>
           : <Empty icon={Inbox} title={filters.queue === 'open' ? 'No open tickets' : 'No tickets here'}>{filters.queue === 'open' ? 'New requests appear here.' : 'No ticket is in this list right now.'}</Empty>)}>
           <thead><tr>
             {staff && <th className="w-10"><Checkbox ref={all} aria-label="Select all tickets on this page" className="block" disabled={!selectable.length} checked={selectable.length > 0 && chosen.length === selectable.length} onChange={event => setSelected(event.target.checked ? selectable.map(ticket => ticket.id) : [])} /></th>}
-            <th className="whitespace-nowrap tabular-nums">{heading}{!chosen.length && more > 0 && <> · <button type="button" data-text-link="" onClick={lookEverywhere}>{more.toLocaleString('en-US')} more in All tickets</button></>}</th><th className="max-sm:hidden">Status</th><th className="max-md:hidden">Priority</th><th className="max-lg:hidden">Assignee</th><th className="max-md:hidden">Updated</th><th className="w-12"><span className="sr-only">Open</span></th>
+            <th className="whitespace-nowrap tabular-nums">{heading}{!chosen.length && more > 0 && <> · <button type="button" data-text-link="" onClick={lookEverywhere}>{more.toLocaleString('en-US')} more in All tickets</button></>}</th><th className="max-sm:hidden">Status</th><th className="@max-[43rem]:hidden">Priority</th><th className="@max-[55rem]:hidden">Assignee</th><th className="max-md:hidden">Updated</th><th className="w-12"><span className="sr-only">Open</span></th>
           </tr></thead>
           <tbody>{tickets.map(ticket => <tr key={ticket.id} data-row="">
             {staff && <td className="align-top sm:align-middle"><Checkbox aria-label={`Select ticket #${ticket.number}`} className="block" disabled={Boolean(ticket.merged_into)} checked={selected.includes(ticket.id)} onChange={event => setSelected(event.target.checked ? [...selected, ticket.id] : selected.filter(id => id !== ticket.id))} /></td>}
@@ -141,11 +141,11 @@ export function InboxView({ actorId, staff, afterSetup, tickets, counts, groups,
               <p className="truncate text-xs text-muted-foreground">{[`#${ticket.number}`, ticket.requester, ticket.organization, ticket.group_name, ticket.merged_into && 'Merged'].filter(Boolean).join(' · ')}</p>
               {excerpts[ticket.id] && <p data-excerpt="" className="mt-1 truncate text-xs text-muted-foreground max-sm:line-clamp-2 max-sm:whitespace-normal">{excerpts[ticket.id].before}<mark className="rounded-sm bg-[color-mix(in_srgb,var(--primary)_16%,transparent)] px-0.5 text-foreground">{excerpts[ticket.id].hit}</mark>{excerpts[ticket.id].after}</p>}
               <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground sm:hidden"><Status status={ticket.status} />{words(ticket.priority)}<span className="whitespace-nowrap"><DateLabel date={ticket.updated_at} /></span></div></td>
-            <td className="max-sm:hidden"><Status status={ticket.status} /></td><td className="max-md:hidden">{words(ticket.priority)}</td>
-            <td className="max-w-44 whitespace-nowrap max-lg:hidden">{ticket.assignee ? <Person id={ticket.assignee_id} name={ticket.assignee} /> : <span className="text-muted-foreground">Unassigned</span>}</td>
+            <td className="max-sm:hidden"><Status status={ticket.status} /></td><td className="@max-[43rem]:hidden">{words(ticket.priority)}</td>
+            <td className="max-w-44 whitespace-nowrap @max-[55rem]:hidden">{ticket.assignee ? <Person id={ticket.assignee_id} name={ticket.assignee} /> : <span className="text-muted-foreground">Unassigned</span>}</td>
             <td className="text-muted-foreground max-md:hidden"><DateLabel date={ticket.updated_at} /></td><td><ChevronRight aria-hidden="true" className="ms-auto size-4 text-muted-foreground" /></td>
           </tr>)}</tbody>
-        </TableFrame>
+        </TableFrame></div>
         {total > 25 && <nav aria-label="Ticket pages" className="mt-4 flex flex-wrap items-center justify-between gap-3 text-muted-foreground">
           <label className="flex items-center gap-2 whitespace-nowrap">Tickets per page<Select value={filters.page_size} className="w-20" onValueChange={value => change({ page_size: value })} options={[...['25', '50', '100'].map(size => ({ value: size, label: size }))]} /></label>
           <div className="flex items-center gap-2"><p aria-live="polite" className="me-2 whitespace-nowrap tabular-nums">{(page - 1) * pageSize + 1}–{Math.min(page * pageSize, total)} of {total}</p>
