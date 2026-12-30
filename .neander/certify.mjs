@@ -157,6 +157,13 @@ async function verifyRequesterHistory(customerCookie) {
   const first = await create(subjects[0]);
   const shared = await create(subjects[1]);
   const restricted = await create(subjects[2]);
+  // Requests without a group are open to all staff, so this one belongs to a group the agent is not in.
+  const settingsPage = await (await app('/settings/service-check')).text();
+  const otherGroup = settingsPage.match(/value="([a-f0-9-]{36})"[^>]*>Fictional intake group<\/option>/)?.[1];
+  assert.ok(otherGroup, 'The restricted conversation has another group to go to');
+  await action('assign', {
+    ...formFields(await (await app(restricted)).text(), ['ticket_id', 'actor_id', 'version']), group_id: otherGroup, priority: 'normal',
+  });
   const current = await create('Fictional duplicate purchase dispute');
   const note = 'Fictional staff-only refund note';
   const fields = formFields(await (await app(shared)).text(), ['ticket_id', 'actor_id', 'version']);
@@ -239,8 +246,11 @@ try {
   cookie = customer;
   await action('logout');
   cookie = adminCookie;
+  const offersSchedule = async () => />Turn on</.test(await (await app('/settings/sla')).text());
+  assert.equal(await offersSchedule(), true, 'Scheduled checks start switched off');
   const schedule = await (await action('enable-schedule')).json();
-  assert.match(schedule.message, /scheduled sla checks enabled/i);
+  assert.equal(schedule.redirect, '/settings/sla');
+  assert.equal(await offersSchedule(), false, 'Scheduled checks stay switched on');
   await action('recover', { workspace, email: inbox }, { anonymous: true });
   messageId = await waitForMail(/reset|password/i, '/reset#token=');
 

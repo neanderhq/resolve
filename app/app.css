@@ -44,9 +44,6 @@ article.message:target { box-shadow: inset 2px 0 var(--primary); }
   tr[data-row] { transition: background 120ms ease-out; }
 }
 
-/* An empty bar stays visible on a dark card. */
-html.dark [data-progress-track] { background: #383838; }
-
 /* The next page is on its way. A page that is already here changes nothing; otherwise its title and skeleton take the old page's place at once. */
 [data-page-stack] { display: grid; grid-template-columns: minmax(0, 1fr); }
 [data-page-stack] > * { grid-area: 1 / 1; min-width: 0; }

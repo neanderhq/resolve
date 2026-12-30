@@ -64,8 +64,8 @@ export function Fold({ id, title, inline = false, className, children }: { id?: 
 /** Names and values, one pair to a line. */
 export function Properties({ items }: { items: [string, ReactNode][] }) {
   return (
-    <dl className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-sm">
-      {items.map(([name, value]) => <div key={name} className="contents"><dt className="text-muted-foreground">{name}</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{value || <span className="text-muted-foreground">Not set</span>}</dd></div>)}
+    <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-sm">
+      {items.map(([name, value]) => <div key={name} className="contents"><dt className="text-muted-foreground">{name}</dt><dd className="min-w-0 [overflow-wrap:anywhere] [&_time]:whitespace-normal">{value || <span className="text-muted-foreground">Not set</span>}</dd></div>)}
     </dl>
   )
 }
