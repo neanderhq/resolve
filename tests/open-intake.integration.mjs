@@ -244,7 +244,7 @@ test('routing by the scheduled check tells the new assignee', async () => {
   await runAutomation(1000, tenant); sent.length = 0; await run();
   const [{ assignee_id: assignee }] = await query('SELECT assignee_id FROM tickets WHERE id=$1', [id]);
   assert.ok(assignee);
-  assert.ok(sent.some(mail => /^Assigned to you|tickets were assigned/.test(mail.subject)));
+  assert.ok(sent.some(mail => /^(Assigned to you|\d+ tickets were assigned to you)/.test(mail.subject)));
 });
 
 test('long, empty and file emails are kept and say what is missing', async () => {
