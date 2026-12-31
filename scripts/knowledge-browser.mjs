@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { database } from '../lib/db.ts';
 import { requireIsolatedDatabase } from './fixtures.mjs';
+import { verifyActionSave } from './action-form-browser.mjs';
 
 export async function browserKnowledge({ browser, fixture, origin }) {
   requireIsolatedDatabase();
@@ -47,8 +48,9 @@ export async function browserKnowledge({ browser, fixture, origin }) {
     await admin.getByRole('combobox', { name: 'Visibility', exact: true }).selectOption('public');
     const unsafe = '<script>window.knowledgeUnsafe=1</script> Plain text, not executable.';
     await admin.getByRole('textbox', { name: 'Article text', exact: true }).fill(unsafe);
-    await saveEditor();
+    await verifyActionSave(admin, 'knowledge-save');
     const id = new URL(admin.url()).pathname.split('/').pop();
+    assert.deepEqual((await database().query('SELECT id FROM help_articles WHERE title=$1', [marker + ' original'])).rows, [{ id }]);
     const category = (await database().query('SELECT category_id FROM help_articles WHERE id=$1', [id])).rows[0].category_id;
     assert.equal((await anonymous.request.get(origin + root + '/' + id)).status(), 404);
     await saveEditor('review');

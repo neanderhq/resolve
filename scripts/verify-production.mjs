@@ -16,6 +16,7 @@ import { browserWorkspace } from './workspace-browser.mjs';
 import { browserCollaboration } from './collaboration-browser.mjs';
 import { browserSla } from './sla-browser.mjs';
 import { browserKnowledge } from './knowledge-browser.mjs';
+import { verifyActionSave } from './action-form-browser.mjs';
 import { browserAttachments } from './attachment-browser.mjs';
 import { browserOperations } from './operations-browser.mjs';
 import { openSetup, openSetupClaim } from './gallery-journeys.mjs';
@@ -167,11 +168,6 @@ try {
   const sessionCookie=(await page.context().cookies()).find(cookie=>cookie.name==='resolve_session');
   assert.ok(sessionCookie.httpOnly);assert.equal(sessionCookie.sameSite,'Lax');
   const beforeCreation=await database().query('SELECT count(*)::int AS count FROM tickets');
-  const createRequests=[];
-  const recordCreate=request=>{
-    if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/actions/create-ticket')createRequests.push(request);
-  };
-  page.on('request',recordCreate);
   await page.getByRole('link',{name:'＋ New ticket'}).click();
   const subject=page.getByRole('textbox',{name:'Subject',exact:true});
   await subject.fill('Synthetic browser request');
@@ -179,11 +175,8 @@ try {
   assert.equal(await subject.inputValue(),'Synthetic browser request');
   await page.getByLabel('Tell us more').fill('A real browser request stored in isolated Postgres.');
   assert.equal(await subject.inputValue(),'Synthetic browser request');
-  await page.getByRole('button',{name:'Create ticket'}).click();await page.waitForURL(/\/tickets\/[a-f0-9-]+$/);
+  await verifyActionSave(page, 'create-ticket');
   const ticketUrl=page.url();
-  page.off('request',recordCreate);
-  assert.equal(createRequests.length,1);
-  assert.equal(new URLSearchParams(createRequests[0].postData()).get('subject'),'Synthetic browser request');
   const afterCreation=await database().query('SELECT count(*)::int AS count FROM tickets');
   assert.equal(afterCreation.rows[0].count,beforeCreation.rows[0].count+1);
   const created=await database().query('SELECT subject,requester_id FROM tickets WHERE id=$1',[new URL(ticketUrl).pathname.split('/').pop()]);

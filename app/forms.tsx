@@ -8,10 +8,14 @@ import { notifyComposerLogout, storedComposerBrowser } from '../lib/composer-log
 
 export function ActionForm({ operation, children, className = '', focusFeedback = false }: { operation: string; children: ReactNode; className?: string; focusFeedback?: boolean }) {
   const [pending, setPending] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
+  const record = operation === 'create-ticket' ? 'ticket' : operation === 'knowledge-save' ? 'article' : null;
+  const locked = useRef(false);
+  const [savedPath, setSavedPath] = useState('');
   const feedback = useRef<HTMLDivElement>(null);
   useEffect(() => { if (focusFeedback && (error || message)) feedback.current?.focus(); }, [focusFeedback, error, message]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (locked.current) return;
     const input = new URLSearchParams();
     for (const [key, value] of new FormData(event.currentTarget)) input.append(key, String(value));
     if (operation === 'login') {
@@ -22,12 +26,18 @@ export function ActionForm({ operation, children, className = '', focusFeedback 
       const browser = storedComposerBrowser();
       if (browser && !input.has('composer_browser')) input.set('composer_browser', browser);
     }
+    locked.current = !!record;
     setPending(true); setError(''); setMessage('');
+    let destination: string | null = null;
     try {
       const response = await fetch(`/api/actions/${operation}`, { method: 'POST', body: input });
       const result = await response.json();
       if (!response.ok) setError(result.error || 'Something went wrong. Please try again.');
-      else if (result.redirect) {
+      else if (record) {
+        const path = record === 'ticket' ? /^\/tickets\/[a-f0-9-]{36}$/ : /^\/manage\/knowledge\/[a-f0-9-]{36}$/;
+        destination = typeof result.redirect === 'string' && path.test(result.redirect) ? result.redirect : '';
+        setSavedPath(destination || (record === 'ticket' ? '/' : '/manage/knowledge'));
+      } else if (result.redirect) {
         if (operation === 'logout' && result.signedOutAt) {
           await notifyComposerLogout({ snapshots: result.composerLogouts, actors: result.legacyActors, signedOutAt: result.signedOutAt });
         }
@@ -35,9 +45,21 @@ export function ActionForm({ operation, children, className = '', focusFeedback 
       }
       else setMessage(result.message);
     } catch { setError('Could not reach Neander Customer Help Desk. Check your connection and try again.'); }
-    finally { setPending(false); }
+    if (destination === null) locked.current = false;
+    if (!destination) setPending(false);
+    else {
+      try { window.location.assign(destination); }
+      catch { setPending(false); }
+    }
   }
-  return <form method="post" onSubmit={submit} className={className} aria-busy={pending}><fieldset disabled={pending}>{children}</fieldset><div ref={feedback} tabIndex={focusFeedback ? -1 : undefined} aria-live="polite">{pending && <p className="muted">Saving…</p>}{error && <p className="notice error" role="alert">{error}</p>}{message && <p className="notice success" role={focusFeedback ? "status" : undefined}>{message}</p>}</div></form>;
+  return <form method="post" onSubmit={submit} className={className} aria-busy={record ? undefined : pending}>
+    <fieldset disabled={pending || !!savedPath} aria-busy={record ? pending : undefined}>{children}</fieldset>
+    <div ref={feedback} tabIndex={focusFeedback ? -1 : undefined} aria-live="polite">
+      {record ? <div role="status">{savedPath ? <p className="notice success">Saved. {pending && 'Loading… '}<a className="underline" href={savedPath}>Continue</a></p> : pending && <p className="muted">Saving…</p>}</div> : pending && <p className="muted">Saving…</p>}
+      {error && <p className="notice error" role="alert">{error}</p>}
+      {message && <p className="notice success" role={focusFeedback ? "status" : undefined}>{message}</p>}
+    </div>
+  </form>;
 }
 export function WorkspaceTitle({ children, afterSetup }: { children: string; afterSetup: boolean }) {
   const title = useRef<HTMLHeadingElement>(null);
