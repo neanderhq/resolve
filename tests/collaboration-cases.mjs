@@ -19,10 +19,18 @@ function helpers(fixture, sessions) {
 export async function collaborationCases(fixture, sessions) {
   const { tenant, create, data, input } = helpers(fixture, sessions), id = await create();
   const identity = { ticket_id: id, actor_id: fixture.users.agent.id };
+  assert.deepEqual((await ticketData(sessions.agent, id)).canned, []);
   await mutate(sessions.agent, 'save-canned', { ...identity, title: 'Personal greeting', body: 'Private saved response text' });
   const canned = (await ticketData(sessions.agent, id)).canned[0];
   assert.equal((await ticketData(sessions.manager, id)).canned.length, 0);
   assert.deepEqual((await ticketData(sessions.customer, id)).canned, []);
+  await mutate(sessions.manager, 'save-canned', { ticket_id: id, actor_id: fixture.users.manager.id, title: 'Manager only', body: 'Another account’s saved text' });
+  const managerCanned = (await ticketData(sessions.manager, id)).canned;
+  assert.equal(managerCanned.length, 1);
+  assert.deepEqual((await ticketData(sessions.agent, id)).canned, [canned]);
+  await rejected(mutate(sessions.manager, 'save-canned', { ticket_id: id, actor_id: fixture.users.manager.id, id: canned.id, canned_version: 1, title: 'Not mine', body: 'Not mine' }), 404);
+  await rejected(mutate(sessions.manager, 'save-canned', { ...identity, title: 'Wrong actor', body: 'Wrong actor' }), 409);
+  await mutate(sessions.manager, 'delete-canned', { ticket_id: id, actor_id: fixture.users.manager.id, id: managerCanned[0].id, canned_version: 1 });
   await rejected(mutate(sessions.manager, 'delete-canned', { ticket_id: id, actor_id: fixture.users.manager.id, id: canned.id, canned_version: 1 }), 404);
   await rejected(mutate(sessions.customer, 'save-canned', { ...identity, title: 'No', body: 'No' }), 403);
   await rejected(mutate(sessions.otherAgent, 'save-canned', { ticket_id: id, actor_id: fixture.users.otherAgent.id, title: 'No', body: 'No' }), 404);
@@ -72,7 +80,15 @@ export async function collaborationCases(fixture, sessions) {
   const sends = await Promise.allSettled([mutate(sessions.agent, 'note', { ...concurrent, submission_id: randomUUID() }), mutate(sessions.agent, 'note', { ...concurrent, submission_id: randomUUID() })]);
   assert.equal(sends.filter(result => result.status === 'fulfilled').length, 1);
   assert.equal(sends.find(result => result.status === 'rejected').reason.status, 409);
-  assert.equal((await notificationData(sessions.manager)).notifications.filter(item => item.ticket_id === id).length, 2);
+  const mine = async () => (await notificationData(sessions.manager)).notifications, all = await mine();
+  assert.equal(all.filter(item => item.ticket_id === id).length, 2);
+  await rejected(mutate(sessions.agent, 'read-all-notifications', { newest: all[0].id }), 404);
+  await rejected(mutate(sessions.customer, 'read-all-notifications', { newest: all[0].id }), 403);
+  const older = all.find(item => item.read_at);
+  await mutate(sessions.manager, 'read-all-notifications', { newest: older.id });
+  assert.equal((await mine())[0].read_at, null, 'A newer one stays unread');
+  await mutate(sessions.manager, 'read-all-notifications', { newest: all[0].id });
+  assert.ok((await mine()).every(item => item.read_at));
   await database().query('DELETE FROM rate_limits');
 }
 export async function draftRecoveryCases(fixture, sessions) {
@@ -226,7 +242,7 @@ export async function mergeCases(fixture, sessions) {
     const rejectedSignature = createHmac('sha256', Buffer.from(process.env.RESEND_WEBHOOK_SECRET.slice(6), 'base64')).update(`${revokedEvent}.${timestamp}.${rejectedRaw}`).digest('base64');
     const revokedHeaders = new Headers({ 'svix-id': revokedEvent, 'svix-timestamp': timestamp, 'svix-signature': 'v1,' + rejectedSignature });
     const revokedMail = { ...inbound, id: revokedProvider, from: fixture.users.colleague.email, to: [`reply+${oldCcRoute}@inbound.example.invalid`], text: 'Revoked merged CC must not write', files: [] };
-    assert.equal(await receiveWebhook(rejectedRaw, revokedHeaders, async () => revokedMail), 'triage');
+    assert.equal(await receiveWebhook(rejectedRaw, revokedHeaders, async () => revokedMail), 'imported');
     assert.ok(!(await data(primary)).messages.some(item => item.body === revokedMail.text));
     assert.equal((await data(source)).ticket.version, sourceVersion);
   } finally {

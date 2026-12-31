@@ -58,14 +58,21 @@ export async function knowledgeEditorData(session: string | undefined, id?: stri
     if (id && !article) throw new AppError('Article not found.', 404);
     const categories = (await client.query<{ id: string; name: string }>('SELECT id,name FROM help_categories WHERE tenant_id=$1 ORDER BY name', [user.tenant_id])).rows;
     const owners = (await client.query<{ id: string; name: string }>("SELECT id,name FROM users WHERE tenant_id=$1 AND active AND role IN ('admin','manager','agent') ORDER BY name,id", [user.tenant_id])).rows;
-    const articles = id ? [] : (await client.query<Article>('SELECT id,title,status,visibility,version,updated_at FROM help_articles WHERE tenant_id=$1 ORDER BY updated_at DESC,id LIMIT 100', [user.tenant_id])).rows;
+    const articles = id ? [] : (await client.query<Article>('SELECT id,title,category_id,owner_id,status,visibility,version,updated_at FROM help_articles WHERE tenant_id=$1 ORDER BY updated_at DESC,id LIMIT 100', [user.tenant_id])).rows;
     const revisions = id ? (await client.query<Revision>('SELECT * FROM help_revisions WHERE tenant_id=$1 AND article_id=$2 ORDER BY version DESC', [user.tenant_id, id])).rows : [];
     return { user, article, categories, owners, articles, revisions };
   });
 }
+/** Whose help centre this is. Public, like the help centre itself. */
+export const helpOwner = (slug: string) => transaction(async client => (await client.query<{ name: string }>('SELECT name FROM businesses WHERE slug=$1', [workspace(slug)])).rows[0]?.name);
+/** Where /help leads without asking: the only company's help centre, once it has shown something to everybody. Until then its name stays unsaid. */
+export const openHelp = () => transaction(async client => {
+  const all = (await client.query<{ slug: string; open: boolean }>("SELECT b.slug,EXISTS(SELECT 1 FROM help_articles a WHERE a.tenant_id=b.id AND a.status='published' AND a.visibility='public') open FROM businesses b LIMIT 2")).rows;
+  return { several: all.length > 1, slug: all.length === 1 && all[0].open ? all[0].slug : null };
+});
 export async function helpData(session: string | undefined, slug: string, options: { id?: string; query?: string; category?: string; page?: string } = {}) {
   return transaction(async client => {
-    const business = (await client.query<{ id: string; name: string; slug: string }>('SELECT id,name,slug FROM businesses WHERE slug=$1', [workspace(slug)])).rows[0];
+    const business = (await client.query<{ id: string; name: string; slug: string; logo: string | null }>('SELECT b.id,b.name,b.slug,l.version logo FROM businesses b LEFT JOIN business_logos l ON l.tenant_id=b.id WHERE b.slug=$1', [workspace(slug)])).rows[0];
     if (!business) throw new AppError('Help centre not found.', 404);
     let user: Actor | undefined;
     if (session) {

@@ -104,11 +104,25 @@ export async function mailCases(fixture, sessions) {
     const before = (await database().query('SELECT count(*)::int count FROM users')).rows[0].count;
     const ticketsBeforeTriage = (await database().query('SELECT count(*)::int count FROM tickets')).rows[0].count;
     const filesBeforeTriage = (await database().query('SELECT count(*)::int count FROM attachments')).rows[0].count;
-    assert.equal((await deliver({ from: 'unknown@example.invalid', to: [process.env.RESEND_INBOUND_ADDRESS], files: [file] })).result, 'triage');
-    assert.equal((await database().query('SELECT count(*)::int count FROM attachments')).rows[0].count, filesBeforeTriage);
-    assert.equal((await database().query('SELECT count(*)::int count FROM tickets')).rows[0].count, ticketsBeforeTriage);
-    assert.equal((await deliver({ from: fixture.users.otherCustomer.email, to: [mails[0].replyTo] })).result, 'triage');
-    assert.equal((await deliver({ from: fixture.users.customer.email, authentication: { dmarc: 'fail' } })).result, 'triage');
+    const conversation = async () => (await ticketData(sessions.agent, id)).messages.length;
+    const messagesBefore = await conversation();
+    // Anybody opens a ticket of their own.
+    assert.equal((await deliver({ from: 'unknown.person@example.invalid', to: [process.env.RESEND_INBOUND_ADDRESS], files: [file], lost: ['film.mp4'] })).result, 'imported');
+    const stranger = (await database().query("SELECT t.*,u.name,u.role,u.password_hash FROM tickets t JOIN users u ON u.id=t.requester_id WHERE t.tenant_id=$1 AND u.email='unknown.person@example.invalid'", [tenant])).rows;
+    assert.equal(stranger.length, 1); assert.equal(stranger[0].name, 'Unknown Person'); assert.equal(stranger[0].role, 'customer'); assert.equal(stranger[0].password_hash, null);
+    assert.equal(stranger[0].group_id, null); assert.equal(stranger[0].channel, 'email');
+    assert.deepEqual((await ticketData(sessions.admin, stranger[0].id)).mailNotes[0].lost_files, ['film.mp4']);
+    assert.equal((await database().query('SELECT count(*)::int count FROM attachments')).rows[0].count, filesBeforeTriage + 1);
+    assert.equal((await database().query('SELECT count(*)::int count FROM tickets')).rows[0].count, ticketsBeforeTriage + 1);
+    for (const key of ['customer', 'otherAdmin', 'otherAgent']) await rejected(ticketData(sessions[key], stranger[0].id), 404);
+    for (const key of ['agent', 'outsideAgent']) assert.equal((await ticketData(sessions[key], stranger[0].id)).ticket.id, stranger[0].id);
+    // Somebody else on this ticket's reply address: a ticket of their own, and nothing added here.
+    assert.equal((await deliver({ from: 'forwarded@example.invalid', to: [mails[0].replyTo], subject: 'Re: forwarded' })).result, 'imported');
+    const own = (await database().query("SELECT id,followup_of FROM tickets WHERE tenant_id=$1 AND subject='Re: forwarded'", [tenant])).rows[0];
+    assert.equal(own.followup_of, null); assert.equal((await ticketData(sessions.admin, own.id)).mailNotes[0].separate, true);
+    // A customer with a sign-in is never impersonated by an unconfirmed email.
+    assert.equal((await deliver({ from: fixture.users.customer.email, to: [mails[0].replyTo], authentication: { dmarc: 'fail' } })).result, 'triage');
+    assert.equal(await conversation(), messagesBefore);
     assert.equal((await deliver({ authentication: { dmarc: 'pass' }, to: ['reply+' + 'a'.repeat(48) + '@mail.example.invalid'] })).result, 'rejected-route');
     const foreign = (await mutate(sessions.otherAdmin, 'create-ticket', { requester_id: fixture.users.otherCustomer.id, subject: 'Harbor mail route synthetic', body: 'Foreign business request' })).split('/').pop();
     const foreignToken = 'b'.repeat(48);
@@ -117,15 +131,15 @@ export async function mailCases(fixture, sessions) {
     assert.equal((await deliver({ to: [mails[0].replyTo], headers: { 'auto-submitted': 'auto-replied' } })).result, 'suppressed-automatic');
     assert.equal((await deliver({ headers: { 'return-path': '<>' } })).result, 'suppressed-automatic');
     assert.equal((await deliver({ headers: { 'x-resolve-loop': 'outbound' } })).result, 'suppressed-automatic');
-    assert.equal((await deliver({ headers: {}, issue: 'Unsafe attachment' })).result, 'triage');
-    assert.equal((await database().query('SELECT count(*)::int count FROM users')).rows[0].count, before);
+    assert.equal((await deliver({ headers: {}, from: fixture.users.agent.email, authentication: { dmarc: 'pass' } })).result, 'triage');
+    assert.equal((await database().query('SELECT count(*)::int count FROM users')).rows[0].count, before + 2);
     const triage = (await database().query('SELECT * FROM mail_intake WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 1', [tenant])).rows[0];
     for (const key of ['customer', 'agent', 'manager']) await rejected(submit(sessions[key], 'review-mail', { id: triage.id, state: 'reviewed' }), 403);
     await rejected(submit(sessions.otherAdmin, 'review-mail', { id: triage.id, state: 'reviewed' }), 404);
     assert.equal(await submit(sessions.admin, 'review-mail', { id: triage.id, state: 'reviewed' }), '/intake');
-    assert.equal((await deliver({ to: [process.env.RESEND_INBOUND_ADDRESS], issue: undefined, text: 'Fresh verified customer email', files: [file] })).result, 'imported');
+    assert.equal((await deliver({ to: [process.env.RESEND_INBOUND_ADDRESS], text: 'Fresh verified customer email', subject: 'Re: mail', from: fixture.users.customer.email, files: [file] })).result, 'imported');
     const fresh = (await database().query("SELECT * FROM tickets WHERE tenant_id=$1 AND subject='Re: mail' ORDER BY created_at DESC LIMIT 1", [tenant])).rows[0];
-    assert.equal(fresh.group_id, null); await rejected(ticketData(sessions.agent, fresh.id), 404); await rejected(ticketData(sessions.colleague, fresh.id), 404);
+    assert.equal(fresh.group_id, null); assert.equal((await ticketData(sessions.agent, fresh.id)).ticket.id, fresh.id); await rejected(ticketData(sessions.colleague, fresh.id), 404);
     const freshFile = (await ticketData(sessions.customer, fresh.id)).files[0];
     assert.deepEqual((await downloadFile(sessions.customer, freshFile.id)).content, file.content);
     await rejected(downloadFile(sessions.otherCustomer, freshFile.id), 404);
@@ -191,10 +205,10 @@ export async function mailCases(fixture, sessions) {
     assert.equal(await dispatchMail(early.id, async () => ({ id: earlyProvider })), 'accepted');
     assert.equal((await database().query('SELECT state FROM mail_outbox WHERE id=$1', [early.id])).rows[0].state, 'delivered');
     await database().query("UPDATE tickets SET status='closed',resolved_at=now()-interval '40 days',closed_at=now()-interval '30 days' WHERE id=$1", [id]);
-    assert.equal((await deliver({ text: 'Late authorized follow-up', issue: undefined, from: fixture.users.customer.email, to: [mails[0].replyTo] })).result, 'imported');
+    assert.equal((await deliver({ text: 'Late authorized follow-up', from: fixture.users.customer.email, to: [mails[0].replyTo] })).result, 'imported');
     const followup = (await database().query('SELECT * FROM tickets WHERE followup_of=$1', [id])).rows[0];
     assert.equal(followup.group_id, null); assert.equal(followup.requester_id, fixture.users.customer.id);
     assert.equal((await database().query('SELECT status FROM tickets WHERE id=$1', [id])).rows[0].status, 'closed');
-    await rejected(ticketData(sessions.colleague, followup.id), 404); await rejected(ticketData(sessions.agent, followup.id), 404);
+    await rejected(ticketData(sessions.colleague, followup.id), 404); assert.equal((await ticketData(sessions.agent, followup.id)).ticket.id, followup.id);
   } finally { process.env = saved; }
 }

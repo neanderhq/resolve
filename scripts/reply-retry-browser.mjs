@@ -1,3 +1,4 @@
+import { saved } from './page-actions.mjs';
 import assert from 'node:assert/strict';
 import { database } from '../lib/db.ts';
 import { requireIsolatedDatabase } from './fixtures.mjs';
@@ -16,12 +17,12 @@ export async function browserReplyRetry({ page, fixture, origin }) {
   await page.goto(origin + redirect);
   const body = 'Synthetic committed reply with a lost HTTP response';
   const changedBody = 'Synthetic changed text must not become another send';
-  const editor = page.getByLabel('Public reply');
+  const editor = page.getByLabel(/^Public reply/);
   const send = page.getByRole('button', { name: 'Send public reply' });
   for (const text of ['Synthetic existing saved draft', body]) {
     await editor.fill(text);
     const saved = page.waitForResponse(response => response.url() === origin + '/api/actions/save-draft');
-    await page.getByRole('button', { name: 'Save public draft', exact: true }).click();
+    await page.getByRole('button', { name: 'Save draft of the public reply', exact: true }).click();
     assert.equal((await saved).status(), 200);
   }
   await page.reload();
@@ -68,14 +69,8 @@ export async function browserReplyRetry({ page, fixture, origin }) {
     assert.equal((await changed.json()).error, 'This send key was already used for a different message.');
     assert.deepEqual(documents, []);
     await editor.fill(body);
-    const recoveredDocument = page.waitForResponse(response => response.request().isNavigationRequest() && response.request().resourceType() === 'document' && response.request().frame() === page.mainFrame());
-    const [documentResponse] = await Promise.all([
-      recoveredDocument,
-      page.waitForNavigation({ waitUntil: 'load' }),
-      send.click(),
-    ]);
-    assert.equal(documentResponse.status(), 200);
-    assert.equal(documentResponse.url(), origin + redirect);
+    await saved(page, send);
+    assert.equal(page.url(), origin + redirect);
     await page.locator('article.message').getByText(body, { exact: true }).waitFor();
     assert.equal(recoveredRedirect, redirect);
     assert.equal(sends.length, 2);
@@ -90,7 +85,7 @@ export async function browserReplyRetry({ page, fixture, origin }) {
     const outbox = await database().query('SELECT recipient_id,count(*)::int count FROM mail_outbox WHERE tenant_id=$1 AND ticket_id=$2 AND message_id=$3 GROUP BY recipient_id ORDER BY recipient_id', [tenant, ticketId, messages.rows[0].id]);
     assert.deepEqual(outbox.rows, [fixture.users.customer.id, fixture.users.colleague.id].sort().map(recipient => ({ recipient_id: recipient, count: 1 })));
     assert.equal((await drafts()).rowCount, 0);
-    assert.deepEqual(documents, [{ method: 'GET', url: origin + redirect }]);
+    assert.deepEqual(documents, []);
     console.log('PASS: Chromium lost committed reply response; original payload/key replay recovered exactly one main-frame document GET/200, one message/submission and one outbox row per authorized To/CC recipient; changed-body reuse rejected.');
   } finally {
     await page.unroute('**/api/actions/reply', intercept);

@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
+import { companyBrand, type Brand } from './company.ts';
 import { ticketVisibility } from './collaboration.ts';
 import { transaction } from './db.ts';
 import { AppError, email, uuid, validateOrigin } from './security.ts';
@@ -46,13 +47,25 @@ function allowed(item: Record<string, unknown>) {
   return item.ticket_visible === true && item.primary_mail_allowed === true && !item.private && item.active === true && item.role === 'customer'
     && (item.requester_id === item.recipient_id || item.cc_allowed === true);
 }
-async function replyContent(client: PoolClient, item: { tenant_id: string; ticket_id: string; message_id: string; subject: string; body: string }) {
+async function replyContent(client: PoolClient, item: { tenant_id: string; ticket_id: string; message_id: string; subject: string; body: string }, company: Brand, signedUp: boolean, answerable: boolean) {
   validateOrigin(process.env.APP_ORIGIN || null);
   const files = await client.query(`SELECT a.id,a.filename FROM attachments a JOIN messages m
     ON m.tenant_id=a.tenant_id AND m.ticket_id=a.ticket_id AND m.id=a.message_id
     WHERE a.tenant_id=$1 AND a.ticket_id=$2 AND a.message_id=$3 AND a.archived_at IS NULL AND NOT m.private ORDER BY a.id`, [item.tenant_id, item.ticket_id, item.message_id]);
   const links = files.rows.map(file => ({ name: file.filename, url: process.env.APP_ORIGIN + '/api/files/' + file.id }));
-  return ticketReplyMail(item.subject, item.body, process.env.APP_ORIGIN + '/tickets/' + item.ticket_id, links);
+  return ticketReplyMail(company, item.subject, item.body, process.env.APP_ORIGIN + '/tickets/' + item.ticket_id, links, signedUp, answerable);
+}
+
+/** The address that brings one person's answer back to one ticket. */
+export async function replyAddress(client: PoolClient, tenant: string, ticket: string, recipient: string) {
+  const address = process.env.NEANDER_EMAIL_INBOUND_ADDRESS;
+  if (!address) return undefined;
+  const [local,domain] = email(address).split('@');
+  if (local.length + 25 > 64 || local.includes('+')) throw new AppError('Managed inbox address is invalid.',503);
+  const { rows:[route] } = await client.query(`INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id,managed_alias) VALUES($1,$2,$3,$4,$5)
+    ON CONFLICT(tenant_id,ticket_id,recipient_id) DO UPDATE SET managed_alias=COALESCE(mail_reply_routes.managed_alias,EXCLUDED.managed_alias)
+    RETURNING managed_alias`, [randomBytes(24).toString('hex'),tenant,ticket,recipient,randomBytes(12).toString('hex')]);
+  return local+'+'+route.managed_alias+'@'+domain;
 }
 
 export async function dispatchManagedReply(id: string, tenant: string) {
@@ -65,18 +78,10 @@ export async function dispatchManagedReply(id: string, tenant: string) {
       await client.query("UPDATE mail_outbox SET state='suppressed',error='Recipient access or address changed.' WHERE id=$1",[id]);
       return false;
     }
-    const content = await replyContent(client,item);
+    const reply_to = await replyAddress(client,tenant,item.ticket_id,item.recipient_id);
+    const { rows:[person] } = await client.query('SELECT password_hash IS NOT NULL AS signed_up FROM users WHERE tenant_id=$1 AND id=$2',[tenant,item.recipient_id]);
+    const content = await replyContent(client,item,await companyBrand(client,tenant),person.signed_up,Boolean(reply_to));
     const subject = content.subject.replace(/[\r\n]+/g, ' ');
-    const address = process.env.NEANDER_EMAIL_INBOUND_ADDRESS;
-    let reply_to: string | undefined;
-    if (address) {
-      const [local,domain] = email(address).split('@');
-      if (local.length + 25 > 64 || local.includes('+')) throw new AppError('Managed inbox address is invalid.',503);
-      const { rows:[route] } = await client.query(`INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id,managed_alias) VALUES($1,$2,$3,$4,$5)
-        ON CONFLICT(tenant_id,ticket_id,recipient_id) DO UPDATE SET managed_alias=COALESCE(mail_reply_routes.managed_alias,EXCLUDED.managed_alias)
-        RETURNING managed_alias`, [randomBytes(24).toString('hex'),tenant,item.ticket_id,item.recipient_id,randomBytes(12).toString('hex')]);
-      reply_to=local+'+'+route.managed_alias+'@'+domain;
-    }
     await saveManagedMail(client,key,tenant,{outbox:id},{to:item.email,...content,subject,...(reply_to ? {reply_to} : {})});
     return true;
   });
@@ -104,9 +109,10 @@ export async function dispatchMail(id: string, transport: MailTransport = sendPr
     }
     let payload = item.payload;
     if (!payload) {
-      const content = await replyContent(client,item);
       const domain = process.env.RESEND_RECEIVING_DOMAIN;
       if (domain && !/^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) throw new AppError('Receiving domain is invalid.', 503);
+      // This worker's database role sees neither company settings nor passwords, so its emails carry the app's own name.
+      const content = await replyContent(client,item,{ name: 'Neander Customer Help Desk', logo: null },true,Boolean(domain));
       const route = await client.query(`INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id) VALUES($1,$2,$3,$4)
         ON CONFLICT(tenant_id,ticket_id,recipient_id) DO UPDATE SET ticket_id=EXCLUDED.ticket_id RETURNING token`, [randomBytes(24).toString('hex'), item.tenant_id, item.ticket_id, item.recipient_id]);
       payload = { to: item.email, ...content, ...(process.env.EMAIL_FROM ? { from: configuredSender() } : {}),

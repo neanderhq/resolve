@@ -1,3 +1,4 @@
+import { choose, offered, saved, signOut, unfold } from './page-actions.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { database } from '../lib/db.ts';
@@ -5,8 +6,93 @@ import { COMPOSER_BROWSER_COOKIE } from '../lib/composer-logout-server.ts';
 import { digest, SESSION_COOKIE } from '../lib/security.ts';
 import { requireIsolatedDatabase } from './fixtures.mjs';
 
+export async function browserSavedReplies({ browser, fixture, origin }) {
+  requireIsolatedDatabase();
+  const context = await browser.newContext(), otherContext = await browser.newContext();
+  const page = await context.newPage(), other = await otherContext.newPage();
+  const title = 'Personal reply ' + randomUUID(), text = 'Fictional saved reply text', draft = 'My unfinished public reply';
+  const otherTitle = 'Another staff account ' + randomUUID(), otherText = 'Other staff private saved text';
+  const errors = [], actions = [];
+  for (const current of [page, other]) current.on('pageerror', error => errors.push(error.message));
+  async function login(current, key) {
+    await current.goto(origin + '/login');
+    await current.getByLabel('Business workspace', { exact: true }).fill(fixture.users[key].workspace);
+    await current.getByLabel('Email address', { exact: true }).fill(fixture.users[key].email);
+    await current.getByLabel('Password', { exact: true }).fill(fixture.password);
+    await current.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await current.waitForURL(origin + '/');
+  }
+  try {
+    await login(other, 'admin');
+    const created = await other.request.post(origin + '/api/actions/create-ticket', { headers: { origin }, form: { requester_id: fixture.users.customer.id, group_id: fixture.groups.cedar, subject: title, body: 'Fictional saved-reply intake' } });
+    assert.equal(created.status(), 200);
+    const path = (await created.json()).redirect, ticketId = path.split('/').pop();
+    const messageCount = async () => (await database().query('SELECT count(*)::int AS count FROM messages WHERE ticket_id=$1', [ticketId])).rows[0].count;
+    const before = await messageCount();
+    await login(page, 'agent');
+    await login(other, 'manager');
+    const stored = await other.request.post(origin + '/api/actions/save-canned', { headers: { origin }, form: { ticket_id: ticketId, actor_id: fixture.users.manager.id, title: otherTitle, body: otherText } });
+    assert.equal(stored.status(), 200);
+    page.on('request', request => { if (request.method() === 'POST' && new URL(request.url()).pathname.startsWith('/api/actions/')) actions.push(new URL(request.url()).pathname); });
+    await page.goto(origin + path);
+    const editor = page.getByRole('textbox', { name: 'Public reply', exact: true });
+    const form = editor.locator('xpath=ancestor::form');
+    const selector = form.getByRole('combobox', { name: 'Insert a saved reply', exact: true });
+    const create = form.getByRole('button', { name: 'Create a personal saved reply', exact: true });
+    await create.and(page.locator(':enabled')).waitFor();
+    assert.equal(await selector.isVisible(), true);
+    assert.equal(await selector.isDisabled(), true);
+    assert.equal(await selector.textContent(), 'No saved replies yet');
+    await editor.fill(draft);
+    await create.click();
+    const newTitle = page.getByLabel('New reply title', { exact: true });
+    assert.equal(await newTitle.evaluate(input => input === document.activeElement), true);
+    assert.equal(await editor.inputValue(), draft);
+    await page.getByRole('button', { name: 'Return to public reply', exact: true }).click();
+    assert.equal(await editor.evaluate(input => input === document.activeElement), true);
+    assert.equal(await editor.inputValue(), draft);
+    await create.click();
+    await newTitle.fill(title);
+    await page.getByLabel('New reply text', { exact: true }).fill(text);
+    await saved(page, page.getByRole('button', { name: 'Save reply', exact: true }));
+    await editor.and(page.locator(':enabled')).waitFor();
+    assert.equal(await editor.inputValue(), draft, 'Creating a personal reply preserves the unsaved composer draft');
+    assert.deepEqual(await offered(selector), ['Choose saved text…', title]);
+    assert.ok(!(await page.content()).includes(otherText));
+    assert.ok(!(await page.content()).includes(otherTitle));
+    await choose(selector, { label: title });
+    assert.equal(await editor.inputValue(), draft + '\n\n' + text);
+    assert.equal(await selector.textContent(), 'Choose saved text…');
+    await page.reload();
+    await editor.and(page.locator(':enabled')).waitFor();
+    assert.equal(await editor.inputValue(), draft + '\n\n' + text, 'Inserted text remains in tab recovery');
+    await form.getByRole('button', { name: 'Manage personal saved replies', exact: true }).click();
+    assert.equal(await newTitle.evaluate(input => input === document.activeElement), true);
+    await page.getByRole('button', { name: 'Return to public reply', exact: true }).click();
+    assert.equal(await editor.inputValue(), draft + '\n\n' + text);
+    await editor.fill('x'.repeat(19999));
+    await choose(selector, { label: title });
+    await form.getByRole('status').filter({ hasText: 'Nothing was inserted' }).waitFor();
+    assert.equal((await editor.inputValue()).length, 19999);
+    assert.deepEqual(actions, ['/api/actions/save-canned'], 'Creating, returning and inserting never submits a message or saves the composer');
+    assert.equal(await messageCount(), before);
+    assert.equal((await database().query('SELECT count(*)::int AS count FROM mail_outbox WHERE ticket_id=$1', [ticketId])).rows[0].count, 0);
+    await other.goto(origin + path);
+    const otherForm = other.getByRole('textbox', { name: 'Public reply', exact: true }).locator('xpath=ancestor::form');
+    assert.deepEqual(await offered(otherForm.getByRole('combobox', { name: 'Insert a saved reply', exact: true })), ['Choose saved text…', otherTitle]);
+    assert.ok(!(await other.content()).includes(text));
+    await login(other, 'customer');
+    await other.goto(origin + path);
+    assert.equal(await other.getByRole('combobox', { name: 'Insert a saved reply', exact: true }).count(), 0);
+    assert.equal(await other.getByRole('button', { name: 'Create a personal saved reply', exact: true }).count(), 0);
+    assert.deepEqual(errors, []);
+    console.log('PASS: saved replies in Chromium cover empty agent composer, create/return with unsaved draft, append without sending, reload recovery, length limit, personal isolation and customer exclusion.');
+  } finally { await Promise.all([context.close(), otherContext.close()]); }
+}
+
 export async function browserCollaboration({ browser, fixture, origin }) {
   requireIsolatedDatabase();
+  await browserSavedReplies({ browser, fixture, origin });
   const context = await browser.newContext(), managerContext = await browser.newContext(), customerContext = await browser.newContext();
   const page = await context.newPage(), manager = await managerContext.newPage(), customer = await customerContext.newPage();
   const marker = 'Collaboration browser ' + randomUUID(), privateText = 'Private canned note ' + marker;
@@ -35,7 +121,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     const editor = page.getByRole('textbox', { name: kind === 'note' ? 'Private note' : 'Public reply', exact: true });
     await editor.and(page.locator(':enabled')).waitFor();
     assert.equal(await editor.inputValue(), '');
-    assert.deepEqual(await editor.locator('xpath=ancestor::form').getByRole('listbox').evaluateAll(elements => elements.flatMap(element => Array.from(element.selectedOptions, option => option.value))), []);
+    assert.equal(await editor.locator('xpath=ancestor::form').getByText('Notifies', { exact: true }).count(), 0);
     assert.equal((await drafts(ticketId, kind)).rowCount, 0);
     assert.equal(await page.evaluate(key => sessionStorage.getItem(key), recoveryKey(ticketId, kind)), null);
   }
@@ -51,18 +137,20 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await login(page, 'admin');
     const primary = await create(marker + ' primary'), source = await create(marker + ' secondary'), sourceId = source.split('/').pop();
     await page.goto(origin + source);
-    await page.getByText('Your personal canned replies (0)', { exact: true }).click();
+    await unfold(page.getByText('Your personal saved replies (0)', { exact: true }));
     await page.getByLabel('New reply title', { exact: true }).fill(marker);
     await page.getByLabel('New reply text', { exact: true }).fill(privateText);
-    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.getByRole('button', { name: 'Save canned reply', exact: true }).click()]);
-    await page.getByText('Add a private note', { exact: true }).click();
+    await saved(page, page.getByRole('button', { name: 'Save reply', exact: true }));
+    await unfold(page.getByText('Add a private note', { exact: true }));
     const noteForm = page.locator('form').filter({ has: page.getByRole('textbox', { name: 'Private note', exact: true }) });
     const editor = noteForm.getByRole('textbox', { name: 'Private note', exact: true });
-    await noteForm.getByRole('combobox', { name: 'Insert a personal canned reply', exact: true }).selectOption({ label: marker });
-    await noteForm.getByRole('listbox', { name: 'Notify staff privately (up to 20)', exact: true }).selectOption(fixture.users.manager.id);
+    await choose(noteForm.getByRole('combobox', { name: 'Insert a saved reply', exact: true }), { label: marker });
+    await noteForm.getByRole('button', { name: 'Notify staff', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Notify staff privately', exact: true }).getByRole('checkbox', { name: fixture.users.manager.name, exact: true }).check();
+    await page.keyboard.press('Escape');
     assert.equal(await editor.inputValue(), privateText);
     await page.reload();
-    await page.getByText('Add a private note', { exact: true }).click();
+    await unfold(page.getByText('Add a private note', { exact: true }));
     await editor.and(page.locator(':enabled')).waitFor();
     assert.equal(await editor.inputValue(), privateText);
     const savePayloads = [];
@@ -72,22 +160,22 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       assert.equal(response.status(), 200);
       if (savePayloads.length === 1) await route.abort('failed'); else await route.fulfill({ response });
     });
-    await noteForm.getByRole('button', { name: 'Save private draft', exact: true }).click();
+    await noteForm.getByRole('button', { name: 'Save draft of the private note', exact: true }).click();
     await noteForm.getByRole('status').filter({ hasText: 'Could not reach Neander Customer Help Desk.' }).waitFor();
     await page.reload();
-    await page.getByText('Add a private note', { exact: true }).click();
+    await unfold(page.getByText('Add a private note', { exact: true }));
     const session = (await context.cookies()).find(cookie => cookie.name === SESSION_COOKIE);
     await database().query("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token_hash=$1", [digest(session.value)]);
     await page.unroute('**/api/actions/save-draft');
-    await noteForm.getByRole('button', { name: 'Save private draft', exact: true }).click();
+    await noteForm.getByRole('button', { name: 'Save draft of the private note', exact: true }).click();
     await noteForm.getByRole('link', { name: 'Sign in again and return to this conversation', exact: true }).waitFor();
     await context.clearCookies({ name: COMPOSER_BROWSER_COOKIE });
     await login(page, 'admin', '/login?return_to=' + encodeURIComponent(source));
-    await page.getByText('Add a private note', { exact: true }).click();
+    await unfold(page.getByText('Add a private note', { exact: true }));
     await editor.and(page.locator(':enabled')).waitFor();
     assert.equal(await editor.inputValue(), privateText);
     await page.route('**/api/actions/save-draft', async route => { savePayloads.push(route.request().postData()); await route.continue(); });
-    await noteForm.getByRole('button', { name: 'Save private draft', exact: true }).click();
+    await noteForm.getByRole('button', { name: 'Save draft of the private note', exact: true }).click();
     await noteForm.getByRole('status').filter({ hasText: 'Draft saved to your account.' }).waitFor();
     assert.equal(savePayloads[1], savePayloads[0]);
     const sends = [];
@@ -109,7 +197,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     const editedText = 'Unsent edit after unconfirmed note ' + marker;
     await editor.fill(editedText);
     await page.reload();
-    await page.getByText('Add a private note', { exact: true }).click();
+    await unfold(page.getByText('Add a private note', { exact: true }));
     await editor.and(page.locator(':enabled')).waitFor();
     assert.equal(await editor.inputValue(), editedText);
     assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).submission, recoveryKey(sourceId, 'note')), unconfirmed.submission);
@@ -133,20 +221,20 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     }, recoveryKey(sourceId, 'note'));
     await context.clearCookies({ name: COMPOSER_BROWSER_COOKIE });
     await login(page, 'admin', '/login?return_to=' + encodeURIComponent(source));
-    await page.getByText('Add a private note', { exact: true }).click();
+    await unfold(page.getByText('Add a private note', { exact: true }));
     await editor.and(page.locator(':enabled')).waitFor();
     assert.equal(await editor.inputValue(), privateText);
     assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).submission, recoveryKey(sourceId, 'note')), unconfirmed.submission);
-    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), noteForm.getByRole('button', { name: 'Save private note', exact: true }).click()]);
+    await saved(page, noteForm.getByRole('button', { name: 'Save private note', exact: true }));
     assert.equal(sends.length, 3); assert.equal(sends[1], sends[0]); assert.equal(sends[2], sends[0]); assert.equal(savePayloads.length, savesBeforeReplay);
-    await page.getByText('Add a private note', { exact: true }).click();
+    await unfold(page.getByText('Add a private note', { exact: true }));
     await cleanComposer(sourceId, 'note');
     await page.goto(origin + primary);
     await page.goto(origin + source);
-    await page.getByText('Add a private note', { exact: true }).click();
+    await unfold(page.getByText('Add a private note', { exact: true }));
     await cleanComposer(sourceId, 'note');
     await page.reload();
-    await page.getByText('Add a private note', { exact: true }).click();
+    await unfold(page.getByText('Add a private note', { exact: true }));
     await cleanComposer(sourceId, 'note');
     const messages = (await database().query('SELECT id FROM messages WHERE ticket_id=$1 AND body=$2', [sourceId, privateText])).rows;
     assert.equal(messages.length, 1);
@@ -158,17 +246,59 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     await login(manager, 'manager');
     await manager.goto(origin + source);
     await manager.getByRole('status').filter({ hasText: 'Also viewing: Avery Admin' }).waitFor();
+    // The old address opens the start page with the drawer. A press marks it as read and opens the note.
     await manager.goto(origin + '/notifications');
-    assert.equal(await manager.getByRole('link', { name: marker + ' secondary', exact: true }).count(), 1);
+    assert.equal(manager.url(), origin + '/?open=notifications');
+    const notifications = manager.getByRole('dialog', { name: 'Notifications', exact: true }), mention = notifications.getByRole('link').filter({ hasText: marker + ' secondary' });
+    await mention.waitFor();
+    assert.equal(await mention.count(), 1);
+    await mention.click();
+    await manager.waitForURL(origin + source + '#message-' + messages[0].id);
+    await notifications.waitFor({ state: 'detached' });
+    await manager.locator('#message-' + messages[0].id).getByText(privateText, { exact: true }).waitFor();
+    for (let i = 0; i < 40 && !(await database().query('SELECT read_at FROM staff_notifications WHERE message_id=$1', [messages[0].id])).rows[0].read_at; i++) await manager.waitForTimeout(100);
+    assert.ok((await database().query('SELECT read_at FROM staff_notifications WHERE message_id=$1', [messages[0].id])).rows[0].read_at);
+    // Pressed while a slow page loads, they open at once and the page still arrives behind them.
+    const slowly = url => url.pathname === '/reports' && url.searchParams.has('_rsc');
+    await manager.route(slowly, async route => { await new Promise(done => setTimeout(done, 1500)); await route.continue(); });
+    const side = manager.locator('[data-app-sidebar]');
+    await side.getByRole('link', { name: 'Reports', exact: true }).click();
+    await manager.locator('[data-page-loader]').waitFor({ state: 'attached' });
+    await side.getByRole('link', { name: /^Notifications/ }).click();
+    await mention.waitFor();
+    await manager.waitForURL(origin + '/reports?open=notifications');
+    await manager.locator('[data-page-loader]').waitFor({ state: 'detached' });
+    await manager.keyboard.press('Escape');
+    await notifications.waitFor({ state: 'detached' });
+    assert.equal(manager.url(), origin + '/reports');
+    await manager.unroute(slowly);
+    // The page beside them stays usable. A press on a link closes them and opens its page, and Back needs one step.
+    const entry = side.getByRole('link', { name: /^Notifications/ });
+    await entry.click();
+    await notifications.waitFor();
+    assert.equal(await entry.getAttribute('aria-expanded'), 'true');
+    await side.getByRole('link', { name: 'Knowledge base', exact: true }).click();
+    await manager.waitForURL(origin + '/manage/knowledge');
+    await notifications.waitFor({ state: 'detached' });
+    // The address alone says nothing: the page itself has to be there, without the logo of the wait over it.
+    await manager.locator('[data-page-loader]').waitFor({ state: 'detached' });
+    assert.ok(await manager.getByRole('heading', { name: 'Knowledge base', level: 1 }).isVisible());
+    await manager.goBack();
+    await manager.waitForURL(origin + '/reports');
+    await entry.click();
+    await notifications.waitFor();
+    await entry.click();
+    await notifications.waitFor({ state: 'detached' });
+    await manager.waitForURL(origin + '/reports');
     await page.reload();
     await page.getByText('Merge duplicate conversation', { exact: true }).click();
-    await page.getByRole('combobox', { name: 'Primary conversation', exact: true }).selectOption(primary.split('/').pop());
+    await choose(page.getByRole('combobox', { name: 'Primary conversation', exact: true }), primary.split('/').pop());
     await page.getByLabel('I understand this conversation becomes read-only.', { exact: true }).check();
     await page.getByRole('button', { name: 'Merge into primary ticket', exact: true }).click();
     await page.waitForURL(origin + primary);
     await page.locator('article.message').getByText(privateText, { exact: true }).waitFor();
     assert.equal(await page.locator('article.message').getByText(privateText, { exact: true }).count(), 1);
-    await page.getByText('Add a private note', { exact: true }).click();
+    await unfold(page.getByText('Add a private note', { exact: true }));
     await cleanComposer(primary.split('/').pop(), 'note');
     assert.equal((await drafts(sourceId, 'note')).rowCount, 0);
     assert.equal(await page.evaluate(key => sessionStorage.getItem(key), recoveryKey(sourceId, 'note')), null);
@@ -188,10 +318,10 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     const publicEditor = page.getByRole('textbox', { name: 'Public reply', exact: true });
     await publicEditor.and(page.locator(':enabled')).waitFor();
     await publicEditor.fill(publicBody);
-    await page.getByRole('button', { name: 'Save public draft', exact: true }).click();
+    await page.getByRole('button', { name: 'Save draft of the public reply', exact: true }).click();
     await publicEditor.locator('xpath=ancestor::form').getByRole('status').filter({ hasText: 'Draft saved to your account.' }).waitFor();
     assert.equal((await drafts(primaryId, 'reply')).rows[0].body, publicBody);
-    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.getByRole('button', { name: 'Send public reply ↗', exact: true }).click()]);
+    await saved(page, page.getByRole('button', { name: 'Send public reply', exact: true }));
     await cleanComposer(primaryId, 'reply');
     await page.goto(origin + source);
     await page.goto(origin + primary);
@@ -206,6 +336,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     assert.ok(!html.includes(privateText)); assert.ok(!html.includes(file.id)); assert.ok(!html.includes('Notify staff privately')); assert.ok(!html.includes('Personal canned'));
     assert.equal((await customer.request.get(origin + '/api/files/' + file.id)).status(), 404);
     assert.equal((await customer.request.get(origin + '/notifications')).status(), 404);
+    assert.equal((await customer.request.get(origin + '/api/notifications')).status(), 403);
 
     const unbound = await browser.newContext();
     try {
@@ -242,20 +373,23 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       const legacySignOut = await legacyContext.newPage(), dormant = await legacyContext.newPage();
       await legacyContext.route('**/api/composer-logout', route => route.fulfill({ status: 409, json: {} }));
       await legacySignOut.goto(origin + '/');
-      await legacySignOut.getByRole('button', { name: /Account menu/ }).waitFor();
+      await legacySignOut.getByRole('button', { name: /^User menu/ }).waitFor();
       await dormant.goto(origin + '/login');
       await dormant.evaluate(entries => {
         for (const [key, record] of entries) sessionStorage.setItem(key, JSON.stringify(record));
       }, [[draftKey, draftRecord], [sendKey, pendingRecord], [unrelatedKey, draftRecord]]);
       await dormant.goto('about:blank');
       await database().query("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token_hash=$1", [digest(legacySession)]);
-      await legacySignOut.getByRole('button', { name: /Account menu/ }).click();
-      const [logoutResponse] = await Promise.all([
-        legacySignOut.waitForResponse(origin + '/api/actions/logout'),
-        legacySignOut.getByRole('menuitem', { name: 'Sign out' }).click(),
-      ]);
-      assert.equal(logoutResponse.status(), 200);
-      const result = await logoutResponse.json();
+      // The page leaves right after the answer, so the answer is read before it gets there.
+      let status, result;
+      await legacySignOut.route(origin + '/api/actions/logout', async route => {
+        const answer = await route.fetch();
+        status = answer.status(); result = await answer.json();
+        await route.fulfill({ response: answer });
+      });
+      await signOut(legacySignOut);
+      await legacySignOut.waitForURL(origin + '/login');
+      assert.equal(status, 200);
       assert.deepEqual(result.composerLogouts, []);
       assert.deepEqual(result.legacyActors, [adminId]);
       await legacySignOut.waitForURL(origin + '/login');
@@ -290,23 +424,20 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       };
     });
     await page.goto(origin + draftTicket);
-    await page.getByText('Add a private note', { exact: true }).click();
+    await unfold(page.getByText('Add a private note', { exact: true }));
     await editor.and(page.locator(':enabled')).waitFor();
     assert.equal(await editor.inputValue(), draftRecord.body);
     await editor.fill(draftRecord.body + ' edited');
     await open.goto(origin + sendTicket);
-    await open.getByText('Add a private note', { exact: true }).click();
+    await unfold(open.getByText('Add a private note', { exact: true }));
     await open.getByRole('button', { name: 'Restore original unconfirmed send', exact: true }).waitFor();
     const logoutPath = '**/api/actions/logout';
-    async function clickSignOut() {
-      await page.getByRole('button', { name: /Account menu/ }).click();
-      await page.getByRole('menuitem', { name: 'Sign out' }).click();
-    }
+    const clickSignOut = () => signOut(page);
     await page.route(logoutPath, route => route.fulfill({ status: 503, json: { error: 'Synthetic sign-out failure' } }));
     await clickSignOut();
     await page.getByRole('alert').filter({ hasText: 'Synthetic sign-out failure' }).waitFor();
-    await page.keyboard.press('Escape');
-    await page.getByRole('menuitem', { name: 'Sign out' }).waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+    await page.getByRole('alert').filter({ hasText: 'Synthetic sign-out failure' }).waitFor({ state: 'detached' });
     assert.equal(await editor.inputValue(), draftRecord.body + ' edited');
     await page.unroute(logoutPath);
     await open.route('**/api/composer-logout', route => route.fulfill({ status: 503, json: {} }));
@@ -328,7 +459,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
     // Reuse a tab that retained the admin binding. Recovery produced by the
     // manager's composer is scoped to the manager's current registration.
     await returning.goto(origin + draftTicket);
-    await returning.getByText('Add a private note', { exact: true }).click();
+    await unfold(returning.getByText('Add a private note', { exact: true }));
     await returning.getByRole('textbox', { name: 'Private note', exact: true }).fill('Manager draft ' + marker);
     await returning.evaluate(([draft, pending, oldBinding, managerId]) => {
       const saved = JSON.parse(sessionStorage.getItem(draft));
@@ -379,7 +510,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       const noteEditor = tab => tab.getByRole('textbox', { name: 'Private note', exact: true });
       const openNote = async (tab, ticket) => {
         await tab.goto(origin + ticket);
-        await tab.getByText('Add a private note', { exact: true }).click();
+        await unfold(tab.getByText('Add a private note', { exact: true }));
       };
       await login(oldTab, 'manager');
       await openNote(oldTab, draftTicket);
@@ -399,10 +530,9 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       await login(newTab, 'manager');
       await newTab.waitForFunction(() => sessionStorage.getItem('resolve:composer-browser'));
       assert.notEqual(await newTab.evaluate(() => sessionStorage.getItem('resolve:composer-browser')), oldRecord.logoutBrowser);
-      await newTab.getByRole('button', { name: /Account menu/ }).click();
       const [reboundLogout] = await Promise.all([
         newTab.waitForResponse(origin + '/api/actions/logout'),
-        newTab.getByRole('menuitem', { name: 'Sign out' }).click(),
+        signOut(newTab),
       ]);
       assert.equal(reboundLogout.status(), 200);
       await newTab.waitForURL(origin + '/login');
@@ -416,7 +546,7 @@ export async function browserCollaboration({ browser, fixture, origin }) {
       const freshDraft = 'Draft written after sign-out ' + marker;
       await noteEditor(newTab).fill(freshDraft);
       await newTab.reload();
-      await newTab.getByText('Add a private note', { exact: true }).click();
+      await unfold(newTab.getByText('Add a private note', { exact: true }));
       await noteEditor(newTab).and(newTab.locator(':enabled')).waitFor();
       assert.equal(await noteEditor(newTab).inputValue(), freshDraft);
       console.log('PASS: same-account sign-out after rebinding clears the old editor and a dormant original send, and preserves a subsequent draft across reload.');

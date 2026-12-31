@@ -2,7 +2,7 @@ import { AppError } from './security.ts';
 
 export { ticketStatuses } from './ticket-options.ts';
 export function expectedVersion(value: unknown, current: number) {
-  if (!/^\d+$/.test(String(value)) || Number(value) !== current) throw new AppError('This conversation changed. Reload before saving; your saved draft is retained.', 409);
+  if (!/^\d+$/.test(String(value)) || Number(value) !== current) throw new AppError('This conversation changed. Reload the page, look at what is new and try again.', 409);
 }
 export function lifecycleRules() {
   const hours = (name: string, fallback: number) => {

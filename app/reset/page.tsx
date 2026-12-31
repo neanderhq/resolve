@@ -1,3 +1,8 @@
 import { ResetForm } from '../forms';
 import { AuthFrame } from '../ui';
-export default function Reset() { return <AuthFrame title="Make it yours again." description="Choose a new password for your Neander Customer Help Desk account. Recovery links expire after 30 minutes."><ResetForm /></AuthFrame>; }
+import { titled } from '../../lib/page-title.ts';
+
+export const metadata = titled('Choose a new password');
+export default function Reset() {
+  return <AuthFrame title="Choose a new password" description="Recovery links expire after 30 minutes."><ResetForm /></AuthFrame>;
+}

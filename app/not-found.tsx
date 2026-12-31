@@ -1,2 +1,9 @@
 import Link from 'next/link';
-export default function NotFound() { return <main className="simple-auth"><div className="panel"><p className="eyebrow">Neander Customer Help Desk</p><h1>Nothing here just yet.</h1><p>This page may have moved, or it isn’t available to your account.</p><Link href="/">← Return to Neander Customer Help Desk</Link></div></main>; }
+import { Button } from '@/components/ui/button';
+import { notFoundTitle, titled } from '../lib/page-title.ts';
+import { PageNotice } from './page-notice';
+
+export const metadata = titled(notFoundTitle);
+export default function NotFound() {
+  return <PageNotice title="Page not found" action={<Button asChild><Link href="/">Go to tickets</Link></Button>}>It may have moved, or your account cannot open it.</PageNotice>;
+}

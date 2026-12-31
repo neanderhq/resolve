@@ -2,22 +2,37 @@
 
 import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { Paperclip } from 'lucide-react';
+import { PendingLabel } from '@/components/house/motion';
+import { Button } from '@/components/ui/button';
+import { Fold, Notice } from '@/components/ui/display';
+import { forgetPages } from './held.ts';
+import { say } from './toast';
+import { FilePicker } from '@/components/ui/file-picker';
+import { fileAccept, fileHint, fileProblem, kindOf, plainName } from '../lib/file-rules.ts';
 
-export function FileUpload({ ticket, message, label, id }: { ticket: string; message: string; label: string; id: string }) {
-  const [error, setError] = useState(''), [busy, setBusy] = useState(false);
+export function FileUpload({ ticket, message, id, audience }: { ticket: string; message: string; id: string; audience: string }) {
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false), [round, setRound] = useState(0);
   const router = useRouter();
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    const form = event.currentTarget;
+    const body = new FormData(event.currentTarget), file = body.get('file') as File, wrong = fileProblem(file.name, file.size);
+    if (wrong) return setError(wrong);
+    body.set('file', new File([file], plainName(file.name), { type: kindOf(file.name) }));
     setBusy(true); setError('');
     try {
-      const response = await fetch('/api/files', { method: 'POST', body: new FormData(form) });
+      const response = await fetch('/api/files', { method: 'POST', body });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Upload failed.');
-      form.reset(); router.refresh();
-    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Upload failed. Retry uses the same file submission key.'); }
+      setRound(value => value + 1); forgetPages(); router.refresh(); say('File added');
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not upload the file. Try again: it is never added twice.'); }
     finally { setBusy(false); }
   }
-  return <details className="message-upload" id={`upload-${message}`}><summary><span>Attach a file to this message</span> · <span id={`target-${message}`}>{label}</span></summary><form onSubmit={submit}><input type="hidden" name="ticket" value={ticket} /><input type="hidden" name="message" value={message} /><input type="hidden" name="id" value={id} /><label>Attachment<input type="file" aria-describedby={`target-${message}`} name="file" accept="text/plain,application/pdf,image/jpeg,image/png,.txt,.pdf,.jpg,.jpeg,.png" required /></label><p className="muted">TXT (UTF-8), PDF, JPEG or PNG, up to 256 KiB each. Five files per message; 100 per ticket. Files are not sent as email attachments; recipients sign in to Neander Customer Help Desk.</p><button className="secondary" aria-disabled={busy}>{busy ? 'Uploading…' : 'Upload file'}</button>{error && <p role="alert">{error} Check the file and try again.</p>}</form></details>;
+  return <Fold inline className="mt-2 min-w-0" title={<><Paperclip aria-hidden="true" className="size-4 shrink-0" /><span className="flex min-w-0 flex-wrap gap-x-2 text-foreground"><span>Attach a file to this message</span><span>{audience}</span></span></>}><form onSubmit={submit} aria-label={`Upload file · ${audience}`} className="grid max-w-md grid-cols-1 gap-3">
+    <input type="hidden" name="ticket" value={ticket} /><input type="hidden" name="message" value={message} /><input type="hidden" name="id" value={id} />
+    <FilePicker key={round} label="Attachment" name="file" required accept={fileAccept} hint={`${fileHint} Five files for each message.`} onPick={() => setError('')} />
+    {error && <Notice tone="critical" role="alert">{error}</Notice>}
+    <Button variant="secondary" className="w-fit" disabled={busy} aria-busy={busy}><PendingLabel busy={busy} label="Upload file" pending="Uploading…" /></Button>
+  </form></Fold>;
 }

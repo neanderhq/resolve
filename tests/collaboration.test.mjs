@@ -10,12 +10,13 @@ test('mentions reject invalid, duplicate and oversized selections', () => {
 });
 test('composer recovery preserves original version, payload and send key across reloads', () => {
   const submission = { ticket_id: ticket, actor_id: actor, kind: 'reply', body: 'Original committed text', version: '4', submission_id: actor, mentions: '[]' };
-  const saved = { body: 'Unsent edit', mentions: [], baseVersion: 4, draftVersion: 2, submission, saveAttempt: null };
+  const saved = { body: 'Unsent edit', mentions: [], files: [{ id: ticket, name: 'photo.png', size: 12 }], baseVersion: 4, draftVersion: 2, submission, saveAttempt: null };
   assert.deepEqual(recoverComposer(JSON.stringify(saved), ticket, actor, 'reply'), saved);
+  assert.deepEqual(recoverComposer(JSON.stringify({ ...saved, files: undefined }), ticket, actor, 'reply').files, []);
   assert.equal(recoverComposer(JSON.stringify(saved), ticket, ticket, 'reply'), null);
   assert.equal(recoverComposer(JSON.stringify(saved), actor, actor, 'reply'), null);
   assert.equal(recoverComposer(JSON.stringify(saved), ticket, actor, 'note'), null);
-  for (const input of ['no json', 'null', JSON.stringify({ ...saved, baseVersion: 0 }), JSON.stringify({ ...saved, body: 'x'.repeat(20001) }), JSON.stringify({ ...saved, submission: { ...submission, submission_id: 'bad' } })]) assert.equal(recoverComposer(input, ticket, actor, 'reply'), null);
+  for (const input of ['no json', 'null', JSON.stringify({ ...saved, baseVersion: 0 }), JSON.stringify({ ...saved, files: [{ id: 'bad', name: 'photo.png', size: 12 }] }), JSON.stringify({ ...saved, body: 'x'.repeat(20001) }), JSON.stringify({ ...saved, submission: { ...submission, submission_id: 'bad' } })]) assert.equal(recoverComposer(input, ticket, actor, 'reply'), null);
   const saveAttempt = { ...submission, draft_version: '2', draft_save_id: ticket };
   assert.deepEqual(recoverComposer(JSON.stringify({ ...saved, submission: null, saveAttempt }), ticket, actor, 'reply').saveAttempt, saveAttempt);
 });

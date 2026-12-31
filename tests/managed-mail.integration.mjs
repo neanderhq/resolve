@@ -21,7 +21,7 @@ const sends = new Map();
 const paths = [];
 const nextPage = 'syntheticpage0000001';
 let server, people, tenant, legacy, legacyTicket, legacyRoute, activeTicket, replyAddress;
-let holdNext, pendingPost, conflictNext, page, nextSend = { status: 'queued' };
+let holdNext, pendingPost, conflictNext, page, pageCursor = null, nextSend = { status: 'queued' };
 const uses = {};
 const firstPayload = id => JSON.parse(sends.get('reply:' + id).payload);
 const mailQuery = async id => (await database().query('SELECT * FROM managed_mail_jobs WHERE id=$1', [id])).rows[0];
@@ -40,7 +40,7 @@ async function fixtureRequest(req, res) {
   const reply = (status, value) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
   if (url.pathname === '/stage/v1/inbox') {
     const cursor = url.searchParams.get('cursor');
-    return reply(200, cursor === nextPage ? { messages: page, cursor: null } : { messages: [], cursor: nextPage });
+    return reply(200, cursor === nextPage ? { messages: page, cursor: pageCursor } : { messages: [], cursor: nextPage });
   }
   if (req.method === 'GET') {
     const key = decodeURIComponent(url.pathname.split('/').pop());
@@ -82,6 +82,16 @@ async function reply(ticket, body) {
   return messages.find(message => message.body === body);
 }
 
+function automationRequest(headers, workspace = tenant) {
+  const url = process.env.APP_ORIGIN + '/api/automation/tick?tenant=' + workspace;
+  return new Request(url, { method: 'POST', headers });
+}
+
+function automationAuthorization(workspace = tenant) {
+  const signer = createHmac('sha256', process.env.RESOLVE_AUTOMATION_KEY);
+  return 'Bearer ' + signer.update('resolve:automation:' + process.env.APP_ORIGIN + ':' + workspace).digest('hex');
+}
+
 before(async () => {
   requireIsolatedDatabase();
   await database().query('CREATE SCHEMA managed_email_synthetic');
@@ -102,7 +112,9 @@ before(async () => {
   for (const key of ['admin', 'agent', 'customer', 'colleague', 'otherCustomer']) {
     uses[key] = await signIn({ ...people.users[key], password: people.password });
   }
-  legacyTicket = await createTicket('Legacy conversation');
+  // The tables are still old here, so this ticket is written the way they were.
+  legacyTicket = randomUUID();
+  await db.query('INSERT INTO tickets(id,tenant_id,requester_id,group_id,subject) VALUES($1,$2,$3,$4,$5)', [legacyTicket, tenant, people.users.customer.id, people.groups.cedar, 'Legacy conversation']);
   legacyRoute = 'f'.repeat(48);
   await db.query('INSERT INTO mail_reply_routes(token,tenant_id,ticket_id,recipient_id) VALUES($1,$2,$3,$4)',
     [legacyRoute, tenant, legacyTicket, people.users.customer.id]);
@@ -189,7 +201,7 @@ test('outbound persists the same signed request across a killed worker, competin
   const route = (await database().query('SELECT token,managed_alias FROM mail_reply_routes WHERE ticket_id=$1', [activeTicket])).rows[0];
   assert.equal(route.token, legacyRoute);
   assert.ok(replyAddress.includes('+' + route.managed_alias + '@'));
-  assert.equal(sent.subject, 'Neander Customer Help Desk: Legacy conversation');
+  assert.equal(sent.subject, 'Cedar Support (synthetic): Legacy conversation');
   assert.ok(sent.text.includes('/api/files/' + publicFile) && sent.html.includes('/api/files/' + publicFile));
   assert.ok(!JSON.stringify(sent).includes(privateFile) && !JSON.stringify(sent).includes('PRIVATE STAFF NOTE'));
   assert.equal((await downloadFile(uses.customer, publicFile)).filename, 'public.txt');
@@ -250,13 +262,9 @@ test('password reset uses the same receipt model and keeps rejected and expired 
 
   sends.get(queued.id).receipt = { status: 'expired' };
   await forgetPoll(queued.id);
-  const url = process.env.APP_ORIGIN + '/api/automation/tick?tenant=' + tenant;
-  const signer = createHmac('sha256', process.env.RESOLVE_AUTOMATION_KEY);
-  const authorization = 'Bearer ' + signer.update('resolve:automation:' + process.env.APP_ORIGIN + ':' + tenant).digest('hex');
-  const request = headers => new Request(url, { method: 'POST', headers });
-  assert.equal((await automationTick(request({}))).status, 401);
+  assert.equal((await automationTick(automationRequest({}))).status, 401);
   assert.equal((await lookup()).status, 'queued');
-  assert.equal((await automationTick(request({ authorization }))).status, 200);
+  assert.equal((await automationTick(automationRequest({ authorization: automationAuthorization() }))).status, 200);
   assert.equal((await lookup()).status, 'expired');
   assert.ok((await lookup()).used_at);
   await assert.rejects(resetPassword({ token: resetToken(queued.id), password: 'Another fictional password' }), { status: 400 });
@@ -295,12 +303,14 @@ test('signed inbox advances empty pages, enforces route scope and sender authori
   const saved = await ticketData(uses.customer, activeTicket);
   assert.equal(saved.ticket.id, legacyTicket);
   assert.equal(saved.messages.filter(item => item.body === 'Persisted\uFFFDnative plain-text reply').length, 1);
-  assert.ok(!saved.messages.some(item => page.slice(1).some(mail => mail.text === item.body)));
+  assert.ok(!saved.messages.some(item => [page[1], page[2], page[3], page[5]].some(mail => mail.text === item.body)));
+  const notes = (await ticketData(uses.agent, activeTicket)).mailNotes;
+  assert.deepEqual(notes.map(note => note.shortened).sort(), [false, true]);
   assert.equal(saved.files.length, 1);
   await assert.rejects(ticketData(uses.otherCustomer, activeTicket), { status: 404 });
   assert.deepEqual((await database().query("SELECT outcome FROM mail_received WHERE provider_id LIKE 'ses:%' ORDER BY provider_id")).rows.map(row => row.outcome),
-    ['imported', 'triage', 'triage', 'suppressed-automatic', 'triage']);
-  assert.equal((await database().query('SELECT count(*)::int AS n FROM mail_intake WHERE tenant_id=$1', [tenant])).rows[0].n, 3);
+    ['imported', 'triage', 'imported', 'suppressed-automatic', 'imported']);
+  assert.equal((await database().query('SELECT count(*)::int AS n FROM mail_intake WHERE tenant_id=$1', [tenant])).rows[0].n, 1);
 });
 
 test('a configured workspace owns new bare-address mail while reply aliases keep their original tenant', async () => {
@@ -368,4 +378,116 @@ test('queued merged-ticket replies require current primary email participation',
   assert.equal((await getOutbox()).state, 'suppressed');
   assert.equal(await replyQuery(before.id), undefined);
   assert.equal(sends.has('reply:' + before.id), false);
+});
+
+test('scheduled inbox rejects invalid addresses and retries a page after transient storage failure', async () => {
+  const db = database();
+  const customer = people.users.customer;
+  const originalPage = page;
+  pageCursor = 'syntheticadvancedcursor';
+  process.env.RESOLVE_INBOUND_WORKSPACE = customer.workspace;
+  const message = (number, overrides = {}) => ({
+    receipt_id: 'syntheticaddress' + number, from: customer.email, to: [inbox],
+    subject: 'Address verification ' + number, text: 'Fictional address check ' + number,
+    sender_authenticated: true, text_truncated: false, headers: {}, ...overrides,
+  });
+  page = [
+    message(1, { from: 'unsupported-address' }),
+    message(2),
+    message(3, { to: [inbox, 'unsupported-address'] }),
+    message(4, { to: ['fictional\0@example.invalid'] }),
+  ];
+  const cursor = async () => (await db.query('SELECT cursor FROM managed_mail_inbox_cursor WHERE tenant_id=$1', [tenant])).rows[0]?.cursor;
+  const receipts = async () => (await db.query(
+    'SELECT provider_id, tenant_id, outcome FROM mail_received WHERE provider_id=ANY($1) ORDER BY provider_id',
+    [page.map(mail => 'ses:' + mail.receipt_id)])).rows;
+  const tickets = async () => (await db.query('SELECT subject FROM tickets WHERE subject=ANY($1)', [page.map(mail => mail.subject)])).rows;
+  const messages = async () => (await db.query('SELECT body FROM messages WHERE body=ANY($1)', [page.map(mail => mail.text)])).rows;
+  const tick = () => automationTick(automationRequest({ authorization: automationAuthorization() }));
+  try {
+    await db.query('INSERT INTO managed_mail_inbox_cursor(tenant_id,cursor) VALUES($1,$2) ON CONFLICT(tenant_id) DO UPDATE SET cursor=EXCLUDED.cursor', [tenant, nextPage]);
+    // Fail the cursor write after the receipt and ticket writes have run.
+    await db.query(`
+      CREATE FUNCTION fail_inbox_cursor_write() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        RAISE EXCEPTION 'Synthetic serialization failure' USING ERRCODE = '40001';
+      END;
+      $$;
+      CREATE TRIGGER fail_inbox_cursor_write BEFORE UPDATE ON managed_mail_inbox_cursor
+      FOR EACH ROW EXECUTE FUNCTION fail_inbox_cursor_write();
+    `);
+    try {
+      await assert.rejects(tick(), { message: 'Managed inbox poll did not complete.' });
+      assert.equal(await cursor(), nextPage);
+      assert.deepEqual(await receipts(), []);
+      assert.deepEqual(await tickets(), []);
+      assert.deepEqual(await messages(), []);
+    } finally {
+      await db.query('DROP TRIGGER fail_inbox_cursor_write ON managed_mail_inbox_cursor');
+      await db.query('DROP FUNCTION fail_inbox_cursor_write()');
+    }
+
+    assert.equal((await tick()).status, 200);
+    assert.equal(await cursor(), pageCursor);
+    const nextPoll = paths.length;
+    assert.equal((await tick()).status, 200);
+    assert.deepEqual(paths.slice(nextPoll).filter(([, path]) => path.endsWith('/inbox')).map(([, , query]) => query),
+      ['?cursor=' + pageCursor]);
+    // The fixture has returned to the original page. Replaying it must be idempotent.
+    assert.equal((await tick()).status, 200);
+    assert.deepEqual(await receipts(), page.map((mail, index) => ({
+      provider_id: 'ses:' + mail.receipt_id, tenant_id: index === 3 ? null : tenant,
+      outcome: index === 1 || index === 2 ? 'imported' : 'rejected-address',
+    })));
+    assert.deepEqual((await tickets()).map(row => row.subject).sort(), [page[1].subject, page[2].subject]);
+    assert.deepEqual((await messages()).map(row => row.body).sort(), [page[1].text, page[2].text]);
+    assert.equal((await db.query('SELECT 1 FROM mail_intake WHERE provider_id=ANY($1)',
+      [page.map(mail => 'ses:' + mail.receipt_id)])).rowCount, 0);
+  } finally {
+    delete process.env.RESOLVE_INBOUND_WORKSPACE;
+    page = originalPage;
+    pageCursor = null;
+  }
+});
+
+test('scheduled inbox attributes address rejections to recipient workspaces or the shared inbox', async () => {
+  const db = database();
+  const otherTenant = people.businesses.harbor;
+  const originalPage = page;
+  pageCursor = 'syntheticrejectioncursor';
+  process.env.RESOLVE_INBOUND_WORKSPACE = people.users.customer.workspace;
+  const message = (number, to) => ({
+    receipt_id: 'syntheticscope' + number, from: 'unsupported-address', to,
+    subject: 'Fictional rejection', text: 'Fictional rejection body',
+    sender_authenticated: true, text_truncated: false, headers: {},
+  });
+  page = [
+    message('001', [replyAddress, 'unsupported-recipient']),
+    message('002', [inbox]),
+    message('003', ['unsupported-recipient']),
+  ];
+  const receipts = async () => (await db.query(
+    'SELECT provider_id, tenant_id, outcome FROM mail_received WHERE provider_id=ANY($1) ORDER BY provider_id',
+    [page.map(mail => 'ses:' + mail.receipt_id)])).rows;
+  const tick = workspace => automationTick(automationRequest({ authorization: automationAuthorization(workspace) }, workspace));
+  const shared = { provider_id: 'ses:syntheticscope003', tenant_id: null, outcome: 'rejected-address' };
+  try {
+    for (const workspace of [otherTenant, tenant]) {
+      await db.query('INSERT INTO managed_mail_inbox_cursor(tenant_id,cursor) VALUES($1,$2) ON CONFLICT(tenant_id) DO UPDATE SET cursor=EXCLUDED.cursor', [workspace, nextPage]);
+    }
+    assert.equal((await tick(otherTenant)).status, 200);
+    assert.equal((await db.query('SELECT cursor FROM managed_mail_inbox_cursor WHERE tenant_id=$1', [otherTenant])).rows[0].cursor, pageCursor);
+    assert.deepEqual(await receipts(), [shared]);
+
+    assert.equal((await tick(tenant)).status, 200);
+    assert.deepEqual(await receipts(), [
+      { provider_id: 'ses:syntheticscope001', tenant_id: tenant, outcome: 'rejected-address' },
+      { provider_id: 'ses:syntheticscope002', tenant_id: tenant, outcome: 'rejected-address' },
+      shared,
+    ]);
+  } finally {
+    delete process.env.RESOLVE_INBOUND_WORKSPACE;
+    page = originalPage;
+    pageCursor = null;
+  }
 });

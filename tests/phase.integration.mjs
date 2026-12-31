@@ -11,7 +11,7 @@ import { POST as submitAction } from '../app/api/actions/[operation]/route.ts';
 import { migrate } from '../scripts/migrate.mjs';
 import { fixtures, requireIsolatedDatabase } from '../scripts/fixtures.mjs';
 import { database, transaction, closeDatabase } from '../lib/db.ts';
-import { signIn, signOut, requestRecovery, resetPassword, bootstrap, rateLimit, RECOVERY_TOKEN_PREFIX } from '../lib/auth.ts';
+import { signIn, signOut, requestRecovery, resetPassword, asksWorkspace, bootstrap, shortName, rateLimit, RECOVERY_TOKEN_PREFIX } from '../lib/auth.ts';
 import { digest, SESSION_COOKIE, token } from '../lib/security.ts';
 import { workspaceData, ticketData, directory, issueInvitation } from '../lib/resolve.ts';
 import { mutate } from './ticket-actions.mjs';
@@ -64,6 +64,18 @@ before(async () => {
     const session = await signIn({ workspace: 'first-business', email: 'first@example.invalid', password: secret });
     assert.equal((await workspaceData(session)).user.role, 'admin');
     await rejected(signIn({ workspace: 'first-business', email: 'first@example.invalid', password: secret.trim() }), 401);
+    // With one company, email and password are enough, and what an old form still sends does no harm.
+    for (const old of [{}, { workspace: '' }, { workspace: 'something-else' }, { workspace: 'Not a valid one!' }]) assert.equal((await workspaceData(await signIn({ ...old, email: ' First@Example.invalid', password: secret }))).user.email, 'first@example.invalid');
+    const answers = [];
+    for (const wrong of [{ email: 'first@example.invalid', password: 'wrong-password-value' }, { email: 'nobody@example.invalid', password: secret }, { email: 'legacy-agent@example.invalid', password: secret, off: true }]) {
+      if (wrong.off) await database().query("UPDATE users SET active=false WHERE email='legacy-agent@example.invalid'");
+      await signIn(wrong).then(() => assert.fail('signed in'), error => answers.push([error.status, error.message]));
+    }
+    assert.deepEqual(answers, Array(3).fill([401, 'The email or password is not right.']));
+    for (let round = 0; round < 9; round++) await rejected(signIn({ email: 'nobody@example.invalid', password: 'x' }), 401);
+    await rejected(signIn({ email: 'nobody@example.invalid', password: 'x' }), 429);
+    assert.ok(await signIn({ email: 'first@example.invalid', password: secret }), 'Others can still sign in');
+    assert.equal(await asksWorkspace(), false);
   } finally { await closeDatabase(); process.env.DATABASE_URL = originalUrl; }
   await migrate(); fixture = await fixtures();
   for (const key of Object.keys(fixture.users)) sessions[key] = await login(key);
@@ -86,22 +98,33 @@ test('sign-in checks workspace and password, persists only a token hash, and all
   await database().query('UPDATE users SET email=$1 WHERE id=$2', [fixture.users.customer.email, fixture.users.otherCustomer.id]);
   const other = await signIn({ workspace: 'synthetic-harbor', email: fixture.users.customer.email, password: fixture.password });
   assert.equal((await workspaceData(other)).user.tenant_id, fixture.businesses.harbor);
+  // Two companies know this address with the same password. Without a company nobody is signed in, and none is guessed.
+  assert.equal(await asksWorkspace(), true);
+  const before = (await database().query('SELECT count(*)::int count FROM sessions')).rows[0].count;
+  for (const email of [fixture.users.customer.email, fixture.users.admin.email, 'unknown@example.invalid']) { await rejected(signIn({ email, password: fixture.password }), 400); await rejected(requestRecovery({ email }), 400); }
+  assert.equal((await database().query('SELECT count(*)::int count FROM sessions')).rows[0].count, before);
   const result = await database().query('SELECT token_hash FROM sessions WHERE token_hash=$1', [digest(sessions.customer)]);
   assert.equal(result.rowCount, 1); assert.notEqual(result.rows[0].token_hash, sessions.customer);
   assert.equal('password_hash' in (await workspaceData(sessions.admin)).user, false);
+});
+test('a new company gets its web address from its name', () => {
+  for (const [name, address] of [['Juniper Support', 'juniper-support'], ['Müller & Söhne GmbH', 'muller-sohne-gmbh'], ['  A.B.C. ', 'a-b-c'], ['株式会社', 'support'], ['X', 'support'], ['a'.repeat(62) + ' b c', 'a'.repeat(62)]]) { assert.equal(shortName(name), address); assert.match(address, /^[a-z0-9][a-z0-9-]{1,62}$/); }
 });
 test('customer intake derives tenant, requester and organization on the server; separate organizations and businesses are isolated', async () => {
   ticket = (await mutate(sessions.customer, 'create-ticket', { ...ticketInput, tenant_id: fixture.businesses.harbor, requester_id: fixture.users.otherCustomer.id, organization_id: fixture.orgs.beacon })).split('/').pop();
   const data = await ticketData(sessions.customer, ticket);
   assert.equal(data.ticket.requester_id, fixture.users.customer.id); assert.equal(data.ticket.organization_id, fixture.orgs.atlas);
   await rejected(ticketData(sessions.colleague, ticket), 404);
-  for (const key of ['colleague', 'otherOrg', 'otherAdmin', 'otherAgent', 'otherCustomer', 'individual', 'agent', 'manager', 'outsideAgent', 'outsideManager', 'otherManager']) {
+  for (const key of ['colleague', 'otherOrg', 'otherAdmin', 'otherAgent', 'otherCustomer', 'individual', 'otherManager']) {
     await rejected(ticketData(sessions[key], ticket), 404);
     await rejected(mutate(sessions[key], 'reply', { ticket_id: ticket, body: 'forbidden' }), 404);
     await rejected(mutate(sessions[key], 'status', { ticket_id: ticket, status: 'resolved' }), 404);
     assert.equal((await workspaceData(sessions[key], 'all')).tickets.length, 0);
   }
+  // It has no group yet, so all staff see that it waits.
+  for (const key of ['agent', 'manager', 'outsideAgent', 'outsideManager']) assert.deepEqual((await workspaceData(sessions[key], 'unassigned')).tickets.map(row => row.id), [ticket]);
   await mutate(sessions.admin, 'assign', { ticket_id: ticket, group_id: fixture.groups.cedar, priority: 'normal' });
+  for (const key of ['outsideAgent', 'outsideManager']) await rejected(ticketData(sessions[key], ticket), 404);
   await mutate(sessions.admin, 'ticket-grant', { ticket_id: ticket, kind: 'organization', target_id: fixture.orgs.atlas });
   assert.equal((await workspaceData(sessions.agent)).tickets[0].id, ticket);
 });
@@ -198,7 +221,7 @@ test('recovery requests preserve valid links until redemption and recovery revok
   try {
     const input = { ...fixture.users.colleague };
     await requestRecovery(input); await requestRecovery(input);
-    assert.equal(delivered.length, 2); assert.equal(delivered[0].subject, 'Reset your Neander Customer Help Desk password');
+    assert.equal(delivered.length, 2); assert.equal(delivered[0].subject, 'Cedar Support (synthetic): Reset your password');
     const first = delivered[0].text.match(/token=([a-f0-9]{64})/)[1], latest = delivered[1].text.match(/token=([a-f0-9]{64})/)[1];
     const changedPassword = 'Changed synthetic recovery password';
     const attempts = await Promise.allSettled([resetPassword({ token: first, password: changedPassword }), resetPassword({ token: first, password: changedPassword })]);
@@ -337,7 +360,7 @@ test('staff service checks preserve access and hand off the same ticket only onc
   await rejected(mutate(sessions.otherAdmin, 'service-check', { ...failed, actor_id: users.otherAdmin.id }), 404);
   assert.equal((await ticketData(sessions.outsideManager, id)).serviceCheck, null);
   await rejected(mutate(sessions.outsideManager, 'service-check', { ...failed, actor_id: users.outsideManager.id }), 404);
-  await rejected(mutate(sessions.agent, 'assign', { ticket_id: id, group_id: groups.restricted, priority: 'normal' }), 403);
+  await rejected(mutate(sessions.agent, 'assign', { ticket_id: id, group_id: groups.restricted, priority: 'normal' }), 409);
 
   await mutate(sessions.admin, 'service-check-settings', settings);
   await rejected(mutate(sessions.agent, 'service-check', failed), 409);
@@ -433,7 +456,7 @@ test('browser setup and one-use invitations keep account roles and workspace bou
     const { completeFirstSetup, firstSetupAvailable, requestFirstSetupLink } = await import('../lib/auth.ts');
     await migrate();
     assert.equal(await firstSetupAvailable(), true);
-    const input = { workspace: 'first-support', business: 'First Support', name: 'Admin', email: 'admin@example.invalid', password: 'Synthetic admin password' };
+    const input = { business: 'First Support', name: 'Admin', email: 'admin@example.invalid', password: 'Synthetic admin password' };
     await rejected(requestFirstSetupLink(input), 409);
     publisher.setEmail(input.email);
     const unrelated = 'other@example.invalid';
@@ -453,7 +476,7 @@ test('browser setup and one-use invitations keep account roles and workspace bou
     await auth.auth.createUser({ email: input.email, emailVerified: true });
     const create = (workspace, claimCode) => submitAction(new NextRequest(`${process.env.APP_ORIGIN}/api/actions/setup`, {
       method: 'POST', headers: { origin: process.env.APP_ORIGIN },
-      body: new URLSearchParams({ ...input, workspace, code: claimCode }),
+      body: new URLSearchParams({ ...input, ...(workspace ? { workspace } : {}), code: claimCode }),
     }), { params: Promise.resolve({ operation: 'setup' }) });
     const setupCounts = async () => {
       const { rows: [counts] } = await database().query(`SELECT

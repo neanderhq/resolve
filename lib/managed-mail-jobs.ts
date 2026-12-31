@@ -9,13 +9,13 @@ function encryptionKey() {
   return createHash('sha256').update('resolve:managed-email:').update(secret).digest();
 }
 
-export async function saveManagedMail(client: PoolClient, id: string, tenant: string, linkage: { outbox?: string; recovery?: string }, request: ManagedMailRequest) {
+export async function saveManagedMail(client: PoolClient, id: string, tenant: string, linkage: { outbox?: string; recovery?: string; notice?: string }, request: ManagedMailRequest) {
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', encryptionKey(), iv);
   cipher.setAAD(Buffer.from(id));
   const ciphertext = Buffer.concat([cipher.update(JSON.stringify(request),'utf8'),cipher.final()]);
-  await client.query('INSERT INTO managed_mail_jobs(id,tenant_id,outbox_id,recovery_hash,recipient,request) VALUES($1,$2,$3,$4,$5,$6)',
-    [id,tenant,linkage.outbox ?? null,linkage.recovery ?? null,request.to,Buffer.concat([iv,cipher.getAuthTag(),ciphertext])]);
+  await client.query('INSERT INTO managed_mail_jobs(id,tenant_id,outbox_id,recovery_hash,notice_id,recipient,request) VALUES($1,$2,$3,$4,$5,$6,$7)',
+    [id,tenant,linkage.outbox ?? null,linkage.recovery ?? null,linkage.notice ?? null,request.to,Buffer.concat([iv,cipher.getAuthTag(),ciphertext])]);
 }
 
 export async function processManagedMail(client: PoolClient, id: string, permitted: boolean) {

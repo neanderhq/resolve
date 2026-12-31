@@ -1,3 +1,14 @@
-import { ActionForm } from '../forms';
-import { AuthFrame } from '../ui';
-export default function Recover() { return <AuthFrame title="A fresh start." description="We’ll email a single-use link to reset your Neander Customer Help Desk password."><ActionForm operation="recover"><label>Business workspace<input name="workspace" autoComplete="organization" maxLength={63} required /></label><label>Email address<input name="email" type="email" autoComplete="email" maxLength={254} required /></label><button className="primary">Send recovery link ↗</button></ActionForm></AuthFrame>; }
+import { ActionForm, SubmitButton } from '../forms';
+import { AuthFrame, WorkspaceField } from '../ui';
+import { titled } from '../../lib/page-title.ts';
+
+export const metadata = titled('Reset your password');
+export const dynamic = 'force-dynamic';
+export default function Recover() {
+  return <AuthFrame title="Reset your password" description="We’ll email you a link that works once.">
+    <ActionForm operation="recover" layout="account" actions={<SubmitButton pending="Sending…">Send recovery link</SubmitButton>}>
+      <WorkspaceField />
+      <div data-auth-field=""><label htmlFor="email">Email address</label><input id="email" name="email" type="email" autoComplete="username" maxLength={254} required /></div>
+    </ActionForm>
+  </AuthFrame>;
+}

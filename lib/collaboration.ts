@@ -1,10 +1,12 @@
 import type { PoolClient } from 'pg';
 import { AppError, text, uuid } from './security.ts';
 
+/** Who may open a ticket. Staff: administrators all; others the tickets of their groups, those without a group, and those assigned to them. */
 export function ticketVisibility(role: string, userId: string, organizationId: string) {
   const access = (ticket: 't' | 'parent') => `${ticket}.archived_at IS NULL AND (${role}='admin'
     OR EXISTS(SELECT 1 FROM ticket_user_grants p WHERE p.tenant_id=${ticket}.tenant_id AND p.ticket_id=${ticket}.id AND p.user_id=${userId})
-    OR (${role} IN ('manager','agent') AND EXISTS(SELECT 1 FROM group_members gm WHERE gm.tenant_id=${ticket}.tenant_id AND gm.group_id=${ticket}.group_id AND gm.user_id=${userId}))
+    OR (${role} IN ('manager','agent') AND (${ticket}.group_id IS NULL OR ${ticket}.assignee_id=${userId}
+      OR EXISTS(SELECT 1 FROM group_members gm WHERE gm.tenant_id=${ticket}.tenant_id AND gm.group_id=${ticket}.group_id AND gm.user_id=${userId})))
     OR (${role}='customer' AND (${ticket}.requester_id=${userId} OR EXISTS(SELECT 1 FROM ticket_organization_grants p WHERE p.tenant_id=${ticket}.tenant_id AND p.ticket_id=${ticket}.id AND p.organization_id=${organizationId}))))`;
   return `${access('t')} AND (t.merged_into IS NULL OR EXISTS(
     SELECT 1 FROM tickets parent WHERE parent.tenant_id=t.tenant_id AND parent.id=t.merged_into AND ${access('parent')}))`;
