@@ -9,6 +9,7 @@ export async function browserAttachments({ browser, fixture, origin }) {
   const contexts = await Promise.all(Array.from({ length: 4 }, () => browser.newContext()));
   const [customer, admin, foreign, anonymous] = await Promise.all(contexts.map(context => context.newPage()));
   const errors = [];
+  const publicFiles = 'Public (customer-visible)', staffFiles = 'Staff only';
   for (const page of [customer, admin, foreign, anonymous]) page.on('pageerror', error => errors.push(error.message));
   const login = async (page, key) => {
     await page.goto(origin + '/login');
@@ -23,7 +24,9 @@ export async function browserAttachments({ browser, fixture, origin }) {
   };
   const upload = async (page, file, expected = 200) => {
     const details = page.locator('details').filter({ has: page.getByText('Attach a file to this message', { exact: true }) }).last();
-    await details.locator('summary').click();
+    const audience = page === admin ? staffFiles : publicFiles;
+    await details.locator('summary').getByText(audience, { exact: true }).waitFor();
+    await details.locator('summary').press('Enter');
     assert.match(await details.getByLabel('Attachment', { exact: true }).getAttribute('accept'), /application\/pdf/);
     await details.getByLabel('Attachment', { exact: true }).setInputFiles({ name: file.filename, mimeType: file.type, buffer: file.content });
     const pending = page.waitForResponse(response => new URL(response.url()).pathname === '/api/files' && response.request().method() === 'POST');
@@ -31,7 +34,10 @@ export async function browserAttachments({ browser, fixture, origin }) {
     const response = await pending;
     assert.equal(response.status(), expected, `Attachment upload (${file.type}, ${file.content.length} bytes): expected ${expected}, received ${response.status()}`);
     const result = await response.json();
-    if (expected === 200) { await page.getByRole('link', { name: `Download ${file.filename}`, exact: true }).last().waitFor(); await page.reload(); }
+    if (expected === 200) {
+      const link = page.getByRole('group', { name: `Attachments · ${audience}`, exact: true }).getByRole('link', { name: `Download ${file.filename}`, exact: true });
+      await link.waitFor(); assert.equal(await link.getAttribute('href'), `/api/files/${result.id}`); await page.reload();
+    }
     else await details.getByRole('alert').waitFor();
     return result.id;
   };
@@ -105,6 +111,35 @@ export async function browserAttachments({ browser, fixture, origin }) {
     await customer.reload();
     assert.equal(await customer.getByText('Private attachment browser', { exact: true }).count(), 0);
     assert.equal(await customer.locator('a[href^="/api/files/"]').count(), 4);
+    await admin.setViewportSize({ width: 360, height: 800 });
+    for (const [audience, label, send, filename] of [
+      [publicFiles, 'Public reply', 'Send public reply', 'reply-draft.txt'],
+      [staffFiles, 'Private note', 'Save private note', 'note-draft.txt'],
+    ]) {
+      const privateNote = audience === staffFiles, file = { ...chosen, filename }, body = `Draft with ${filename}`;
+      const openNote = async () => { if (privateNote) await unfold(admin.getByText('Add a private note', { exact: true })); };
+      await openNote();
+      const editor = admin.getByRole('textbox', { name: label, exact: true }), group = admin.getByRole('group', { name: audience, exact: true });
+      await editor.fill(body);
+      const chooser = admin.waitForEvent('filechooser');
+      await group.getByRole('button', { name: 'Attach files', exact: true }).press('Enter');
+      await (await chooser).setFiles({ name: filename, mimeType: file.type, buffer: file.content });
+      const selected = group.locator('[data-added-file="ready"]').getByText(filename, { exact: true });
+      await selected.waitFor();
+      await admin.reload(); await openNote();
+      await selected.waitFor(); assert.equal(await editor.inputValue(), body);
+      assert.ok(await group.evaluate(element => element.scrollWidth <= element.clientWidth));
+      await admin.getByRole('button', { name: send, exact: true }).click();
+      const posted = admin.locator('article.message').filter({ has: admin.getByText(body, { exact: true }) });
+      const downloads = posted.getByRole('group', { name: `Attachments · ${audience}`, exact: true });
+      const link = downloads.getByRole('link', { name: `Download ${filename}`, exact: true });
+      await link.waitFor();
+      assert.ok(await posted.evaluate(element => element.scrollWidth <= element.clientWidth));
+      const id = (await link.getAttribute('href')).split('/').pop();
+      await download(admin, id, file); await download(customer, id, file, privateNote ? 404 : 200);
+      await customer.reload();
+      assert.equal(await customer.getByRole('link', { name: `Download ${filename}`, exact: true }).count(), privateNote ? 0 : 1);
+    }
     assert.deepEqual(errors, []);
     console.log('PASS: built-app TXT/PDF/JPEG/PNG UI uploads, exact download bytes/disposition/type, malformed/mismatched/unsupported rejection, signed-out/foreign/private-note denials.');
   } finally { await Promise.all(contexts.map(context => context.close())); }

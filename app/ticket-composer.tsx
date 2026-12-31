@@ -241,11 +241,16 @@ function Composer({ ticketId, actorId, browser, logoutGeneration, openedAt, vers
   return <form onSubmit={submit} aria-busy={pending} {...(recoveryOnly ? {} : filesFrom(added, ready && !pending && !sending))} className="grid gap-4"><fieldset disabled={pending || !ready} className="contents">
     {recoveryOnly && <Notice tone="warning">Recover an earlier unconfirmed send using its original key. This cannot add a new message to the merged conversation.</Notice>}
     <Field label={kind === 'reply' ? 'Public reply' : 'Private note'}><Textarea id={`composer-${ticketId}-${kind}`} name="body" rows={5} maxLength={20000} required readOnly={recoveryOnly} value={body} onChange={event => changeBody(event.target.value)} /></Field>
-    {!recoveryOnly && <AddedFiles added={added} locked={sending}>{!filesReach && <Notice tone="warning">This customer has no sign-in yet, so they cannot open files. Say in your reply what the file shows, or have an administrator invite them.</Notice>}</AddedFiles>}
+    {!recoveryOnly && <div role="group" aria-labelledby={`files-${ticketId}-${kind}`} className="grid min-w-0 grid-cols-1 gap-2">
+      <div className="flex flex-wrap items-center gap-x-2">
+        <AttachButton added={added} disabled={sending} />
+        <span id={`files-${ticketId}-${kind}`} className="text-sm font-medium">{kind === 'reply' ? 'Public (customer-visible)' : 'Staff only'}</span>
+      </div>
+      <AddedFiles added={added} locked={sending}>{!filesReach && <Notice tone="warning">This customer has no sign-in yet, so they cannot open files. Say in your reply what the file shows, or have an administrator invite them.</Notice>}</AddedFiles>
+    </div>}
     {!recoveryOnly && <div className="flex flex-wrap items-center gap-2">
       {(manageCanned || choices.length > 0) && <label className="min-w-0 max-sm:w-full"><span className="sr-only">Insert a saved reply</span><Select className="sm:w-64" disabled={!choices.length} value="" onValueChange={value => { const reply = choices.find(item => item.id === value); if (reply) { const combined = [body, reply.body].filter(Boolean).join('\n\n'); if (combined.length > 20000) setNotice('This reply would exceed 20000 characters. Nothing was inserted; shorten your draft first.'); else changeBody(combined); } }} options={[choices.length ? { value: '', label: 'Choose saved text…' } : { value: '', label: 'No saved replies yet' }, ...choices.map(reply => ({ value: reply.id, label: reply.title, group: reply.group }))]} /></label>}
       {manageCanned && <Button type="button" variant="ghost" aria-controls="personal-canned-replies" aria-label={canned.length ? 'Manage personal saved replies' : 'Create a personal saved reply'} onClick={() => { const manager = document.getElementById('personal-canned-replies'); if (manager instanceof HTMLDetailsElement) { manager.open = true; manager.querySelector<HTMLInputElement>('[data-new-reply] input[name="title"]')?.focus(); } }}>{canned.length ? 'Manage' : 'Create one'}</Button>}
-      <AttachButton added={added} disabled={sending} />
       {mentionChoices.length > 0 && <Popover.Root>
         <Popover.Trigger asChild><Button ref={notifyButton} type="button" variant="ghost"><AtSign aria-hidden="true" />Notify staff{mentions.length > 0 && <TabCount value={mentions.length} />}</Button></Popover.Trigger>
         <Popover.Portal><Popover.Content data-motion="popup" align="start" sideOffset={6} collisionPadding={12} aria-label="Notify staff privately" className="z-40 max-h-(--radix-popover-content-available-height) w-72 origin-(--radix-popover-content-transform-origin) overflow-y-auto rounded-xl border border-edge bg-popover p-1.5 text-popover-foreground shadow-lg outline-none">

@@ -83,8 +83,11 @@ export default async function TicketPage({ params }: Props) {
             {message.ticket_id !== ticket.id && <p className="text-xs text-muted-foreground">Preserved from a merged conversation. <Link data-text-link="" href={`/tickets/${message.ticket_id}`}>View original</Link></p>}
             {mailNotes.has(message.id) && <MailNotes notes={mailNotes.get(message.id)!} />}
             <p className="article-text">{message.body}</p>
-            {files.some(file => file.message_id === message.id) && <SentFiles files={files.filter(file => file.message_id === message.id).map(({ id, filename, size }) => ({ id, filename, size }))} />}
-            {writable && message.ticket_id === ticket.id && message.author_id === user.id && ticket.status !== 'closed' && <FileUpload ticket={ticket.id} message={message.id} id={randomUUID()} />}
+            {files.some(file => file.message_id === message.id) && <div role="group" aria-labelledby={`downloads-${message.id}`} className="grid min-w-0 grid-cols-1 gap-2">
+              <p id={`downloads-${message.id}`} className="text-sm font-medium">Attachments · {message.private ? 'Staff only' : 'Public (customer-visible)'}</p>
+              <SentFiles files={files.filter(file => file.message_id === message.id).map(({ id, filename, size }) => ({ id, filename, size }))} />
+            </div>}
+            {writable && message.ticket_id === ticket.id && message.author_id === user.id && ticket.status !== 'closed' && <FileUpload ticket={ticket.id} message={message.id} id={randomUUID()} audience={message.private ? 'Staff only' : 'Public (customer-visible)'} />}
           </div></article>)}</section>
         {writable && <section data-panel="" aria-labelledby="reply-heading" className="divide-y divide-edge">
           <div><PanelHeading id="reply-heading" title="Reply" description={staff ? 'When email is on, the customer also gets your reply by email. Files stay here, behind sign-in.' : 'The support team sees your reply in this conversation.'} />
