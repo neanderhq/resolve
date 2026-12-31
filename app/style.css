@@ -182,3 +182,8 @@ main.auth-page { display: grid; grid-template-columns: min(100%, 440px); justify
 .auth-card .auth-ghost:hover { background: var(--accent); }
 .auth-help { margin: 0; font-size: 14px; line-height: 1.5; text-align: center; color: var(--muted-foreground); }
 .auth-footer { margin: 0; text-align: center; font-size: 12px; color: var(--muted-foreground); }
+.attachment-cue, .message-upload { overflow-wrap: anywhere; }
+.thread :is(.attachment-cue, .attachment-cue .text-button, .message-upload .muted, [id^="audience-"]) { color: color-mix(in oklab, var(--muted-foreground) 80%, var(--foreground)); }
+.attachment-cue .text-button { white-space: normal; text-align: left; text-decoration: underline; text-underline-offset: 4px; }
+.attachment-cue p { margin: 0 0 12px; }
+.message-upload input[type=file] { min-width: 0; max-width: 100%; }

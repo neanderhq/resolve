@@ -7,7 +7,7 @@ class RequestError extends Error {}
 type Draft = { body: string; version: number; base_version: number; mentions: string[] };
 type CannedReply = { id: string; title: string; body: string };
 
-export function TicketComposer({ ticketId, actorId, browser, logoutGeneration, openedAt, version, kind, draft, submissionId, canned = [], mentionChoices = [], recoveryOnly = false }: { ticketId: string; actorId: string; browser?: string; logoutGeneration: number; openedAt: number; version: number; kind: 'reply' | 'note'; draft?: Draft; submissionId: string; canned?: CannedReply[]; mentionChoices?: { id: string; name: string }[]; recoveryOnly?: boolean }) {
+export function TicketComposer({ ticketId, actorId, browser, logoutGeneration, openedAt, version, kind, attachmentTarget, draft, submissionId, canned = [], mentionChoices = [], recoveryOnly = false }: { ticketId: string; actorId: string; browser?: string; logoutGeneration: number; openedAt: number; version: number; kind: 'reply' | 'note'; attachmentTarget?: { id: string; label: string } | null; draft?: Draft; submissionId: string; canned?: CannedReply[]; mentionChoices?: { id: string; name: string }[]; recoveryOnly?: boolean }) {
   const [body, setBody] = useState(draft?.body || ''), [mentions, setMentions] = useState<string[]>(draft?.mentions || []);
   const [pending, setPending] = useState(false), [notice, setNotice] = useState(''), [ready, setReady] = useState(false), [expired, setExpired] = useState(false);
   const [recoveryState, setRecoveryState] = useState({ mode: 'draft', baseVersion: draft?.base_version ?? version });
@@ -169,6 +169,17 @@ export function TicketComposer({ ticketId, actorId, browser, logoutGeneration, o
     {recoveryOnly && <p className="notice">Recover an earlier unconfirmed send using its original key. This cannot add a new message to the merged conversation.</p>}
     {canned.length > 0 && <label>Insert a personal canned reply<select defaultValue="" onChange={event => { const reply = canned.find(item => item.id === event.target.value); if (reply) { const combined = [body, reply.body].filter(Boolean).join('\n\n'); if (combined.length > 20000) setNotice('This reply would exceed 20000 characters. Nothing was inserted; shorten your draft first.'); else changeBody(combined); } event.target.value = ''; }}><option value="">Choose saved text…</option>{canned.map(reply => <option key={reply.id} value={reply.id}>{reply.title}</option>)}</select></label>}
     <label>{kind === 'reply' ? 'Public reply' : 'Private note'}<textarea name="body" rows={5} maxLength={20000} required readOnly={recoveryOnly} value={body} onChange={event => changeBody(event.target.value)} /></label>
+    {attachmentTarget === undefined ? <p className="attachment-cue muted">Attachments are unavailable on closed or merged conversations.</p> : attachmentTarget ? <div className="attachment-cue muted">
+      <button type="button" className="text-button" onClick={() => {
+        const upload = document.getElementById(`upload-${attachmentTarget.id}`);
+        if (upload instanceof HTMLDetailsElement) {
+          upload.open = true;
+          upload.querySelector<HTMLInputElement>('input[type=file]')?.focus();
+          upload.scrollIntoView({ block: 'center' });
+        }
+      }}>Attach a file to {attachmentTarget.label}</button>
+      <p>Files attach to posted messages, not this draft. For another {kind === 'reply' ? 'public message' : 'private note'} you wrote, use “Attach a file” beneath it.</p>
+    </div> : <p className="attachment-cue muted">To attach a file, {kind === 'reply' ? 'send a public reply' : 'save a private note'} first. Then choose “Attach a file” beneath it.</p>}
     {mentionChoices.length > 0 && <label>Notify staff privately (up to 20)<select multiple value={mentions} onChange={event => changeMentions(Array.from(event.target.selectedOptions, option => option.value))}>{mentionChoices.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>}
     {mentions.some(id => !mentionChoices.some(person => person.id === id)) && <p className="notice">A recovered mention is no longer available. Review your staff selection before sending.</p>}
     <button className="primary">{recoveryOnly ? 'Recover previous send result' : kind === 'reply' ? 'Send public reply ↗' : 'Save private note'}</button>{!recoveryOnly && <button type="button" className="secondary" onClick={() => void save(false)}>{kind === 'reply' ? 'Save public draft' : 'Save private draft'}</button>}
